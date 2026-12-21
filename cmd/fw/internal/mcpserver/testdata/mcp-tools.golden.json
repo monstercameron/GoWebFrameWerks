@@ -1,0 +1,2141 @@
+[
+  {
+    "name": "fw_api",
+    "inputSchema": {
+      "properties": {
+        "limit": {
+          "description": "Maximum fuzzy suggestions when no exact match is found (default 10, max 50)",
+          "type": "integer"
+        },
+        "pkg": {
+          "description": "Optional package filter (e.g. h, rx, virtual, web/storage/idb)",
+          "type": "string"
+        },
+        "query": {
+          "description": "Symbol query such as h.Submit, rx.NewMemoEqual, virtual.List, KeyedList.ContentVersion, or app.WithSetup",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_break_config",
+    "inputSchema": {
+      "properties": {
+        "condition": {
+          "description": "Optional 'field op literal' condition, for example qty > 2 or name == \"ada\"; omit to clear",
+          "type": "string"
+        },
+        "hitLimit": {
+          "description": "Optional: stop recording after this many snapshots",
+          "type": "integer"
+        },
+        "label": {
+          "description": "Break label as written in the devtools.Break call",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "mode": {
+          "description": "off ignores the break, record stores a snapshot and keeps running, pause also runs the debugger statement",
+          "enum": [
+            "off",
+            "record",
+            "pause"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "mode"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_breaks",
+    "inputSchema": {
+      "properties": {
+        "label": {
+          "description": "Only snapshots from this exact break label",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Keep only the newest N snapshots",
+          "type": "integer"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        },
+        "since": {
+          "description": "Only snapshots with seq greater than this cursor",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_browser_close",
+    "inputSchema": {
+      "properties": {
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open or fw_browser_list",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_browser_list",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_browser_open",
+    "inputSchema": {
+      "properties": {
+        "colorScheme": {
+          "description": "Emulated prefers-color-scheme",
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "locale": {
+          "description": "BCP 47 locale to emulate, for example de-DE",
+          "type": "string"
+        },
+        "reducedMotion": {
+          "description": "Emulate prefers-reduced-motion: reduce",
+          "type": "boolean"
+        },
+        "timeoutMs": {
+          "description": "How long to wait for the page to connect (default 30000)",
+          "type": "integer"
+        },
+        "url": {
+          "description": "Path on the dev server such as /about, or an absolute URL on the dev server origin (default /)",
+          "type": "string"
+        },
+        "viewport": {
+          "description": "Emulated viewport in CSS pixels",
+          "properties": {
+            "height": {
+              "description": "Viewport height",
+              "type": "integer"
+            },
+            "width": {
+              "description": "Viewport width",
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_budget_check",
+    "inputSchema": {
+      "properties": {
+        "interactionBudgetMs": {
+          "description": "Maximum allowed interaction latency in ms (default 100)",
+          "type": "number"
+        },
+        "reportPath": {
+          "description": "Optional project-relative path to a benchmark/soak JSON report",
+          "type": "string"
+        },
+        "sizeBudgetBytes": {
+          "description": "Optional raw Wasm size budget override in bytes (defaults to fw.json budgets.maxWasmRawBytes)",
+          "type": "integer"
+        },
+        "wasmPath": {
+          "description": "Optional project-relative path to a .wasm binary to measure",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_build",
+    "inputSchema": {
+      "properties": {
+        "async": {
+          "description": "Run build asynchronously and return jobId",
+          "type": "boolean"
+        },
+        "fastNoDwarf": {
+          "description": "Add -ldflags=-w to dev builds (the --fast-no-dwarf flag); on js/wasm this does not strip the name section",
+          "type": "boolean"
+        },
+        "profile": {
+          "description": "dev, release, or tinygo",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_build_report",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_changelog",
+    "inputSchema": {
+      "properties": {
+        "excludeFrom": {
+          "description": "When true, exclude fromVersion itself and return strictly newer versions",
+          "type": "boolean"
+        },
+        "fromVersion": {
+          "description": "Optional minimum SemVer version (inclusive unless excludeFrom=true, e.g. 1.0.0)",
+          "type": "string"
+        },
+        "package": {
+          "description": "Optional package filter (e.g. rx, a11y, web/storage/idb)",
+          "type": "string"
+        },
+        "toVersion": {
+          "description": "Optional maximum SemVer version (inclusive, e.g. 1.3.0)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_claims",
+    "inputSchema": {
+      "properties": {
+        "id": {
+          "description": "Optional exact claim ID filter (e.g. CLM-PERF-01)",
+          "type": "string"
+        },
+        "query": {
+          "description": "Optional case-insensitive substring filter across claim text, surface, and evidence",
+          "type": "string"
+        },
+        "status": {
+          "description": "Optional status filter (e.g. Verified, Target)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_component",
+    "inputSchema": {
+      "properties": {
+        "includeAccessibility": {
+          "description": "Request Chrome's accessibility subtree (default true; needs a managed browser session)",
+          "type": "boolean"
+        },
+        "includeScreenshot": {
+          "description": "Request the cropped screenshot (default true; needs a managed browser session)",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "h.For row key (string or number) when name matches several rows"
+        },
+        "maxHtmlBytes": {
+          "description": "Cap on returned outer HTML (default 4000, maximum 20000)",
+          "type": "integer"
+        },
+        "name": {
+          "description": "Component name (function name, or the name given to rx.DevName); pair with key to pick one h.For row",
+          "type": "string"
+        },
+        "ownerId": {
+          "description": "Component owner ID from fw_component_tree",
+          "type": "integer"
+        },
+        "ref": {
+          "description": "Element ref ID from fw_snapshot; selects the component that renders the element",
+          "type": "string"
+        },
+        "selector": {
+          "description": "CSS selector of an element inside the component",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_component_tree",
+    "inputSchema": {
+      "properties": {
+        "filter": {
+          "properties": {
+            "key": {
+              "description": "h.For row key to match exactly"
+            },
+            "kind": {
+              "description": "Component kind: root, page, layout, for-row, if, else, unless, switch, suspense, boundary, portal, await, named",
+              "type": "string"
+            },
+            "limit": {
+              "description": "Maximum components to return (default and maximum 500)",
+              "type": "integer"
+            },
+            "name": {
+              "description": "Case-insensitive substring, or a glob with * and ? (for example CartRow or *Row)",
+              "type": "string"
+            },
+            "route": {
+              "description": "Route pattern of the page the component renders under (for example /cart or /products/*)",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_config_get",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_config_patch",
+    "inputSchema": {
+      "properties": {
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "patch": {
+          "description": "Partial fw.json patch object",
+          "type": "object"
+        }
+      },
+      "required": [
+        "patch"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_config_reset",
+    "inputSchema": {
+      "properties": {
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_config_set",
+    "inputSchema": {
+      "properties": {
+        "config": {
+          "description": "Full fw.json config object",
+          "type": "object"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision from fw_config_get",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        }
+      },
+      "required": [
+        "config"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_console",
+    "inputSchema": {
+      "properties": {
+        "level": {
+          "description": "Only entries at this severity or worse",
+          "enum": [
+            "debug",
+            "log",
+            "info",
+            "warn",
+            "error"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Keep only the newest N entries",
+          "type": "integer"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        },
+        "since": {
+          "description": "Only entries with seq greater than this cursor (use lastSeq from the previous call)",
+          "type": "integer"
+        },
+        "source": {
+          "description": "Only entries from this source",
+          "enum": [
+            "go",
+            "framework",
+            "js",
+            "csp",
+            "audit",
+            "network"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_crash_report",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Browser session ID",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_debug_break",
+    "inputSchema": {
+      "properties": {
+        "condition": {
+          "description": "Optional Go condition, for example qty > 1",
+          "type": "string"
+        },
+        "file": {
+          "description": "Source file, project-relative or absolute",
+          "type": "string"
+        },
+        "id": {
+          "description": "debugSessionId from fw_debug_start",
+          "type": "string"
+        },
+        "line": {
+          "description": "Line number",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "line"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_debug_clear",
+    "inputSchema": {
+      "properties": {
+        "breakpointId": {
+          "description": "Breakpoint id",
+          "type": "integer"
+        },
+        "id": {
+          "description": "debugSessionId from fw_debug_start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "breakpointId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_debug_continue",
+    "inputSchema": {
+      "properties": {
+        "id": {
+          "description": "debugSessionId from fw_debug_start",
+          "type": "string"
+        },
+        "timeoutMs": {
+          "description": "How long to wait for a stop (default 60000, max 600000)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_debug_eval",
+    "inputSchema": {
+      "properties": {
+        "depth": {
+          "description": "How many levels of fields and elements to load (default 1, max 8)",
+          "type": "integer"
+        },
+        "expr": {
+          "description": "Go expression: variables, fields, indexes, slices, pointer dereference, arithmetic, comparisons, len, cap and conversions to predeclared types",
+          "type": "string"
+        },
+        "frame": {
+          "description": "Stack frame to evaluate in (default 0)",
+          "type": "integer"
+        },
+        "id": {
+          "description": "debugSessionId from fw_debug_start",
+          "type": "string"
+        },
+        "maxFields": {
+          "description": "Most struct fields loaded (default 32, max 128)",
+          "type": "integer"
+        },
+        "maxItems": {
+          "description": "Most slice, array or map elements loaded (default 32, max 512)",
+          "type": "integer"
+        },
+        "maxString": {
+          "description": "Longest string value loaded in bytes (default 256, max 4096)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "expr"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_debug_list",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_debug_start",
+    "inputSchema": {
+      "properties": {
+        "breakpoints": {
+          "description": "Initial breakpoints",
+          "items": {
+            "properties": {
+              "condition": {
+                "description": "Optional Go condition",
+                "type": "string"
+              },
+              "file": {
+                "description": "Source file, project-relative or absolute",
+                "type": "string"
+              },
+              "line": {
+                "description": "Line number",
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "target": {
+          "description": "Exactly one of test or replay",
+          "properties": {
+            "replay": {
+              "properties": {
+                "appFactory": {
+                  "description": "Go expression returning the fixture *app.App",
+                  "type": "string"
+                },
+                "file": {
+                  "description": "Project-scoped .fwreplay.json path",
+                  "type": "string"
+                },
+                "imports": {
+                  "description": "Import paths the appFactory expression needs",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "pkg": {
+                  "description": "Existing package directory to put the generated test in, so appFactory may use its unexported names",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "test": {
+              "properties": {
+                "pkg": {
+                  "description": "Package directory or import path, for example ./internal/cart",
+                  "type": "string"
+                },
+                "run": {
+                  "description": "go test -run regular expression, for example ^TestAdd$",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "timeoutMs": {
+          "description": "How long compiling and starting may take (default 180000)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_debug_state",
+    "inputSchema": {
+      "properties": {
+        "depth": {
+          "description": "How many levels of fields and elements to load (default 1, max 8)",
+          "type": "integer"
+        },
+        "frame": {
+          "description": "Stack frame whose locals and arguments are loaded (default 0, the top)",
+          "type": "integer"
+        },
+        "id": {
+          "description": "debugSessionId from fw_debug_start",
+          "type": "string"
+        },
+        "maxFields": {
+          "description": "Most struct fields loaded (default 32, max 128)",
+          "type": "integer"
+        },
+        "maxGoroutines": {
+          "description": "Goroutines to list (default 20, max 200)",
+          "type": "integer"
+        },
+        "maxItems": {
+          "description": "Most slice, array or map elements loaded (default 32, max 512)",
+          "type": "integer"
+        },
+        "maxString": {
+          "description": "Longest string value loaded in bytes (default 256, max 4096)",
+          "type": "integer"
+        },
+        "stackDepth": {
+          "description": "Frames to return (default 10, max 100)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_debug_step",
+    "inputSchema": {
+      "properties": {
+        "id": {
+          "description": "debugSessionId from fw_debug_start",
+          "type": "string"
+        },
+        "kind": {
+          "description": "over, into or out",
+          "enum": [
+            "over",
+            "into",
+            "out"
+          ],
+          "type": "string"
+        },
+        "timeoutMs": {
+          "description": "How long to wait for a stop (default 60000)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_debug_stop",
+    "inputSchema": {
+      "properties": {
+        "id": {
+          "description": "debugSessionId from fw_debug_start",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_doclint",
+    "inputSchema": {
+      "properties": {
+        "rootDir": {
+          "description": "Optional directory relative to project root (defaults to project root)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_doctor",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_drive",
+    "inputSchema": {
+      "properties": {
+        "actions": {
+          "description": "Ordered list of drive actions to execute. Fields: type, ref or selector (target), text or value (type, paste, assertText), key (key, pressChord such as Control+K), url (navigate), x and y (viewport point or scroll position), toRef, toSelector, toX, toY or dx and dy (drag end, swipe and wheel distance), steps (drag and swipe path points), perKey (type one key at a time), ime (type through IME composition), append (type without replacing), button (left, right, middle), force (send even if the target is covered). waitFor takes condition plus selector (selectorVisible), text (textPresent), signalKey and value as JSON text (signalEquals), quietMs (networkIdle), level and contains (consoleMatch), and timeoutMs (at most 100000)",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "actions"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_error_code_lookup",
+    "inputSchema": {
+      "properties": {
+        "code": {
+          "description": "Optional exact FW-* error code (e.g. FW-RX-CYCLE)",
+          "type": "string"
+        },
+        "family": {
+          "description": "Optional family filter (e.g. rx, parallel, hydrate, ssr, router, rpc, sec, build, mcp, vet, conc)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_export",
+    "inputSchema": {
+      "properties": {
+        "allowCSRFallback": {
+          "description": "Allow export when features.ssrMode is not csr",
+          "type": "boolean"
+        },
+        "apiOrigin": {
+          "description": "API origin URL for s3 upload-plan.json",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "outDir": {
+          "description": "Output directory relative to project root (default dist/export)",
+          "type": "string"
+        },
+        "precompressedEdge": {
+          "description": "Emit precompressed edge middleware and retain .br/.gz/.zst sidecars",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "Export target: nginx, caddy, cloudflare, netlify, vercel, s3, or github-pages",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_export_test",
+    "inputSchema": {
+      "properties": {
+        "appFactory": {
+          "description": "Go expression that returns the fixture *app.App for testkit.WithApp",
+          "type": "string"
+        },
+        "dryRun": {
+          "description": "Return generated code and diff without writing to disk",
+          "type": "boolean"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (required when writing outPath with dryRun=false)",
+          "type": "string"
+        },
+        "outPath": {
+          "description": "Relative output file path inside project directory",
+          "type": "string"
+        },
+        "packageName": {
+          "description": "Go package name for generated test file (default app_test)",
+          "type": "string"
+        },
+        "recordingId": {
+          "description": "Recording ID to export",
+          "type": "string"
+        },
+        "testName": {
+          "description": "Exported Go test function name (e.g. TestCheckoutFlow)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "recordingId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_feature_disable",
+    "inputSchema": {
+      "properties": {
+        "feature": {
+          "description": "Feature name",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        }
+      },
+      "required": [
+        "feature"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_feature_enable",
+    "inputSchema": {
+      "properties": {
+        "feature": {
+          "description": "Feature name",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        }
+      },
+      "required": [
+        "feature"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_feature_list",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_flag_create",
+    "inputSchema": {
+      "properties": {
+        "default": {
+          "description": "Default flag value"
+        },
+        "description": {
+          "description": "Optional description",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "name": {
+          "description": "Flag name",
+          "type": "string"
+        },
+        "type": {
+          "description": "Flag type (bool, string, number)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_flag_delete",
+    "inputSchema": {
+      "properties": {
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "name": {
+          "description": "Flag name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_flag_update",
+    "inputSchema": {
+      "properties": {
+        "default": {
+          "description": "New default value"
+        },
+        "description": {
+          "description": "New description",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "name": {
+          "description": "Flag name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_highlight",
+    "inputSchema": {
+      "properties": {
+        "clear": {
+          "description": "Remove the current outline instead of drawing one",
+          "type": "boolean"
+        },
+        "durationMs": {
+          "description": "Keep the outline this long (default 3000; 0 keeps it until cleared; maximum 60000)",
+          "type": "integer"
+        },
+        "key": {
+          "description": "h.For row key (string or number) when name matches several rows"
+        },
+        "label": {
+          "description": "Label text (default: component name and owner ID)",
+          "type": "string"
+        },
+        "name": {
+          "description": "Component name (function name, or the name given to rx.DevName); pair with key to pick one h.For row",
+          "type": "string"
+        },
+        "ownerId": {
+          "description": "Component owner ID from fw_component_tree",
+          "type": "integer"
+        },
+        "ref": {
+          "description": "Element ref ID from fw_snapshot; selects the component that renders the element",
+          "type": "string"
+        },
+        "scroll": {
+          "description": "Scroll the component into view first (default true)",
+          "type": "boolean"
+        },
+        "selector": {
+          "description": "CSS selector of an element inside the component",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_i18n_add_key",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Return unified diff without writing",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision of target file",
+          "type": "string"
+        },
+        "file": {
+          "description": "Relative path to target Go file",
+          "type": "string"
+        },
+        "key": {
+          "description": "Message key e.g. greeting",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "locale": {
+          "description": "Target locale tag e.g. es",
+          "type": "string"
+        },
+        "value": {
+          "description": "Message value e.g. Hola",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "locale",
+        "key",
+        "value"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_i18n_audit",
+    "inputSchema": {
+      "properties": {
+        "dir": {
+          "description": "Optional relative directory to scan (default project root)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_import_html",
+    "inputSchema": {
+      "properties": {
+        "file": {
+          "description": "Project-relative path to an HTML/JSX file to convert",
+          "type": "string"
+        },
+        "html": {
+          "description": "Inline HTML5 or JSX snippet to convert",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_inspect",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_job_cancel",
+    "inputSchema": {
+      "properties": {
+        "jobId": {
+          "description": "Job ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_job_status",
+    "inputSchema": {
+      "properties": {
+        "jobId": {
+          "description": "Job ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_lease_acquire",
+    "inputSchema": {
+      "properties": {
+        "holder": {
+          "description": "Caller identifier",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Short reason for write lease",
+          "type": "string"
+        },
+        "ttlSec": {
+          "description": "Lease TTL in seconds (max 300)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "holder"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_lease_release",
+    "inputSchema": {
+      "properties": {
+        "leaseId": {
+          "description": "Active leaseId",
+          "type": "string"
+        }
+      },
+      "required": [
+        "leaseId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_lease_renew",
+    "inputSchema": {
+      "properties": {
+        "leaseId": {
+          "description": "Active leaseId",
+          "type": "string"
+        },
+        "ttlSec": {
+          "description": "New TTL in seconds (max 300)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "leaseId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_lease_status",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_navigate",
+    "inputSchema": {
+      "properties": {
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID",
+          "type": "string"
+        },
+        "url": {
+          "description": "Target URL or path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_network",
+    "inputSchema": {
+      "properties": {
+        "failed": {
+          "description": "Only failed requests and responses with status 400 or more",
+          "type": "boolean"
+        },
+        "filter": {
+          "description": "Keep entries whose URL, RPC name, status or error code contains this text",
+          "type": "string"
+        },
+        "includeBodies": {
+          "description": "Include redacted request and response bodies where captured",
+          "type": "boolean"
+        },
+        "includeHeaders": {
+          "description": "Include request and response headers, with secrets redacted",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Keep only the newest N entries",
+          "type": "integer"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        },
+        "since": {
+          "description": "Only entries with seq greater than this cursor",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_owner_tree",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Browser session ID",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_parallel_create",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Return unified diff without writing",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision of target file",
+          "type": "string"
+        },
+        "file": {
+          "description": "Relative path to target Go file",
+          "type": "string"
+        },
+        "inType": {
+          "description": "Input Go type (default struct{})",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Task kind: task or stream (default task)",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "outType": {
+          "description": "Output Go type (default struct{})",
+          "type": "string"
+        },
+        "registry": {
+          "description": "Registry expression e.g. Reg",
+          "type": "string"
+        },
+        "taskName": {
+          "description": "Wire task name e.g. indexDocs",
+          "type": "string"
+        },
+        "varName": {
+          "description": "Go variable name e.g. IndexDocs",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "registry",
+        "varName",
+        "taskName"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_parallel_list",
+    "inputSchema": {
+      "properties": {
+        "dir": {
+          "description": "Optional relative directory to scan (default project root)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_probes",
+    "inputSchema": {
+      "properties": {
+        "disable": {
+          "description": "Label globs to turn off",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "disableAll": {
+          "description": "Turn every probe off",
+          "type": "boolean"
+        },
+        "enable": {
+          "description": "Label globs to turn on, for example [\"cart.*\"]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "label": {
+          "description": "Only records whose label matches this glob",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (required with enable, disable, disableAll or reset)",
+          "type": "string"
+        },
+        "reset": {
+          "description": "Drop stored records before reading",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        },
+        "since": {
+          "description": "Only records with seq greater than this cursor",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_profile",
+    "inputSchema": {
+      "properties": {
+        "actions": {
+          "description": "Optional ordered drive actions to execute while profiling (requires write lease)",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (required when actions are supplied)",
+          "type": "string"
+        },
+        "reset": {
+          "description": "Reset scale profile counters before profiling",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        },
+        "topN": {
+          "description": "Maximum number of top watchers and list copy entries to return (default 10)",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_recording_start",
+    "inputSchema": {
+      "properties": {
+        "label": {
+          "description": "Optional label for this recording",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_recording_stop",
+    "inputSchema": {
+      "properties": {
+        "recordingId": {
+          "description": "Recording ID returned by fw_recording_start",
+          "type": "string"
+        }
+      },
+      "required": [
+        "recordingId"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_reload",
+    "inputSchema": {
+      "properties": {
+        "hard": {
+          "description": "Force full location.reload()",
+          "type": "boolean"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_replay_inspect",
+    "inputSchema": {
+      "properties": {
+        "path": {
+          "description": "Project-scoped path to a .fwreplay.json session file",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_replay_to_test",
+    "inputSchema": {
+      "properties": {
+        "appFactory": {
+          "description": "Optional Go expression that returns the fixture *app.App for testkit.WithApp",
+          "type": "string"
+        },
+        "packageName": {
+          "description": "Go package name for the generated regression test (default app_test)",
+          "type": "string"
+        },
+        "path": {
+          "description": "Project-scoped path to a .fwreplay.json session file (optional if sessionJson is set)",
+          "type": "string"
+        },
+        "sessionJson": {
+          "description": "Inline .fwreplay.json session JSON payload (optional if path is set)",
+          "type": "string"
+        },
+        "testName": {
+          "description": "Go test function name (default TestReplayRegression)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_reprobuild",
+    "inputSchema": {
+      "properties": {
+        "pkg": {
+          "description": "Optional client package override (defaults to fw.json app.clientPkg or ./cmd/client)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_route_create",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Return unified diff without writing",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision of target file",
+          "type": "string"
+        },
+        "handler": {
+          "description": "Go component/handler identifier e.g. UsersPage",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "path": {
+          "description": "Route path e.g. /users",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "handler"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_route_delete",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Return unified diff without writing",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "path": {
+          "description": "Route path to remove",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_route_list",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_route_update",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Return unified diff without writing",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision",
+          "type": "string"
+        },
+        "handler": {
+          "description": "New Go handler identifier",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "path": {
+          "description": "Existing route path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "handler"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_rpc_create",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Return unified diff without writing",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Query, Action, or Stream",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "name": {
+          "description": "Wire RPC name e.g. getUser",
+          "type": "string"
+        },
+        "reqType": {
+          "description": "Request Go type e.g. struct{}",
+          "type": "string"
+        },
+        "resType": {
+          "description": "Response Go type e.g. Greeting",
+          "type": "string"
+        },
+        "varName": {
+          "description": "Exported Go variable name e.g. GetUser",
+          "type": "string"
+        }
+      },
+      "required": [
+        "varName",
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_rpc_delete",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Return unified diff without writing",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "name": {
+          "description": "Wire RPC name or varName to delete",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_rpc_list",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_scaffold_new",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Preview files that would be created without writing to disk",
+          "type": "boolean"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (not required when dryRun=true)",
+          "type": "string"
+        },
+        "name": {
+          "description": "New project directory name (single path segment, no separators)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_screenshot",
+    "inputSchema": {
+      "properties": {
+        "fullPage": {
+          "description": "Capture the whole scrollable page",
+          "type": "boolean"
+        },
+        "selector": {
+          "description": "CSS selector of an element to crop to",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_session_list",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_signal_get",
+    "inputSchema": {
+      "properties": {
+        "key": {
+          "description": "Signal key",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_signal_list",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_signal_set",
+    "inputSchema": {
+      "properties": {
+        "key": {
+          "description": "Signal key",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID",
+          "type": "string"
+        },
+        "value": {
+          "description": "New JSON value"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_size_analyze",
+    "inputSchema": {
+      "properties": {
+        "async": {
+          "description": "Run size analysis asynchronously",
+          "type": "boolean"
+        },
+        "wasmPath": {
+          "description": "Path to built .wasm file",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_skill_read",
+    "inputSchema": {
+      "properties": {
+        "name": {
+          "description": "Skill directory name under skills/ (e.g. upgrade-v1.2-to-v1.3, adopt-derived-list)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_skills_list",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_snapshot",
+    "inputSchema": {
+      "properties": {
+        "includeScreenshot": {
+          "description": "Ask for screenshot data; fails with FW-MCP-SCREENSHOT-UNSUPPORTED when the runtime returns none",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_stack",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_symbolicate",
+    "inputSchema": {
+      "properties": {
+        "symFile": {
+          "description": "Project-relative path to .sym.json symbol map",
+          "type": "string"
+        },
+        "trace": {
+          "description": "Raw Go/Wasm stack trace",
+          "type": "string"
+        }
+      },
+      "required": [
+        "symFile",
+        "trace"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_test_run",
+    "inputSchema": {
+      "properties": {
+        "async": {
+          "description": "Run tests asynchronously",
+          "type": "boolean"
+        },
+        "lanes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_theme_delete_token",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Return unified diff without writing",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "name": {
+          "description": "Token name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_theme_get",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_theme_set_token",
+    "inputSchema": {
+      "properties": {
+        "dryRun": {
+          "description": "Return unified diff without writing",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "Expected SHA-256 revision",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "name": {
+          "description": "Token name e.g. --fw-primary",
+          "type": "string"
+        },
+        "value": {
+          "description": "CSS token value e.g. #2563eb",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_trace_causal",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Browser session ID",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_verify_headless",
+    "inputSchema": {
+      "properties": {
+        "pkg": {
+          "description": "Project-relative Go package pattern to verify (default ./...)",
+          "type": "string"
+        },
+        "run": {
+          "description": "Optional -run regular expression filter for test names",
+          "type": "string"
+        },
+        "timeoutSec": {
+          "description": "Execution timeout in seconds (clamped to 5..120, default 60)",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_vet",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_wait_for",
+    "inputSchema": {
+      "properties": {
+        "condition": {
+          "description": "What to wait for",
+          "enum": [
+            "selectorVisible",
+            "textPresent",
+            "signalEquals",
+            "networkIdle",
+            "consoleMatch"
+          ],
+          "type": "string"
+        },
+        "contains": {
+          "description": "Text a console entry must contain, for consoleMatch",
+          "type": "string"
+        },
+        "key": {
+          "description": "Dev-keyed signal key, for signalEquals",
+          "type": "string"
+        },
+        "level": {
+          "description": "Minimum level for consoleMatch",
+          "enum": [
+            "debug",
+            "log",
+            "info",
+            "warn",
+            "error"
+          ],
+          "type": "string"
+        },
+        "quietMs": {
+          "description": "Silence required for networkIdle (default 500)",
+          "type": "integer"
+        },
+        "selector": {
+          "description": "CSS selector, for selectorVisible",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        },
+        "since": {
+          "description": "For consoleMatch: only entries with seq greater than this (default 0, the whole ring)",
+          "type": "integer"
+        },
+        "source": {
+          "description": "Only console entries from this source, for consoleMatch",
+          "enum": [
+            "go",
+            "framework",
+            "js",
+            "csp",
+            "audit",
+            "network"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "Text to find in the page, for textPresent",
+          "type": "string"
+        },
+        "timeoutMs": {
+          "description": "Give up after this long (default 10000)",
+          "type": "integer"
+        },
+        "value": {
+          "description": "Expected signal value (JSON), for signalEquals"
+        }
+      },
+      "required": [
+        "condition"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_why",
+    "inputSchema": {
+      "properties": {
+        "ref": {
+          "description": "Stable ref ID from fw_snapshot (e.g., e1)",
+          "type": "string"
+        },
+        "selector": {
+          "description": "CSS selector targeting the element",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  }
+]

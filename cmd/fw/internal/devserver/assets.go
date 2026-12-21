@@ -1128,7 +1128,7 @@ const clientCoreJS = `(() => {
     return tel[method](params);
   }
 
-` + componentRPCJS + `
+` + componentRPCJS + stateRPCJS + `
   async function dispatchRPC(method, params) {
     switch (method) {
       case "inspect": return handleInspectRPC();
@@ -1146,6 +1146,10 @@ const clientCoreJS = `(() => {
       case "componentTree": return handleComponentTreeRPC(params || {});
       case "component": return handleComponentRPC(params || {});
       case "highlight": return handleHighlightRPC(params || {});
+      case "signals": return handleSignalsRPC();
+      case "signalSet": return handleSignalSetRPC(params || {});
+      case "ownerTree": return handleOwnerTreeRPC();
+      case "causal": return handleCausalRPC();
       default: throw new Error("unknown RPC method: " + method);
     }
   }
@@ -1212,7 +1216,8 @@ const clientCoreJS = `(() => {
         token: sessionToken,
         sessionId: tabSessionID,
         predecessor: predecessor || "",
-        url: location.href
+        url: location.href,
+        state: "rpc"
       }));
     });
     ws.addEventListener("message", (ev) => {
@@ -1371,6 +1376,17 @@ const clientCoreJS = `(() => {
   }
 
   connectAgentWS("");
+
+  // A page kept in the back-forward cache must not hold the agent socket: it is
+  // frozen, so anything sent to it is lost. Reconnect if the page is restored.
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", () => {
+      if (agentWS) agentWS.close(1000, "pagehide");
+    });
+    window.addEventListener("pageshow", (ev) => {
+      if (ev && ev.persisted) connectAgentWS(tabSessionID);
+    });
+  }
 })();
 `
 
