@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
 
 // Mode selects how fw talks to a browser it launched.
@@ -56,7 +58,7 @@ type Browser struct {
 	mode    Mode
 	version Version
 	stderr  *tailBuffer
-	tree    *procTree
+	tree    *proctree.Tree
 
 	exited   chan struct{}
 	stopOnce sync.Once
@@ -160,7 +162,7 @@ func launchOnce(ctx context.Context, exe, root string, mode Mode, opts LaunchOpt
 	cmd.Stderr = stderr
 	// Helper processes inherit stderr; do not let a straggler hold Wait open.
 	cmd.WaitDelay = 2 * time.Second
-	tree, err := newProcTree(cmd)
+	tree, err := proctree.New(cmd)
 	if err != nil {
 		_ = os.RemoveAll(profile)
 		return nil, newError(CodeBrowserLaunch, "prepare the browser's process group", err)
@@ -170,34 +172,23 @@ func launchOnce(ctx context.Context, exe, root string, mode Mode, opts LaunchOpt
 	if mode == ModePipe {
 		if pipes, err = newPipePair(); err != nil {
 			_ = os.RemoveAll(profile)
-			tree.close()
+			tree.Close()
 			return nil, newError(CodeBrowserLaunch, "create debugging pipe", err)
 		}
 		pipes.attach(cmd)
 	}
-	if err := cmd.Start(); err != nil {
-		if pipes != nil {
-			pipes.abort()
-		}
-		_ = os.RemoveAll(profile)
-		tree.close()
-		return nil, newError(CodeBrowserLaunch, "start "+exe, err)
-	}
-	if err := tree.adopt(cmd.Process.Pid); err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		tree.close()
+	if err := tree.Start(); err != nil {
 		if pipes != nil {
 			pipes.abort()
 		}
 		_ = removeProfile(profile)
-		return nil, newError(CodeBrowserLaunch, "take charge of the browser's processes", err)
+		return nil, newError(CodeBrowserLaunch, "start "+exe, err)
 	}
 	b := &Browser{cmd: cmd, pid: cmd.Process.Pid, profile: profile, mode: mode, stderr: stderr, tree: tree, exited: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait()
 		// Helpers can outlive the main process and keep profile files open.
-		tree.kill()
+		tree.Kill()
 		close(b.exited)
 	}()
 	_ = writeProfileLock(profile, profileLock{OwnerPID: os.Getpid(), BrowserPID: b.pid, StartedAt: time.Now().UTC().Format(time.RFC3339)})
@@ -206,6 +197,8 @@ func launchOnce(ctx context.Context, exe, root string, mode Mode, opts LaunchOpt
 		if pipes != nil {
 			pipes.abort()
 		}
+		// A browser that never got ready has nothing to save by quitting.
+		tree.Kill()
 		if stopErr := b.Stop(); stopErr != nil {
 			cause = errors.Join(cause, stopErr)
 		}
@@ -330,52 +323,90 @@ func (b *Browser) AttachFirstPage(ctx context.Context) (*Session, error) {
 	}
 }
 
-// Stop closes the browser and deletes its profile. It asks the browser to quit
-// over DevTools first, then kills whatever is left of it: the main process if it
-// lingers, and every helper, including helpers that outlived a main process that
-// exited on its own. Only processes in the browser's own job object (Windows) or
-// process group are killed. It returns a FW-BROWSER-CLEANUP error when a process
-// or the profile remains. It is safe to call more than once and from several
-// goroutines; every call returns the first call's result.
+// Stop closes the browser and deletes its profile. In order it:
+//
+//  1. asks the browser to quit over DevTools,
+//  2. waits for the main process to exit,
+//  3. kills the browser's job object (Windows) or process group if it has not,
+//  4. waits until no process of the browser runs, including helpers that
+//     outlived a main process that exited on its own,
+//  5. removes the profile, retrying while the system still holds files in it.
+//
+// Only processes in the browser's own job or group are killed. Stop returns a
+// FW-BROWSER-CLEANUP error only when a process or the profile remains after all
+// of those steps; a browser that was merely slow is not an error. It is safe to
+// call more than once and from several goroutines; every call returns the first
+// call's result.
 func (b *Browser) Stop() error {
 	b.stopOnce.Do(func() { b.stopErr = b.stop() })
 	return b.stopErr
 }
 
-// Shutdown timings; variables so tests can shorten them.
+// Shutdown timings; variables so tests can shorten them. Each wait ends as soon
+// as what it waits for happens, so a generous limit costs nothing for a healthy
+// browser. They are sized for Edge on a loaded windows/arm64 machine, where a
+// quit has taken 13s and the teardown of a killed browser 25s.
 var (
-	quitTimeout = 2 * time.Second
-	exitGrace   = 3 * time.Second
+	// quitTimeout bounds the reply to Browser.close.
+	quitTimeout = 5 * time.Second
+	// exitGrace is how long the browser may take to exit after being asked,
+	// before it is killed.
+	exitGrace = 30 * time.Second
+	// killTimeout bounds waiting for killed processes to be gone.
+	killTimeout = 60 * time.Second
 )
 
 func (b *Browser) stop() error {
 	if b.client != nil {
 		quit, cancel := context.WithTimeout(context.Background(), quitTimeout)
-		_ = b.client.Browser().Call(quit, "Browser.close", nil, nil)
+		_ = b.client.Browser().Call(quit, "Browser.close", nil, nil) // a failure only means step 3 is needed
 		cancel()
 		_ = b.client.Close()
-	}
-	pid := strconv.Itoa(b.pid)
-	if !waitFor(b.exited, exitGrace) {
-		b.tree.kill()
-		if !waitFor(b.exited, treeExitTimeout) {
-			b.tree.close()
-			return newError(CodeBrowserCleanup, "browser process "+pid+" did not exit; its profile "+b.profile+" was left in place", nil)
+		if !waitFor(b.exited, exitGrace) {
+			b.tree.Kill()
 		}
 	}
 	// Helpers can still be running, and hold profile files open while they do.
-	reapErr := reapTree(b.tree, treeExitTimeout)
-	b.tree.close()
-	if err := removeProfile(b.profile); err != nil {
-		return newError(CodeBrowserCleanup, "remove profile "+b.profile, errors.Join(err, reapErr))
+	deadline := time.Now().Add(killTimeout)
+	reapErr := b.tree.Reap(killTimeout)
+	exited := waitFor(b.exited, time.Until(deadline))
+	removeErr := removeProfile(b.profile)
+
+	// A teardown can finish while the profile removal waits for it.
+	if !exited {
+		exited = waitFor(b.exited, 0)
 	}
-	if reapErr != nil {
-		return newError(CodeBrowserCleanup, "stop the processes of browser "+pid, reapErr)
+	if reapErr != nil && !b.tree.Alive() {
+		reapErr = nil
 	}
-	return nil
+	b.tree.Close()
+
+	pid := strconv.Itoa(b.pid)
+	var left []string
+	if !exited {
+		left = append(left, "browser process "+pid+" did not exit")
+	} else if reapErr != nil {
+		left = append(left, "processes of browser "+pid+" are still running")
+	}
+	if removeErr != nil {
+		left = append(left, "its profile "+b.profile+" was left in place")
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	return newError(CodeBrowserCleanup, strings.Join(left, "; "), errors.Join(removeErr, reapErr))
 }
 
+// waitFor reports whether ch was closed within d; d of zero or less only checks.
 func waitFor(ch <-chan struct{}, d time.Duration) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+	}
+	if d <= 0 {
+		return false
+	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
