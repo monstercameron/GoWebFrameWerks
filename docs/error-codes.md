@@ -64,6 +64,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-PARALLEL-NO-POOL` | `parallel` | false | Worker booted without an app.ParallelRunner | Register app.WithParallel(parallel.NewPool(reg)) in app.New. | `always-error` |
 | `FW-PARALLEL-WORKER-DIED` | `parallel` | true | Parallel worker crashed or terminated unexpectedly | Check worker panic logs; the pool restarts crashed workers automatically. | `always-error` |
 | `FW-PERF-HEAP-BUDGET` | `perf` | true | Heap high-water mark exceeded the devtools.HeapBudgetConfig threshold | Move large datasets to IndexedDB or Web Workers, or raise HeapBudgetConfig.WarnBytes. | `always-error` |
+| `FW-PERF-RECORD` | `perf` | true | A trace, CPU profile or metrics read could not be completed | Read the message: keep cpuThrottle between 1 and 20 and durationMs at most 60000, name a known network preset, or reopen the browser with fw_browser_open. | `always-error` |
 | `FW-REPLAY-DECODE` | `replay` | true | Malformed replay session JSON | Check the session file is complete, valid UTF-8 JSON as written by replay.EncodeJSON. | `always-error` |
 | `FW-ROUTER-CONFLICT` | `router` | false | Conflicting route patterns in router.Mux | Disambiguate overlapping route patterns following Go net/http.ServeMux precedence. | `always-panic` |
 | `FW-ROUTER-HASH-WITH-SSR` | `router` | false | router.WithHashMode cannot be combined with SSR | Use History mode for SSR or set ssrMode to csr for Hash mode. | `always-error` |

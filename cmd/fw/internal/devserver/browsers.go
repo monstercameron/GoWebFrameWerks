@@ -66,6 +66,8 @@ type ManagedBrowser struct {
 	collector *telemetry.Collector
 	// inputMu serializes trusted input: two fw_drive calls on one page would interleave their pointer and key events.
 	inputMu sync.Mutex
+	// perfMu serializes recordings: one page can run only one trace or CPU profile.
+	perfMu sync.Mutex
 	// faults injects network faults into the page; its state ends with the browser.
 	faults *netfault.Injector
 }
@@ -107,6 +109,8 @@ type BrowserManagerOptions struct {
 	ProfileRoot string
 	// OnEvent receives lifecycle messages for the dev event stream.
 	OnEvent func(Event)
+	// ProjectDir is the application directory; traces and CPU profiles go under its .fw/.
+	ProjectDir string
 }
 
 // BrowserManager owns the headless browsers of one dev server. It records each
@@ -119,7 +123,9 @@ type BrowserManager struct {
 	exe     string
 	root    string
 	onEvent func(Event)
-	launch  func(ctx context.Context, opts cdp.LaunchOptions) (*cdp.Browser, error)
+	// projectDir holds the .fw directory that receives recordings.
+	projectDir string
+	launch     func(ctx context.Context, opts cdp.LaunchOptions) (*cdp.Browser, error)
 
 	mu       sync.Mutex
 	browsers map[string]*ManagedBrowser
@@ -141,14 +147,15 @@ func NewBrowserManager(opts BrowserManagerOptions) *BrowserManager {
 		root = filepath.Join(os.TempDir(), "fw-browsers")
 	}
 	return &BrowserManager{
-		hub:      opts.Hub,
-		baseURL:  opts.BaseURL,
-		max:      max,
-		exe:      opts.Executable,
-		root:     root,
-		onEvent:  opts.OnEvent,
-		launch:   cdp.Launch,
-		browsers: make(map[string]*ManagedBrowser),
+		projectDir: opts.ProjectDir,
+		hub:        opts.Hub,
+		baseURL:    opts.BaseURL,
+		max:        max,
+		exe:        opts.Executable,
+		root:       root,
+		onEvent:    opts.OnEvent,
+		launch:     cdp.Launch,
+		browsers:   make(map[string]*ManagedBrowser),
 	}
 }
 
@@ -256,6 +263,10 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, target stri
 	store.SetAlertHandler(func(a telemetry.Alert) { m.broadcastAlert(a, id, sidForAlerts.Load()) })
 	collector, err := telemetry.Start(setupCtx, page, store)
 	if err != nil {
+		return nil, err
+	}
+	if err := startMetrics(setupCtx, page); err != nil {
+		collector.Stop()
 		return nil, err
 	}
 	nav, err := page.Navigate(setupCtx, target)

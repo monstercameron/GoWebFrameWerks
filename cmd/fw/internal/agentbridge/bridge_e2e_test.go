@@ -557,6 +557,8 @@ func exercise(t *testing.T, s *session) {
 		t.Errorf("fw_profile: got %+v, want a passed drive and a summary", profile)
 	}
 
+	checkPerformanceTools(t, s)
+
 	// Recording.
 	var started struct {
 		RecordingID string `json:"recordingId"`

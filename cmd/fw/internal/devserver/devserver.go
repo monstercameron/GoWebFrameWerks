@@ -158,6 +158,7 @@ func New(opts Options) (*Server, error) {
 		Executable:  opts.BrowserExecutable,
 		ProfileRoot: opts.BrowserProfileRoot,
 		OnEvent:     s.emitEvent,
+		ProjectDir:  opts.ProjectDir,
 	})
 	hub.browsers = s.browsers
 

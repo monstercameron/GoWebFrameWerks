@@ -1,0 +1,385 @@
+package devserver
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/perf"
+)
+
+var _ mcpserver.AgentPerfHub = (*AgentHub)(nil)
+
+const (
+	// keptRecordings bounds how many traces and profiles stay under .fw/.
+	keptRecordings = 20
+	// defaultRecordMs is how long a recording without actions lasts.
+	defaultRecordMs = 3000
+	// maxTraceBytes bounds one trace file.
+	maxTraceBytes = 256 << 20
+	// settleScript waits for the frame that shows the last action's result.
+	settleScript = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 100))))`
+)
+
+// startMetrics prepares a new page for fw_metrics, before its first navigation.
+func startMetrics(ctx context.Context, page *cdp.Session) error {
+	// Chrome ignores new-document scripts while the Page domain is off.
+	for _, method := range []string{"Page.enable", "Performance.enable"} {
+		if err := page.Call(ctx, method, nil, nil); err != nil {
+			return err
+		}
+	}
+	return page.Call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": perf.VitalsScript}, nil)
+}
+
+// Trace implements mcpserver.AgentPerfHub.
+func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.TraceRequest) (mcpserver.TraceReport, error) {
+	var rep mcpserver.TraceReport
+	mb, err := h.managedFor(sessionID)
+	if err != nil {
+		return rep, err
+	}
+	mb.perfMu.Lock()
+	defer mb.perfMu.Unlock()
+	path, err := h.recordingPath("traces", ".json")
+	if err != nil {
+		return rep, err
+	}
+	categories := req.Categories
+	if len(categories) == 0 {
+		categories = perf.DefaultCategories
+	} else if !slices.Contains(categories, "blink.user_timing") {
+		// The start mark and the framework tracks are user timing.
+		categories = append(slices.Clone(categories), "blink.user_timing")
+	}
+
+	done := mb.page.Subscribe("Tracing.tracingComplete", 1)
+	defer done.Close()
+	restore, err := throttle(ctx, mb, req.RecordOptions)
+	if err != nil {
+		return rep, err
+	}
+	defer restore()
+	err = mb.page.Call(ctx, "Tracing.start", map[string]any{
+		"transferMode": "ReturnAsStream",
+		"streamFormat": "json",
+		"traceConfig":  map[string]any{"includedCategories": categories, "excludedCategories": []string{"*"}},
+	}, nil)
+	if err != nil {
+		return rep, perfError("start tracing", err)
+	}
+	ended := false
+	defer func() {
+		if !ended { // leave the browser ready for the next recording
+			_ = mb.page.Call(context.WithoutCancel(ctx), "Tracing.end", nil, nil)
+		}
+	}()
+	if _, err := mb.page.Evaluate(ctx, perf.PageStartScript, false); err != nil {
+		return rep, perfError("start the page recorder", err)
+	}
+	drive, err := h.exercise(ctx, mb, req.RecordOptions)
+	if err != nil {
+		return rep, err
+	}
+	var record *perf.PageRecord
+	if ev, err := mb.page.Evaluate(ctx, perf.PageStopScript, false); err == nil && ev.Exception == "" {
+		var raw string
+		if json.Unmarshal(ev.Value, &raw) == nil && raw != "" {
+			var r perf.PageRecord
+			if json.Unmarshal([]byte(raw), &r) == nil {
+				record = &r
+			}
+		}
+	}
+
+	ended = true
+	if err := mb.page.Call(ctx, "Tracing.end", nil, nil); err != nil {
+		return rep, perfError("end tracing", err)
+	}
+	var complete struct {
+		Stream string `json:"stream"`
+	}
+	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	select {
+	case ev, ok := <-done.C:
+		if !ok || json.Unmarshal(ev.Params, &complete) != nil || complete.Stream == "" {
+			return rep, perfError("read the trace", nil)
+		}
+	case <-wait.Done():
+		return rep, perfError("the browser did not finish the trace", wait.Err())
+	}
+	size, err := saveStream(ctx, mb.page, complete.Stream, path)
+	if err != nil {
+		return rep, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return rep, perfError("open the trace", err)
+	}
+	defer f.Close()
+	events, err := perf.ReadTrace(f)
+	if err != nil {
+		return rep, err
+	}
+	return mcpserver.TraceReport{SessionID: mb.sessionID, Path: path, Bytes: size, TraceSummary: perf.Summarize(events, record), Drive: drive}, nil
+}
+
+// CPUProfile implements mcpserver.AgentPerfHub.
+func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserver.CPUProfileRequest) (mcpserver.CPUProfileReport, error) {
+	var rep mcpserver.CPUProfileReport
+	mb, err := h.managedFor(sessionID)
+	if err != nil {
+		return rep, err
+	}
+	mb.perfMu.Lock()
+	defer mb.perfMu.Unlock()
+	path, err := h.recordingPath("profiles", ".pb.gz")
+	if err != nil {
+		return rep, err
+	}
+	restore, err := throttle(ctx, mb, req.RecordOptions)
+	if err != nil {
+		return rep, err
+	}
+	defer restore()
+	for _, step := range []struct {
+		method string
+		params any
+	}{
+		{"Profiler.enable", nil},
+		{"Profiler.setSamplingInterval", map[string]any{"interval": perf.SamplingIntervalMicros}},
+		{"Profiler.start", nil},
+	} {
+		if err := mb.page.Call(ctx, step.method, step.params, nil); err != nil {
+			return rep, perfError("start the CPU profiler", err)
+		}
+	}
+	defer func() { _ = mb.page.Call(context.WithoutCancel(ctx), "Profiler.disable", nil, nil) }()
+	started := time.Now()
+	drive, err := h.exercise(ctx, mb, req.RecordOptions)
+	if err != nil {
+		return rep, err
+	}
+	var out struct {
+		Profile perf.CPUProfile `json:"profile"`
+	}
+	if err := mb.page.Call(ctx, "Profiler.stop", nil, &out); err != nil {
+		return rep, perfError("stop the CPU profiler", err)
+	}
+	data, sum, err := perf.Convert(out.Profile, moduleNames(h.projectDir()), req.TopN, started.UnixNano())
+	if err != nil {
+		return rep, err
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return rep, perfError("write the profile", err)
+	}
+	return mcpserver.CPUProfileReport{SessionID: mb.sessionID, Path: path, ProfileSummary: sum, Drive: drive}, nil
+}
+
+// Metrics implements mcpserver.AgentPerfHub.
+func (h *AgentHub) Metrics(ctx context.Context, sessionID string) (perf.Metrics, error) {
+	mb, err := h.managedFor(sessionID)
+	if err != nil {
+		return perf.Metrics{}, err
+	}
+	var out struct {
+		Metrics []struct {
+			Name  string  `json:"name"`
+			Value float64 `json:"value"`
+		} `json:"metrics"`
+	}
+	if err := mb.page.Call(ctx, "Performance.getMetrics", nil, &out); err != nil {
+		return perf.Metrics{}, perfError("read the browser metrics", err)
+	}
+	m := perf.Metrics{SessionID: mb.sessionID, Runtime: make(map[string]float64, len(out.Metrics))}
+	for _, v := range out.Metrics {
+		m.Runtime[v.Name] = v.Value
+	}
+	ev, err := mb.page.Evaluate(ctx, perf.VitalsReadScript, false)
+	if err != nil {
+		return perf.Metrics{}, perfError("read the Web Vitals", err)
+	}
+	var raw string
+	if ev.Exception != "" || json.Unmarshal(ev.Value, &raw) != nil || json.Unmarshal([]byte(raw), &m.WebVitals) != nil {
+		return perf.Metrics{}, perfError("the page holds no Web Vitals collector; reopen it with fw_browser_open", nil)
+	}
+	return m, nil
+}
+
+// exercise runs the actions of a recording and waits out its duration.
+func (h *AgentHub) exercise(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions) (*mcpserver.DriveResult, error) {
+	duration := o.DurationMs
+	if duration <= 0 && len(o.Actions) == 0 {
+		duration = defaultRecordMs
+	}
+	timer := time.NewTimer(time.Duration(duration) * time.Millisecond)
+	defer timer.Stop()
+	var drive *mcpserver.DriveResult
+	if len(o.Actions) > 0 {
+		res, err := h.Drive(ctx, mb.sessionID, o.Actions)
+		if err != nil {
+			return nil, err
+		}
+		drive = &res
+	}
+	if duration > 0 {
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil, perfError("the recording was cancelled", ctx.Err())
+		}
+	}
+	if _, err := mb.page.Evaluate(ctx, settleScript, true); err != nil {
+		return nil, perfError("wait for the last frame", err)
+	}
+	return drive, nil
+}
+
+// throttle applies the CPU and network limits of a recording and returns the
+// function that lifts them.
+func throttle(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions) (func(), error) {
+	conditions, limitNetwork, err := perf.Network(o.Network)
+	if err != nil {
+		return nil, err
+	}
+	bg := context.WithoutCancel(ctx)
+	var undo []func()
+	restore := func() {
+		for _, f := range undo {
+			f()
+		}
+	}
+	network := func(ctx context.Context, latency, down, up float64) error {
+		return mb.page.Call(ctx, "Network.emulateNetworkConditions", map[string]any{
+			"offline": mb.faults.State().Offline, "latency": latency, "downloadThroughput": down, "uploadThroughput": up,
+		}, nil)
+	}
+	if o.CPUThrottle > 1 {
+		if err := mb.page.Call(ctx, "Emulation.setCPUThrottlingRate", map[string]any{"rate": o.CPUThrottle}, nil); err != nil {
+			return nil, perfError("throttle the CPU", err)
+		}
+		undo = append(undo, func() { _ = mb.page.Call(bg, "Emulation.setCPUThrottlingRate", map[string]any{"rate": 1}, nil) })
+	}
+	if limitNetwork {
+		if err := network(ctx, conditions.LatencyMs, conditions.DownloadBytes, conditions.UploadBytes); err != nil {
+			restore()
+			return nil, perfError("throttle the network", err)
+		}
+		undo = append(undo, func() { _ = network(bg, 0, -1, -1) })
+	}
+	return restore, nil
+}
+
+// saveStream copies a protocol IO stream to path.
+func saveStream(ctx context.Context, page *cdp.Session, handle, path string) (int64, error) {
+	defer func() {
+		_ = page.Call(context.WithoutCancel(ctx), "IO.close", map[string]any{"handle": handle}, nil)
+	}()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return 0, perfError("create the trace file", err)
+	}
+	defer f.Close()
+	var size int64
+	for {
+		var chunk struct {
+			Data   string `json:"data"`
+			EOF    bool   `json:"eof"`
+			Base64 bool   `json:"base64Encoded"`
+		}
+		if err := page.Call(ctx, "IO.read", map[string]any{"handle": handle, "size": 1 << 20}, &chunk); err != nil {
+			return 0, perfError("read the trace", err)
+		}
+		data := []byte(chunk.Data)
+		if chunk.Base64 {
+			if data, err = base64.StdEncoding.DecodeString(chunk.Data); err != nil {
+				return 0, perfError("decode the trace", err)
+			}
+		}
+		size += int64(len(data))
+		if size > maxTraceBytes {
+			return 0, perfError("the trace is larger than 256 MiB; record for a shorter time or name fewer categories", nil)
+		}
+		if _, err := f.Write(data); err != nil {
+			return 0, perfError("write the trace", err)
+		}
+		if chunk.EOF {
+			return size, f.Close()
+		}
+	}
+}
+
+// projectDir returns the application directory of the managed browsers.
+func (h *AgentHub) projectDir() string {
+	if h.browsers == nil {
+		return ""
+	}
+	return h.browsers.projectDir
+}
+
+// recordingPath names a new file under .fw/<kind> and removes the oldest
+// recordings beyond keptRecordings, so repeated runs do not fill the disk.
+func (h *AgentHub) recordingPath(kind, ext string) (string, error) {
+	root := h.projectDir()
+	if root == "" {
+		return "", perfError("the dev server has no project directory for recordings", nil)
+	}
+	dir := filepath.Join(root, ".fw", kind)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", perfError("create "+dir, err)
+	}
+	if entries, err := os.ReadDir(dir); err == nil {
+		var old []string // names start with the time, so ReadDir's order is age order
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasPrefix(e.Name(), "run-") && strings.HasSuffix(e.Name(), ext) {
+				old = append(old, e.Name())
+			}
+		}
+		for i := 0; i <= len(old)-keptRecordings; i++ {
+			_ = os.Remove(filepath.Join(dir, old[i]))
+		}
+	}
+	// The sequence number keeps two recordings made within one clock tick apart.
+	seq := strconv.FormatInt(1_000_000+h.recordSeq.Add(1)%1_000_000, 10)[1:]
+	return filepath.Join(dir, "run-"+time.Now().UTC().Format("20060102-150405.000")+"-"+seq+ext), nil
+}
+
+// moduleNames reads the module paths of the application's go.mod, which the CPU
+// profile needs to turn WebAssembly names back into Go names.
+func moduleNames(projectDir string) perf.Names {
+	names := perf.Names{Modules: []string{"github.com/monstercameron/GoWebFrameWerks"}}
+	raw, err := os.ReadFile(filepath.Join(projectDir, "go.mod"))
+	if err != nil {
+		return names
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 0 && fields[0] == "require" {
+			fields = fields[1:]
+		}
+		switch {
+		case len(fields) >= 2 && fields[0] == "module":
+			names.AppModule = strings.Trim(fields[1], `"`)
+		case len(fields) >= 2 && strings.HasPrefix(fields[1], "v"):
+			names.Modules = append(names.Modules, fields[0])
+		}
+	}
+	return names
+}
+
+func perfError(msg string, cause error) error {
+	// A coded protocol error keeps its own code.
+	if cdp.CodeOf(cause) != "" {
+		return cause
+	}
+	return &perf.Error{Code: perf.CodeRecord, Message: msg, Cause: cause}
+}

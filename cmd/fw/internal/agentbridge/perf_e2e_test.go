@@ -1,0 +1,90 @@
+package agentbridge_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/perf"
+)
+
+// checkPerformanceTools answers "which Go function made this interaction slow"
+// with fw_trace, fw_cpu_profile and fw_metrics alone.
+func checkPerformanceTools(t *testing.T, s *session) {
+	t.Helper()
+	slow := []map[string]any{{"type": "click", "selector": "#slow"}}
+
+	var trace struct {
+		Path string `json:"path"`
+		perf.TraceSummary
+		Drive *driveResult `json:"drive"`
+	}
+	raw := s.ok(t, "fw_trace", map[string]any{"actions": slow}, &trace)
+	if trace.Drive == nil || !trace.Drive.Passed {
+		t.Errorf("fw_trace: got drive %+v, want a passed drive", trace.Drive)
+	}
+	named := slices.ContainsFunc(trace.LongFrames, func(f perf.LongFrame) bool {
+		return f.DurationMs >= 300 && slices.ContainsFunc(f.Causes, func(c perf.Span) bool {
+			return c.Label == "on:click" && c.Detail == "button#slow" && c.DurationMs >= 300
+		})
+	})
+	if !named {
+		t.Errorf("fw_trace: got %.2000s, want a long frame naming the on:click span of button#slow", raw)
+	}
+	if trace.StyleRecalc.Count == 0 || trace.Paint.Count == 0 || len(trace.LongTasks) == 0 {
+		t.Errorf("fw_trace: got %d style recalcs, %d paints and %d long tasks, want all three", trace.StyleRecalc.Count, trace.Paint.Count, len(trace.LongTasks))
+	}
+	t.Logf("fw_trace: %.1500s", raw)
+	f, err := os.Open(trace.Path)
+	if err != nil {
+		t.Fatalf("fw_trace file: %v", err)
+	}
+	defer f.Close()
+	events, err := perf.ReadTrace(f)
+	if err != nil {
+		t.Fatalf("fw_trace file: %v", err)
+	}
+	for _, e := range events {
+		if e.Name == "" && e.Ph == "" {
+			t.Fatalf("fw_trace file: got an event without name and phase, want trace events: %+v", e)
+		}
+	}
+
+	var throttled struct {
+		Path string `json:"path"`
+	}
+	s.ok(t, "fw_trace", map[string]any{"durationMs": 300, "cpuThrottle": 2, "network": "fast3g"}, &throttled)
+	s.fails(t, "fw_trace", map[string]any{"cpuThrottle": 99}, perf.CodeRecord)
+
+	var profile struct {
+		Path string `json:"path"`
+		perf.ProfileSummary
+	}
+	raw = s.ok(t, "fw_cpu_profile", map[string]any{"actions": slow}, &profile)
+	t.Logf("fw_cpu_profile: %.2000s", raw)
+	top := profile.Top[:min(3, len(profile.Top))]
+	if !slices.ContainsFunc(top, func(c perf.FunctionCost) bool { return c.Name == "app/ui.burnCPU" }) {
+		t.Errorf("fw_cpu_profile: got top %+v, want app/ui.burnCPU in the first 3", top)
+	}
+	if !slices.ContainsFunc(profile.AppTop, func(c perf.FunctionCost) bool { return c.Name == "app/ui.burnCPU" }) {
+		t.Errorf("fw_cpu_profile: got appTop %+v, want app/ui.burnCPU", profile.AppTop)
+	}
+	cmd := exec.Command("go", "tool", "pprof", "-top", profile.Path)
+	cmd.Env = append(os.Environ(), "PPROF_TMPDIR="+t.TempDir())
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "app/ui.burnCPU") {
+		t.Errorf("go tool pprof -top: got %v and %.1500s, want app/ui.burnCPU", err, out)
+	}
+
+	var metrics perf.Metrics
+	raw = s.ok(t, "fw_metrics", nil, &metrics)
+	v := metrics.WebVitals
+	if v.LCPMs == nil || v.INPMs == nil || *v.INPMs < 300 || metrics.Runtime["JSHeapUsedSize"] <= 0 || metrics.Runtime["Nodes"] <= 0 {
+		data, _ := json.Marshal(metrics.WebVitals)
+		t.Errorf("fw_metrics: got vitals %s, want LCP, an INP of at least 300 ms and heap and node counts", data)
+	}
+	t.Logf("fw_metrics: %.900s", raw)
+}

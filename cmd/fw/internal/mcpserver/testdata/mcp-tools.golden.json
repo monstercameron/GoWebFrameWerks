@@ -446,6 +446,50 @@
     }
   },
   {
+    "name": "fw_cpu_profile",
+    "inputSchema": {
+      "properties": {
+        "actions": {
+          "description": "fw_drive actions to run while recording",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "cpuThrottle": {
+          "description": "Slow the CPU by this factor, 1 to 20, while recording",
+          "type": "number"
+        },
+        "durationMs": {
+          "description": "Record at least this long, at most 60000 (default: until the actions end, or 3000 without actions)",
+          "type": "integer"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed with actions or throttling)",
+          "type": "string"
+        },
+        "network": {
+          "description": "Throttle the network while recording",
+          "enum": [
+            "slow3g",
+            "fast3g",
+            "slow4g"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        },
+        "topN": {
+          "description": "Maximum functions per list (default 10)",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_crash_report",
     "inputSchema": {
       "properties": {
@@ -1222,6 +1266,18 @@
     "name": "fw_lease_status",
     "inputSchema": {
       "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_metrics",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
       "type": "object"
     }
   },
@@ -2111,6 +2167,53 @@
         "name",
         "value"
       ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_trace",
+    "inputSchema": {
+      "properties": {
+        "actions": {
+          "description": "fw_drive actions to run while recording",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "categories": {
+          "description": "Trace categories instead of the default set",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cpuThrottle": {
+          "description": "Slow the CPU by this factor, 1 to 20, while recording",
+          "type": "number"
+        },
+        "durationMs": {
+          "description": "Record at least this long, at most 60000 (default: until the actions end, or 3000 without actions)",
+          "type": "integer"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed with actions or throttling)",
+          "type": "string"
+        },
+        "network": {
+          "description": "Throttle the network while recording",
+          "enum": [
+            "slow3g",
+            "fast3g",
+            "slow4g"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
       "type": "object"
     }
   },
