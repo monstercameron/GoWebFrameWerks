@@ -33,14 +33,33 @@ const SHOTS = process.env.E2E_SHOTS || "";
 const cleanups = new Set();
 function onExit(fn) { cleanups.add(fn); return () => { if (cleanups.delete(fn)) try { fn(); } catch {} }; }
 function cleanupAll() { for (const fn of [...cleanups]) { cleanups.delete(fn); try { fn(); } catch {} } }
+// The handlers are registered once for the whole process, so every exit path (a watchdog or an
+// uncaught error included) kills what is still running and deletes its profile and temp dirs.
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { cleanupAll(); process.exit(130); });
+process.on("exit", cleanupAll);
+
+// removeDir deletes dir after its owner has been killed. Windows keeps a browser profile locked
+// until the whole process tree is gone, hence the retries.
+function removeDir(dir) {
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch {}
+}
 
 function killTree(proc) {
-  if (!proc || !proc.pid) return;
+  if (!proc || !proc.pid || proc.exitCode !== null || proc.signalCode !== null) return;
   try {
     if (process.platform === "win32") execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
     else proc.kill("SIGTERM");
   } catch { try { proc.kill(); } catch {} }
+}
+
+// stopTree kills proc's tree and waits for its close event, so the files it held are free.
+function stopTree(proc, timeoutMs = 5000) {
+  if (!proc || !proc.pid || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, timeoutMs);
+    proc.once("close", () => { clearTimeout(timer); resolve(); });
+    killTree(proc);
+  });
 }
 
 function findChrome() {
@@ -82,13 +101,15 @@ function launchChrome(bin) {
     const args = [...(bin.toLowerCase().includes("headless-shell") ? [] : ["--headless=new"]), "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--disable-extensions", "--disable-sync", "--mute-audio",
       "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "about:blank"];
     const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
-    const release = onExit(() => { killTree(proc); fs.rmSync(dir, { recursive: true, force: true }); });
+    const release = onExit(() => { killTree(proc); removeDir(dir); });
+    // stop is release for the normal path: it waits for the browser tree to close first.
+    const stop = async () => { await stopTree(proc); release(); };
     let err = "";
     const timer = setTimeout(() => { release(); reject(new Error("Chromium did not start:\n" + err)); }, 20000);
     proc.stderr.on("data", (c) => {
       err += c.toString();
       const m = err.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) { clearTimeout(timer); resolve({ proc, port: Number(new URL(m[1]).port), release }); }
+      if (m) { clearTimeout(timer); resolve({ proc, port: Number(new URL(m[1]).port), release, stop }); }
     });
   });
 }
@@ -154,7 +175,7 @@ function serveStatic(dir, port, requested) {
     // Pages sends no policy. This one is as strict as a nonce-less static page can be:
     // no inline script and no eval; styles may be inline because the runtime writes
     // <style> elements and there is no server to issue a nonce for them.
-    if (rel === "index.html") headers["content-security-policy"] = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self'; object-src 'none'; base-uri 'self'";
+    if (rel === "index.html") headers["content-security-policy"] = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'self'";
     res.writeHead(200, headers); res.end(fs.readFileSync(path.join(dir, rel)));
   });
   return new Promise((resolve) => srv.listen(port, "127.0.0.1", () => resolve(srv)));
@@ -371,7 +392,7 @@ async function main() {
     };
     const runInteractions = async () => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fw-rest-files-"));
-      onExit(() => fs.rmSync(tmp, { recursive: true, force: true }));
+      onExit(() => removeDir(tmp));
       const solidPng = (w, h, rgba) => {
         const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
         const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
@@ -620,27 +641,29 @@ async function main() {
         await page.send("Input.dispatchDragEvent", { type: "drop", x: c.x, y: c.y, data });
         await settle(500);
       };
-      const reds = (id, hex) => page.eval(`document.querySelectorAll('[data-testid="photo-preview-${id}"] rect[fill="${hex}"]').length`);
+      // A shown photo is an <img> on a blob: preview URL that decoded to the file's size (28x28).
+      const shown = (scope) => `(() => { const i = document.querySelector('${scope} img[src^="blob:"]'); return !!i && i.complete && i.naturalWidth === 28 && i.naturalHeight === 28; })()`;
+      const photoImgs = (id) => page.eval(`document.querySelectorAll('[data-testid="photo-preview-${id}"] img').length`);
       await dropFile(sel("photo-card-burger"), noteTxt);
       ok(/PNG/.test(await text(sel("photo-msg-burger"))), "a text file is refused with a visible message: " + await text(sel("photo-msg-burger")));
       await dropFile(sel("photo-card-burger"), hugePng);
       ok(/MB|ميغا/.test(await text(sel("photo-msg-burger"))), "an oversize image is refused with a visible message: " + await text(sel("photo-msg-burger")));
-      ok((await reds("burger", "#ff0000")) === 0, "a refused file changes nothing");
+      ok((await photoImgs("burger")) === 0, "a refused file changes nothing");
       await dropFile(sel("photo-card-burger"), redPng);
-      await page.waitFor(`document.querySelectorAll('[data-testid="photo-preview-burger"] rect[fill="#ff0000"]').length > 100`, 6000, "a dropped PNG becomes the preview");
+      await page.waitFor(shown('[data-testid="photo-preview-burger"]'), 6000, "a dropped PNG becomes the preview");
       await ishot("photo-dropped");
       const other = await page.eval(`[...document.querySelectorAll('[data-testid^="photo-card-"]')].map((c) => c.dataset.testid.slice(11)).find((x) => x !== "burger")`);
       await page.send("DOM.enable");
       const doc = await page.send("DOM.getDocument", { depth: 0 });
       const { nodeId } = await page.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: `[data-testid="photo-file-${other}"]` });
       await page.send("DOM.setFileInputFiles", { nodeId, files: [bluePng] });
-      await page.waitFor(`document.querySelectorAll('[data-testid="photo-preview-${other}"] rect[fill="#0000ff"]').length > 100`, 6000, "the file input takes a photo too").catch(async (e) => { throw new Error(e.message + " | msg=" + await text(sel("photo-msg-" + other)) + " | files=" + await page.eval(`document.querySelector('[data-testid="photo-file-${other}"]').files.length`) + " | other=" + other + " | rects=" + await page.eval(`document.querySelectorAll('[data-testid="photo-preview-${other}"] rect').length`)); });
+      await page.waitFor(shown(`[data-testid="photo-preview-${other}"]`), 6000, "the file input takes a photo too").catch(async (e) => { throw new Error(e.message + " | msg=" + await text(sel("photo-msg-" + other)) + " | files=" + await page.eval(`document.querySelector('[data-testid="photo-file-${other}"]').files.length`) + " | other=" + other + " | imgs=" + await photoImgs(other)); });
       await click(sel("photo-reset-" + other));
-      await page.waitFor(`document.querySelectorAll('[data-testid="photo-preview-${other}"] rect[fill="#0000ff"]').length === 0`, 4000, "Remove photo restores the art");
+      await page.waitFor(`document.querySelectorAll('[data-testid="photo-preview-${other}"] img').length === 0`, 4000, "Remove photo restores the art");
       await click(sel("nav-floor")); await has(sel("table-D1"));
       await page.eval(`document.querySelector(${q(sel(busy))}).click()`);
       await page.waitFor(`/^\\/tables\\/\\d+$/.test(location.pathname)`, 8000, "an order screen");
-      await page.waitFor(`document.querySelectorAll('[data-testid="item-burger"] rect[fill="#ff0000"]').length > 100`, 6000, "the menu card shows the dropped photo");
+      await page.waitFor(shown('[data-testid="item-burger"]'), 6000, "the menu card shows the dropped photo");
       metrics.interactions.photoDrop = true;
 
       // 10. the panel with focus is highlighted
@@ -729,7 +752,7 @@ async function main() {
       await click(sel("nav-sim")); await has(sel("sim-pause")); await click(sel("sim-pause"));
       await setSize(1280, 900);
       metrics.interactions.follow = true;
-      fs.rmSync(tmp, { recursive: true, force: true });
+      removeDir(tmp);
     };
     if (process.env.E2E_FOCUS === "interact") {
       await page.send("Page.navigate", { url: base + "/floor" });
@@ -1140,11 +1163,13 @@ async function main() {
     if (problems.length) console.error("console problems so far:\n" + problems.join("\n"));
     process.exitCode = 1;
   } finally {
-    chrome.release(); if (srv) killTree(srv); cleanupAll();
+    await chrome.stop(); await stopTree(srv); cleanupAll();
   }
 }
-async function staticMain(dir) {
-  fs.rmSync(dir, { recursive: true, force: true });
+async function staticMain(dir, temporary) {
+  removeDir(dir);
+  // A build dir the caller did not name is scratch: it goes with the run. A named one stays for inspection.
+  if (temporary) onExit(() => removeDir(dir));
   buildStatic(dir);
   const port = await reservePort();
   const requested = [];
@@ -1262,10 +1287,10 @@ async function staticMain(dir) {
     if (problems.length) console.error("console problems so far:\n" + problems.join("\n"));
     process.exitCode = 1;
   } finally {
-    chrome.release(); srv.close(); cleanupAll();
+    await chrome.stop(); srv.close(); cleanupAll();
   }
 }
 
 const staticAt = process.argv.indexOf("--static");
-if (staticAt >= 0) staticMain(path.resolve(process.argv[staticAt + 1] || path.join(os.tmpdir(), "fw-rest-static")));
+if (staticAt >= 0) staticMain(path.resolve(process.argv[staticAt + 1] || path.join(os.tmpdir(), "fw-rest-static")), !process.argv[staticAt + 1]);
 else main();

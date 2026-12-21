@@ -1,13 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"image"
-	_ "image/gif"  // register the decoders image.Decode needs for a dropped picture
-	_ "image/jpeg" // see above
-	_ "image/png"  // see above
 	"math"
 	"strconv"
 	"strings"
@@ -90,8 +85,7 @@ type droppedFile struct {
 	Size       int64
 	State      string
 	Text       string
-	Cols, Rows int
-	Pix        string
+	Preview    h.PreviewURL // set for a picture; the browser decodes and draws it
 }
 
 // dropLimits is the cap FilesFromDropWith enforces. A rejected file is named
@@ -326,8 +320,15 @@ func renderDemo15Gestures(ctx context.Context) h.Node {
 		for _, f := range accepted {
 			nextFile++
 			id := nextFile
-			files.Append(droppedFile{ID: id, Name: f.Name, Type: orUnknown(f.Type), Size: f.Size, State: "reading"})
 			f := f
+			if strings.HasPrefix(strings.ToLower(f.Type), "image/") {
+				// A picture is shown through a preview URL, revoked with its owner.
+				// The owner is a child of the demo, so it lives as long as the page.
+				pctx, _ := rx.NewRootContext(ctx)
+				files.Append(droppedFile{ID: id, Name: f.Name, Type: orUnknown(f.Type), Size: f.Size, State: "image", Preview: f.PreviewURL(pctx)})
+				continue
+			}
+			files.Append(droppedFile{ID: id, Name: f.Name, Type: orUnknown(f.Type), Size: f.Size, State: "reading"})
 			// The bytes are read after the handler returns: the browser forbids
 			// reading them inside it.
 			app.Go(ctx, func(c context.Context) {
@@ -375,8 +376,10 @@ func renderDemo15Gestures(ctx context.Context) h.Node {
 				kind, ext := fileKind(item.Peek().Name, item.Peek().Type)
 				return h.Div(gFileStyle, h.TestID("g-file"),
 					h.Div(gFrameStyle,
-						h.If(func(t *rx.Track) bool { return f(t).Cols > 0 }, func(context.Context) h.Node { return mosaicSVG(f(rx.Untracked())) }),
-						h.If(func(t *rx.Track) bool { return f(t).Cols == 0 }, func(context.Context) h.Node { return fileIcon(kind, ext, false) })),
+						h.If(func(t *rx.Track) bool { return !f(t).Preview.IsZero() }, func(context.Context) h.Node {
+							return h.ImagePreview(f(rx.Untracked()).Preview, "", h.ImageItems(aDrawing, previewFit, h.TestID("g-preview")))
+						}),
+						h.If(func(t *rx.Track) bool { return f(t).Preview.IsZero() }, func(context.Context) h.Node { return fileIcon(kind, ext, false) })),
 					h.Div(colTightStyle,
 						h.Div(gNameRowStyle,
 							h.Span(gNameStyle, h.Attr("title", item.Peek().Name), h.T(item.Peek().Name)),
@@ -411,7 +414,7 @@ func renderDemo15Gestures(ctx context.Context) h.Node {
 		field("Part number", h.Input(inputDarkStyle, h.Ref(partRef), h.TestID("g-part"), h.Type("text"), h.Aria("label", "Part number"), h.Attr("autocomplete", "off"), h.Attr("spellcheck", "false"),
 			h.BindValue(part),
 			h.OnBeforeInput(func(e h.Event) {
-				data, _ := beforeInputData(e)
+				data := e.InputData()
 				if composing.Peek() || e.IsComposing() || data == "" {
 					return
 				}
@@ -605,69 +608,15 @@ func cleanPart(s string) string {
 	return strings.ToUpper(b.String())
 }
 
-// fillPreview turns the bytes of a dropped file into a preview: a pixel
-// mosaic for a picture, the first characters for text, nothing for the rest.
+// fillPreview turns the bytes of a dropped file into a preview: the first
+// characters for text, nothing for the rest. Pictures never come here: they are
+// shown through a preview URL.
 func fillPreview(d *droppedFile, b []byte) {
 	switch {
-	case strings.HasPrefix(d.Type, "image/"):
-		if cols, rows, pix, ok := mosaic(b); ok {
-			d.Cols, d.Rows, d.Pix, d.State = cols, rows, pix, "image"
-			return
-		}
-		d.State = "no preview"
 	case strings.HasPrefix(d.Type, "text/") || strings.HasSuffix(d.Name, ".csv") || strings.HasSuffix(d.Name, ".json"):
 		s := strings.TrimSpace(string(b[:min(len(b), 240)]))
 		d.Text, d.State = strings.ToValidUTF8(s, "•"), "text"
 	default:
 		d.State = "no preview"
 	}
-}
-
-const mosaicCols = 36
-
-// mosaic averages a picture into a small grid of colours. The sanitizer keeps
-// data: and blob: addresses out of img elements, so the preview is drawn from
-// the decoded pixels instead.
-func mosaic(b []byte) (cols, rows int, pix string, ok bool) {
-	img, _, err := image.Decode(bytes.NewReader(b))
-	if err != nil {
-		return 0, 0, "", false
-	}
-	bd := img.Bounds()
-	w, hgt := bd.Dx(), bd.Dy()
-	if w <= 0 || hgt <= 0 {
-		return 0, 0, "", false
-	}
-	cols = mosaicCols
-	rows = max(1, min(mosaicCols, int(math.Round(float64(hgt)*float64(cols)/float64(w)))))
-	buf := make([]byte, 0, cols*rows*3)
-	for cy := 0; cy < rows; cy++ {
-		y0, y1 := bd.Min.Y+cy*hgt/rows, bd.Min.Y+(cy+1)*hgt/rows
-		for cx := 0; cx < cols; cx++ {
-			x0, x1 := bd.Min.X+cx*w/cols, bd.Min.X+(cx+1)*w/cols
-			var r, g, bl, n uint64
-			for y := y0; y < max(y1, y0+1); y++ {
-				for x := x0; x < max(x1, x0+1); x++ {
-					cr, cg, cb, _ := img.At(x, y).RGBA()
-					r, g, bl, n = r+uint64(cr>>8), g+uint64(cg>>8), bl+uint64(cb>>8), n+1
-				}
-			}
-			buf = append(buf, byte(r/n), byte(g/n), byte(bl/n))
-		}
-	}
-	return cols, rows, string(buf), true
-}
-
-// mosaicSVG draws the grid as one rectangle per cell.
-func mosaicSVG(d droppedFile) h.Node {
-	cells := make([]h.Item, 0, d.Cols*d.Rows+4)
-	cells = append(cells, h.Attr("viewBox", "0 0 "+strconv.Itoa(d.Cols)+" "+strconv.Itoa(d.Rows)), aDrawing,
-		h.Attr("preserveAspectRatio", "xMidYMid meet"), h.Attr("shape-rendering", "crispEdges"), h.Aria("hidden", "true"))
-	for i := 0; i+2 < len(d.Pix); i += 3 {
-		n := i / 3
-		cells = append(cells, h.Elem("rect",
-			h.Attr("x", strconv.Itoa(n%d.Cols)), h.Attr("y", strconv.Itoa(n/d.Cols)), h.Attr("width", "1"), h.Attr("height", "1"),
-			h.Attr("fill", "rgb("+strconv.Itoa(int(d.Pix[i]))+" "+strconv.Itoa(int(d.Pix[i+1]))+" "+strconv.Itoa(int(d.Pix[i+2]))+")")))
-	}
-	return h.Elem("svg", cells...)
 }

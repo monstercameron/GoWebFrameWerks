@@ -91,6 +91,7 @@ type proxyConfig struct {
 	strict   bool
 	admit    ProxyAdmission
 	complete ProxyCompletion
+	server   []ServerOption
 }
 
 // WithProxyRoutes maps full RPC method names to startup-approved base URLs.
@@ -111,6 +112,21 @@ func WithProxyAdmission(admit ProxyAdmission, complete ProxyCompletion) ProxyOpt
 	return func(c *proxyConfig) { c.admit, c.complete = admit, complete }
 }
 
+// WithProxyServerOptions passes server options to a routed proxy, so strict
+// routes, per-OPEN admission and completion compose with the settings
+// NewUpstreamProxy takes. Options from several calls apply in order.
+//
+// These options take effect on the routed proxy: WithAllowedOrigins,
+// WithRequireOrigin, WithServerMaxMessageBytes, WithMaxConcurrentStreams,
+// WithMaxStreamQueueBytes, WithMaxSocketQueueBytes, WithQueueBudget,
+// WithErrorLogger, WithDeliveryCheck and WithBuildPolicy. WithServerCompression
+// has no effect because the proxy forwards each length-prefixed message as it
+// received it. The options only add limits or checks: a denied OPEN still makes
+// no upstream dial, and the delivery check runs after admission.
+func WithProxyServerOptions(opts ...ServerOption) ProxyOption {
+	return func(c *proxyConfig) { c.server = append(c.server, opts...) }
+}
+
 // NewRoutedUpstreamProxy constructs a proxy with method routing and per-call hooks.
 func NewRoutedUpstreamProxy(targetBaseURL string, httpClient *http.Client, opts ...ProxyOption) http.Handler {
 	cfg := proxyConfig{}
@@ -119,13 +135,13 @@ func NewRoutedUpstreamProxy(targetBaseURL string, httpClient *http.Client, opts 
 			option(&cfg)
 		}
 	}
-	p := newUpstreamProxy(targetBaseURL, httpClient)
+	p := newUpstreamProxy(targetBaseURL, httpClient, cfg.server...)
 	p.routes, p.strict, p.admit, p.complete = cfg.routes, cfg.strict, cfg.admit, cfg.complete
 	return p
 }
 
-func newUpstreamProxy(targetBaseURL string, httpClient *http.Client) *UpstreamProxy {
-	return NewUpstreamProxy(targetBaseURL, httpClient).(*UpstreamProxy)
+func newUpstreamProxy(targetBaseURL string, httpClient *http.Client, opts ...ServerOption) *UpstreamProxy {
+	return NewUpstreamProxy(targetBaseURL, httpClient, opts...).(*UpstreamProxy)
 }
 
 // ServeHTTP upgrades a grpc-ws.v1 tunnel and proxies its streams upstream until
@@ -149,6 +165,7 @@ func (p *UpstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	connCtx, connCancel := context.WithCancel(r.Context())
 	defer connCancel()
+	retire := retireOnDenial(p.cfg.closeOnDeliveryDenial, connCancel, ws)
 
 	var (
 		writeMu   sync.Mutex
@@ -232,14 +249,15 @@ func (p *UpstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 
 			ps := &proxyStream{
-				id:            frame.StreamID,
-				ctx:           streamCtx,
-				cancel:        cancel,
-				maxQueueBytes: p.cfg.maxStreamQueueBytes,
-				socketLimit:   p.cfg.maxSocketQueueBytes,
-				budget:        p.cfg.queueBudget,
-				socketBudget:  socketBudget,
-				notifyCh:      make(chan struct{}, 1),
+				id:               frame.StreamID,
+				ctx:              streamCtx,
+				cancel:           cancel,
+				maxQueueBytes:    p.cfg.maxStreamQueueBytes,
+				socketLimit:      p.cfg.maxSocketQueueBytes,
+				budget:           p.cfg.queueBudget,
+				socketBudget:     socketBudget,
+				notifyCh:         make(chan struct{}, 1),
+				onDeliveryDenied: retire,
 			}
 
 			streamsMu.Lock()
@@ -419,6 +437,10 @@ func (p *UpstreamProxy) forwardStream(ps *proxyStream, open OpenPayload, sendFra
 				})
 				return
 			}
+			if tp, ended := ps.contextTrailers(err); ended {
+				_ = sendTrailersFrame(sendFrame, ps.id, tp)
+				return
+			}
 			if p.cfg.errorLogger != nil {
 				p.cfg.errorLogger(open.Method, err)
 			}
@@ -472,6 +494,10 @@ func (p *UpstreamProxy) forwardStream(ps *proxyStream, open OpenPayload, sendFra
 					})
 					return
 				}
+				if tp, ended := ps.contextTrailers(err); ended {
+					_ = sendTrailersFrame(sendFrame, ps.id, tp)
+					return
+				}
 				if p.cfg.errorLogger != nil {
 					p.cfg.errorLogger(open.Method, err)
 				}
@@ -516,6 +542,10 @@ func (p *UpstreamProxy) forwardStream(ps *proxyStream, open OpenPayload, sendFra
 						})
 						return
 					}
+					if tp, ended := ps.contextTrailers(err); ended {
+						_ = sendTrailersFrame(sendFrame, ps.id, tp)
+						return
+					}
 					if p.cfg.errorLogger != nil {
 						p.cfg.errorLogger(open.Method, err)
 					}
@@ -555,6 +585,13 @@ func (p *UpstreamProxy) forwardStream(ps *proxyStream, open OpenPayload, sendFra
 	}
 
 	tp := extractUpstreamTrailers(resp)
+	// A deadline or cancel can end the upstream stream with a reset that reads
+	// as a clean end without a status; report why the stream really ended.
+	if tp.Code == Unavailable || tp.Code == Internal || tp.Code == Unknown {
+		if ctp, ended := ps.contextTrailers(nil); ended {
+			tp = ctp
+		}
+	}
 	_ = sendTrailersFrame(sendFrame, ps.id, tp)
 }
 
@@ -601,6 +638,20 @@ func extractUpstreamTrailers(resp *http.Response) TrailersPayload {
 		}
 		trailers.Append(lk, vals...)
 	}
+	// A trailers-only response (an error before any message) carries the status
+	// and its metadata in the response headers, so no HTTP trailers arrive.
+	if resp.Trailer.Get("Grpc-Status") == "" && resp.Header.Get("Grpc-Status") != "" {
+		for k, vals := range resp.Header {
+			lk := toLowerASCII(k)
+			if lk == "grpc-status" || lk == "grpc-message" || lk == "date" || isReservedGRPCHeader(lk) || strings.HasPrefix(lk, "grpc-accept-") || lk == "grpc-encoding" {
+				continue
+			}
+			if trailers == nil {
+				trailers = make(Metadata)
+			}
+			trailers.Append(lk, vals...)
+		}
+	}
 
 	return TrailersPayload{
 		Code:     code,
@@ -638,6 +689,8 @@ type proxyStream struct {
 	notifyCh    chan struct{}
 	delivery    *deliveryGuard
 	md          Metadata
+	// onDeliveryDenied is nil unless the proxy retires its socket on denial.
+	onDeliveryDenied func()
 }
 
 func (s *proxyStream) notify() {

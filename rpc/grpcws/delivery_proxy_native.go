@@ -31,6 +31,9 @@ func (s *proxyStream) checkDelivery() error {
 	s.mu.Unlock()
 	s.releaseQueue()
 	s.cancel()
+	if s.onDeliveryDenied != nil {
+		s.onDeliveryDenied()
+	}
 	s.notify()
 	return st
 }

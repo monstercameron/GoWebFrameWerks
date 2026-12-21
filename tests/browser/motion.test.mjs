@@ -410,7 +410,10 @@ describe("GoWebFrameWerks anim reduced motion switched on mid-animation", () => 
     expect(await cdp.evalAsync(`${panel}.getAttribute('data-phase')`)).toBe("entering");
 
     await setMotion("reduce");
-    await twoFrames();
+    // The media-query change reaches Go asynchronously, so wait for the
+    // settle instead of a fixed number of frames; a panel that never settles
+    // still fails at the waitFor deadline.
+    await cdp.waitFor(`document.getAnimations().length === 0 && ${panel} && ${panel}.getAttribute('data-phase') === 'entered'`);
 
     expect(await cdp.evalAsync(`document.getAnimations().length`)).toBe(0);
     expect(await cdp.evalAsync(`${panel}.getAttribute('data-phase')`)).toBe("entered");

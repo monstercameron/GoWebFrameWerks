@@ -315,7 +315,7 @@ func shouldSkipInertSibling(sib js.Value) bool {
 			return true
 		}
 	}
-	if sib.Call("hasAttribute", "data-fw-a11y-live").Bool() {
+	if sib.Call("hasAttribute", "data-fw-a11y-live").Bool() || sib.Call("hasAttribute", OverlayRootAttr).Bool() {
 		return true
 	}
 	return false

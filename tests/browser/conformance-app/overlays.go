@@ -31,14 +31,24 @@ func mountScenario() bool {
 		_ = app.Mount("#app", func(ctx context.Context) h.Node {
 			return transformedScenario(ctx, "translate(37px, 53px)")
 		})
+	case "overlays-plain":
+		_ = app.Mount("#app", func(ctx context.Context) h.Node { return transformedScenario(ctx, "none") })
 	case "transformed-scale":
 		_ = app.Mount("#app", func(ctx context.Context) h.Node {
 			return transformedScenario(ctx, "scale(0.8)")
 		})
+	case "modal-overlays":
+		_ = app.Mount("#app", modalScenario)
 	case "pointer":
 		_ = app.Mount("#app", pointerScenario)
+	case "input":
+		mountInput()
+	case "preview":
+		mountPreview()
 	case "wheel":
 		mountWheel()
+	case "retire":
+		mountRetire()
 	case "first-render":
 		mountFirstRender()
 	default:
@@ -48,6 +58,9 @@ func mountScenario() bool {
 }
 
 var overlayOpts = a11y.PositionOptions{Placement: a11y.BottomStart, Offset: 8}
+
+// logicalOpts follows the text direction and stacks above a sticky header.
+var logicalOpts = a11y.PositionOptions{Placement: a11y.BottomStart, Offset: 8, Logical: true, ZIndex: 100}
 
 var popupBox = css.Style(
 	css.Width(css.Px(160)),
@@ -100,11 +113,11 @@ func transformedScenario(ctx context.Context, transform string) h.Node {
 		return css.Style(css.Position("absolute"), css.Left(css.Px(40)), css.Top(css.Px(rowTop(name))))
 	}
 	var menuA, menuP, comboA, comboP, portalA, portalP, tipA, tipP, cmA, cmP h.ElRef
-	menuOv := a11y.PositionOverlay(ctx, &menuA, &menuP, overlayOpts)
-	comboOv := a11y.PositionOverlay(ctx, &comboA, &comboP, overlayOpts)
-	portalOv := a11y.PositionOverlay(ctx, &portalA, &portalP, overlayOpts)
-	tipOv := a11y.PositionOverlay(ctx, &tipA, &tipP, overlayOpts)
-	cmOv := a11y.PositionOverlay(ctx, &cmA, &cmP, overlayOpts)
+	menuOv := a11y.PositionOverlay(ctx, &menuA, &menuP, logicalOpts)
+	comboOv := a11y.PositionOverlay(ctx, &comboA, &comboP, logicalOpts)
+	portalOv := a11y.PositionOverlay(ctx, &portalA, &portalP, logicalOpts)
+	tipOv := a11y.PositionOverlay(ctx, &tipA, &tipP, logicalOpts)
+	cmOv := a11y.PositionOverlay(ctx, &cmA, &cmP, logicalOpts)
 	update := func(ov *a11y.PositionedOverlay) h.Item {
 		return h.OnMount(func(context.Context, *h.ElRef) { ov.Update() })
 	}
@@ -153,28 +166,34 @@ func rowTop(name string) float64 {
 // <input type=range> styled through css.RangeThumbWebKit and RangeTrackWebKit.
 func pointerScenario(context.Context) h.Node {
 	var box h.ElRef
+	shown, probe := rx.New(true), rx.New("none")
 	granted, has, moves, lost, released, bogus := rx.New("none"), rx.New("none"), rx.New(0), rx.New(0), rx.New("none"), rx.New("none")
 	return h.Div(
-		h.Div(
-			h.TestID("capture-box"), h.Ref(&box),
-			css.Style(css.Width(css.Px(100)), css.Height(css.Px(100)), css.Bg("rgb(5, 150, 105)"), css.Position("absolute"), css.Top(css.Px(50)), css.Left(css.Px(50)), css.RawDecl("touch-action", "none")),
-			h.OnPointerDown(func(e h.Event) {
-				granted.Set(strconv.FormatBool(box.SetPointerCapture(e.PointerID())))
-				has.Set(strconv.FormatBool(box.HasPointerCapture(e.PointerID())))
-			}),
-			h.OnPointerMove(func(h.Event) { moves.Update(func(n int) int { return n + 1 }) }),
-			h.OnPointerUp(func(e h.Event) {
-				box.ReleasePointerCapture(e.PointerID())
-				released.Set(strconv.FormatBool(box.HasPointerCapture(e.PointerID())))
-			}),
-			h.OnLostPointerCapture(func(h.Event) { lost.Update(func(n int) int { return n + 1 }) }),
-		),
+		h.If(shown.Get, func(context.Context) h.Node {
+			return h.Div(
+				h.TestID("capture-box"), h.Ref(&box),
+				css.Style(css.Width(css.Px(100)), css.Height(css.Px(100)), css.Bg("rgb(5, 150, 105)"), css.Position("absolute"), css.Top(css.Px(50)), css.Left(css.Px(50)), css.RawDecl("touch-action", "none")),
+				h.OnPointerDown(func(e h.Event) {
+					granted.Set(strconv.FormatBool(box.SetPointerCapture(e.PointerID())))
+					has.Set(strconv.FormatBool(box.HasPointerCapture(e.PointerID())))
+				}),
+				h.OnPointerMove(func(h.Event) { moves.Update(func(n int) int { return n + 1 }) }),
+				h.OnPointerUp(func(e h.Event) {
+					box.ReleasePointerCapture(e.PointerID())
+					released.Set(strconv.FormatBool(box.HasPointerCapture(e.PointerID())))
+				}),
+				h.OnLostPointerCapture(func(h.Event) { lost.Update(func(n int) int { return n + 1 }) }),
+			)
+		}),
 		h.Span(h.TestID("cap-granted"), h.Text(granted.Get)),
 		h.Span(h.TestID("cap-has"), h.Text(has.Get)),
 		h.Span(h.TestID("cap-moves"), h.TextInt(moves.Get)),
 		h.Span(h.TestID("cap-lost"), h.TextInt(lost.Get)),
 		h.Span(h.TestID("cap-released"), h.Text(released.Get)),
 		h.Span(h.TestID("cap-bogus"), h.Text(bogus.Get)),
+		h.Button(h.TestID("unmount-btn"), h.T("Unmount"), h.Click(func() { shown.Set(false) })),
+		h.Span(h.TestID("cap-probe"), h.Text(probe.Get)),
+		h.Button(h.TestID("probe-btn"), h.T("Probe"), h.Click(func() { probe.Set(strconv.FormatBool(box.HasPointerCapture(1) || box.HasPointerCapture(9))) })),
 		h.Button(h.TestID("bogus-btn"), h.T("Bogus"), h.Click(func() { bogus.Set(strconv.FormatBool(box.SetPointerCapture(9999))) })),
 		h.Input(
 			h.TestID("range"), h.Type("range"),

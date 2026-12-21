@@ -75,7 +75,7 @@ type Store struct {
 	photoRev  uint64
 	// Photos are the dish photos dropped on a card, by item ID. They live for
 	// the page; they are not part of the saved service.
-	Photos *rx.Signal[map[string]mosaic]
+	Photos *rx.Signal[map[string]dishPhoto]
 
 	// SaveErr is empty while saving works, "full" when the browser's storage
 	// is out of space and "blocked" when it refuses writes. The service goes on
@@ -138,7 +138,7 @@ func NewStore(ctx context.Context) *Store {
 	s.Hidden = rx.New(false)
 	s.Intent = rx.New("")
 	s.Shortcuts = newDialog()
-	s.Photos = newValue(map[string]mosaic{})
+	s.Photos = newValue(map[string]dishPhoto{})
 	s.undoOrders = map[int]struct{}{}
 	s.restore()
 	// What restore loaded is already in storage, so rebuilding the lists from

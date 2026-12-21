@@ -144,3 +144,82 @@ func TestUnmockedStreamFails(t *testing.T) {
 		t.Fatalf("results got %+v, want one failed", tr.results)
 	}
 }
+
+// TestDeferredStreamCancelInCallback checks that a component that cancels its
+// subscription from a message callback gets one canceled result and no later
+// message, error or result, even though the script keeps driving the run.
+func TestDeferredStreamCancelInCallback(t *testing.T) {
+	boom := errors.New("provider failed")
+	tests := []struct {
+		name  string
+		after func(r *testkit.StreamRun[string, string])
+	}{
+		{"send", func(r *testkit.StreamRun[string, string]) { r.Send("b") }},
+		{"error then complete", func(r *testkit.StreamRun[string, string]) { r.Error(boom); r.Complete() }},
+		{"complete", func(r *testkit.StreamRun[string, string]) { r.Complete() }},
+		{"fail", func(r *testkit.StreamRun[string, string]) { r.Fail(boom) }},
+		{"truncate", func(r *testkit.StreamRun[string, string]) { r.Truncate(boom) }},
+		{"deadline", func(r *testkit.StreamRun[string, string]) { r.DeadlineExceeded() }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testkit.New(t)
+			def := rpc.Stream[string, string](rpc.NewRegistry(), "fx.cancelcb")
+			fx := testkit.DeferredStream(env, def)
+			var (
+				tr     streamTrace
+				cancel func()
+				done   = make(chan struct{})
+			)
+			cancel = def.SubscribeWith(env.Ctx(), "x",
+				func(s string) {
+					tr.msgs = append(tr.msgs, s)
+					cancel()
+				},
+				func(err error) { tr.errs = append(tr.errs, err) },
+				rpc.OnDone(func(r rpc.StreamResult) { tr.results = append(tr.results, r); close(done) }))
+			fx.Run(0).Send("a")
+			tc.after(fx.Run(0))
+			// Why: cancellation reaches the stream through context.AfterFunc on another
+			// goroutine, so the canceled result may arrive after cancel returns.
+			<-done
+			if !slices.Equal(tr.msgs, []string{"a"}) {
+				t.Fatalf("messages got %v, want [a]", tr.msgs)
+			}
+			if len(tr.errs) != 0 {
+				t.Fatalf("errors got %v, want none", tr.errs)
+			}
+			if len(tr.results) != 1 || tr.results[0].Outcome != rpc.StreamCanceled {
+				t.Fatalf("results got %+v, want one canceled", tr.results)
+			}
+		})
+	}
+}
+
+// TestDeferredStreamCancelThenTerminal checks that a terminal call after the
+// component canceled changes nothing: one canceled result, and the second of
+// two overlapping runs still ends with its own outcome.
+func TestDeferredStreamCancelThenTerminal(t *testing.T) {
+	env := testkit.New(t)
+	def := rpc.Stream[string, string](rpc.NewRegistry(), "fx.cancelterm")
+	fx := testkit.DeferredStream(env, def)
+	var old, cur streamTrace
+	cancelOld := subscribeTrace(env.Ctx(), def, "old", &old)
+	subscribeTrace(env.Ctx(), def, "new", &cur)
+	fx.Run(0).Send("old-1")
+	cancelOld()
+	fx.Run(0).Send("old-late")
+	fx.Run(0).Complete()
+	fx.Run(0).Fail(errors.New("late failure"))
+	fx.Run(1).Send("new-1")
+	fx.Run(1).Complete()
+	if !slices.Equal(old.msgs, []string{"old-1"}) || len(old.results) != 1 || old.results[0].Outcome != rpc.StreamCanceled {
+		t.Fatalf("old run got msgs %v results %+v, want [old-1] and one canceled", old.msgs, old.results)
+	}
+	if len(old.errs) != 0 {
+		t.Fatalf("old run errors got %v, want none", old.errs)
+	}
+	if !slices.Equal(cur.msgs, []string{"new-1"}) || len(cur.results) != 1 || cur.results[0].Outcome != rpc.StreamCompleted {
+		t.Fatalf("new run got msgs %v results %+v, want [new-1] and one completed", cur.msgs, cur.results)
+	}
+}

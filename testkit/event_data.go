@@ -23,8 +23,11 @@ type EventData struct {
 	DeltaX, DeltaY, DeltaZ                                                                   float64
 	DeltaMode, TouchCount, FilesCount                                                        int
 	DataText                                                                                 string
-	ScrollTop, ScrollLeft                                                                    float64
-	PropertyName, AnimationName                                                              string
+	// InputData and InputType are the data and inputType of an input or
+	// beforeinput event, as h.Event.InputData and h.Event.InputType report them.
+	InputData, InputType        string
+	ScrollTop, ScrollLeft       float64
+	PropertyName, AnimationName string
 }
 
 // viewData converts the public snapshot to the framework's internal event value.
@@ -38,7 +41,7 @@ func (d EventData) viewData() view.EventData {
 		PageX: d.PageX, PageY: d.PageY, ScreenX: d.ScreenX, ScreenY: d.ScreenY, OffsetX: d.OffsetX, OffsetY: d.OffsetY,
 		MovementX: d.MovementX, MovementY: d.MovementY, PointerID: d.PointerID, PointerType: d.PointerType,
 		Pressure: d.Pressure, DeltaX: d.DeltaX, DeltaY: d.DeltaY, DeltaZ: d.DeltaZ, DeltaMode: d.DeltaMode,
-		TouchCount: d.TouchCount, DataText: d.DataText, FilesCount: d.FilesCount, ScrollTop: d.ScrollTop,
+		TouchCount: d.TouchCount, DataText: d.DataText, InputData: d.InputData, InputType: d.InputType, FilesCount: d.FilesCount, ScrollTop: d.ScrollTop,
 		ScrollLeft: d.ScrollLeft, PropertyName: d.PropertyName, AnimationName: d.AnimationName,
 	}
 }

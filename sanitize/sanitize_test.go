@@ -391,3 +391,19 @@ func TestSanitizeMutationHardening(t *testing.T) {
 		}
 	}
 }
+
+func TestURLRejectsBlobAndDataStrings(t *testing.T) {
+	for _, raw := range []string{
+		"blob:http://localhost/0f9b6c1e",
+		"BLOB:http://localhost/0f9b6c1e",
+		" blob:http://localhost/0f9b6c1e",
+		"data:image/png;base64,iVBORw0KGgo=",
+		"data:text/html,<script>1</script>",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			if got, ok := URL(raw); ok || got != "about:blank" {
+				t.Errorf("URL(%q) = (%q, %v), want (\"about:blank\", false)", raw, got, ok)
+			}
+		})
+	}
+}

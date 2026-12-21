@@ -39,6 +39,7 @@ func handler(files fs.FS) http.Handler {
 		return append([]app.HandlerOption{
 			app.WithAssets(files),
 			app.WithHealthChecks("/livez", "/readyz"),
+			app.WithImagePreviews(),
 		}, extra...)
 	}
 	rendered := restaurant.NewApp().Handler(opts()...)

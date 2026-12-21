@@ -87,6 +87,26 @@ func parsePx(v js.Value) float64 {
 	return f
 }
 
+// zoomScale returns the viewport pixels per layout pixel that an ancestor's
+// CSS zoom gives el, measured on its nearest ancestor wide enough to measure
+// reliably (offsetWidth is an integer). It is 1 when nothing is zoomed. It is
+// only meaningful when no ancestor forms a containing block, so a transform
+// cannot be mistaken for zoom.
+func zoomScale(el js.Value) float64 {
+	for anc := el.Get("parentElement"); !anc.IsNull() && !anc.IsUndefined(); anc = anc.Get("parentElement") {
+		w := anc.Get("offsetWidth")
+		if w.Type() != js.TypeNumber || w.Float() < 32 {
+			continue
+		}
+		scale := anc.Call("getBoundingClientRect").Get("width").Float() / w.Float()
+		if scale <= 0 || (scale > 0.99 && scale < 1.01) {
+			return 1
+		}
+		return scale
+	}
+	return 1
+}
+
 // measurePopup returns the popup's containing block in viewport pixels and its
 // layout size in viewport pixels. The size comes from offsetWidth and
 // offsetHeight, not from the bounding rect, so an entrance animation's scale
@@ -106,6 +126,7 @@ func measurePopup(popup *h.ElRef) (cb containingBlock, size Rect, ok bool) {
 	style := win.Call("getComputedStyle", el)
 	cb.MarginLeft = parsePx(style.Get("marginLeft"))
 	cb.MarginTop = parsePx(style.Get("marginTop"))
+	found := false
 	for anc := el.Get("parentElement"); !anc.IsNull() && !anc.IsUndefined(); anc = anc.Get("parentElement") {
 		if !formsContainingBlock(win.Call("getComputedStyle", anc)) {
 			continue
@@ -117,10 +138,28 @@ func measurePopup(popup *h.ElRef) (cb containingBlock, size Rect, ok bool) {
 		cb.X = r.Get("left").Float() + scale*anc.Get("clientLeft").Float()
 		cb.Y = r.Get("top").Float() + scale*anc.Get("clientTop").Float()
 		cb.Scale = scale
+		found = true
 		break
+	}
+	if !found {
+		scale = zoomScale(el)
+		cb.Scale = scale
 	}
 	size = Rect{Width: el.Get("offsetWidth").Float() * scale, Height: el.Get("offsetHeight").Float() * scale}
 	return cb, size, size.Width > 0 || size.Height > 0
+}
+
+// popupIsRTL reports whether the popup's computed direction is right-to-left.
+func popupIsRTL(popup *h.ElRef) bool {
+	if popup == nil {
+		return false
+	}
+	el, ok := popup.JS()
+	if !ok || el.IsUndefined() || el.IsNull() {
+		return false
+	}
+	dir := js.Global().Call("getComputedStyle", el).Get("direction")
+	return dir.Type() == js.TypeString && dir.String() == "rtl"
 }
 
 func platformPositionOverlay(ctx context.Context, anchor, popup *h.ElRef, opts PositionOptions) *PositionedOverlay {
@@ -132,7 +171,7 @@ func platformPositionOverlay(ctx context.Context, anchor, popup *h.ElRef, opts P
 	// A popup that has no layout yet reports no size; converting against it
 	// would invent a containing-block offset, so conversion is skipped for it.
 	if cb, size, ok := measurePopup(popup); ok {
-		initial = ComputeOverlayPosition(anchorRect, size, readViewportRect(win), opts)
+		initial = ComputeOverlayPosition(anchorRect, size, readViewportRect(win), resolvePlacement(opts, popupIsRTL(popup)))
 		initial = cb.toLocal(initial)
 		ov.x.Set(initial.X)
 		ov.y.Set(initial.Y)
@@ -149,7 +188,7 @@ func platformPositionOverlay(ctx context.Context, anchor, popup *h.ElRef, opts P
 		if sized {
 			pRect = size
 		}
-		pos := ComputeOverlayPosition(aRect, pRect, vp, opts)
+		pos := ComputeOverlayPosition(aRect, pRect, vp, resolvePlacement(opts, popupIsRTL(popup)))
 		if sized {
 			pos = cb.toLocal(pos)
 		}

@@ -14,6 +14,51 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  scaffold-build:
+    name: Scaffold and Build Templates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Scaffold every fw new template and build it against this checkout
+        run: |
+          set -euo pipefail
+          go build -C cmd/fw -o "$RUNNER_TEMP/fw" .
+          projects="$RUNNER_TEMP/scaffold-projects"
+          mkdir -p "$projects"
+          cd "$projects"
+          for template in default local-first crud; do
+            name="scaffold-$template"
+            "$RUNNER_TEMP/fw" new --template="$template" "$name"
+            go -C "$name" mod edit -replace="github.com/monstercameron/GoWebFrameWerks=$GITHUB_WORKSPACE"
+            (cd "$name" && "$RUNNER_TEMP/fw" build && go vet ./... && go test -count=1 ./...)
+          done
+
+  grpc-interop:
+    name: gRPC Interop (grpc-go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: rpc/grpcws/internal/interop/go.mod
+          check-latest: true
+
+      - name: Run grpcws interop tests against grpc-go
+        run: go test -C rpc/grpcws/internal/interop -race -count=1 ./...
+
   hygiene-and-lint:
     name: Hygiene and Lint
     runs-on: ubuntu-latest
@@ -495,6 +540,8 @@ jobs:
     if: always()
     needs:
       - hygiene-and-lint
+      - scaffold-build
+      - grpc-interop
       - govulncheck
       - wasm-purity-and-examples
       - test-native
@@ -512,6 +559,8 @@ jobs:
         run: |
           for result in \
             "${{ needs.hygiene-and-lint.result }}" \
+            "${{ needs.scaffold-build.result }}" \
+            "${{ needs.grpc-interop.result }}" \
             "${{ needs.govulncheck.result }}" \
             "${{ needs.wasm-purity-and-examples.result }}" \
             "${{ needs.test-native.result }}" \

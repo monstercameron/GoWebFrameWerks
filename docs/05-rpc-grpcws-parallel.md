@@ -200,9 +200,62 @@ func callEcho(ctx context.Context, wsURL string) (string, error) {
 }
 ```
 
+### Resume a subscription after a rolling drain
+
+The transport reconnects by dialing the replacement instance and opening a new
+server stream. Keep the last *received* application sequence as the cursor, and
+have the service return events strictly after that cursor. If instance A drains,
+discard the failed stream, dial B, and resume with that cursor. This provides
+at-least-once-safe application replay without transport-level mutation retries:
+never automatically replay a mutation whose completion is unknown.
+
+<!-- docsnippets:skip fragment of a reconnect loop; stream, instanceBURL and the enclosing function come from the application -->
+
+```go
+last := "42" // last event sequence successfully received from instance A
+_ = stream.Close()
+clientB, err := grpcws.Dial(ctx, instanceBURL)
+if err != nil {
+	return err
+}
+defer clientB.Close()
+stream, err = grpcws.OpenServerStream(ctx, clientB,
+	"/feed.v1.Feed/Watch", last, grpcws.StringCodec{}, grpcws.StringCodec{})
+if err != nil {
+	return err
+}
+defer stream.Close()
+for {
+	last, err = stream.Recv()
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Persist/process this event before advancing the durable cursor.
+}
+```
+
+For deployment shutdown, mark the instance unready first, call `Drain` on the
+grpcws handler, then call `http.Server.Shutdown` for ordinary HTTP requests. The
+host owns readiness, listeners, and the HTTP server lifecycle.
+
 ### Upstream HTTP/2 gRPC Proxy Bridge
 
 Already running standard HTTP/2 gRPC microservices? Bridge browser WebSockets directly to them without Envoy or `grpc-web` proxies using `grpcws.NewUpstreamProxy(targetBaseURL, httpClient, opts...)` — it translates `grpc-ws.v1` frames and trailers directly onto native HTTP/2 `application/grpc` requests and responses.
+
+`grpcws.NewRoutedUpstreamProxy(base, httpClient, opts...)` adds strict per-method routes (`WithProxyRoutes`) and per-OPEN admission and completion (`WithProxyAdmission`). It takes `ProxyOption`s only; `grpcws.WithProxyServerOptions(...)` carries the `ServerOption`s such as `WithDeliveryCheck`, `WithBuildPolicy`, `WithQueueBudget`, `WithMaxSocketQueueBytes` and the origin and size limits onto the same instance. `WithServerCompression` has no effect on a proxy.
+
+### Interoperability tests against grpc-go
+
+`rpc/grpcws/internal/interop` is a separate Go module (own `go.mod` and `go.sum`, `replace` onto the framework) so the root `go.mod` stays standard-library only and `go vet ./...` / `go test ./...` from the repository root never enter it. It runs a real `google.golang.org/grpc` server with a raw-bytes codec (no protoc, no generated code) behind `grpcws.NewUpstreamProxy` and drives it with typed `grpcws.Method` clients in all four modes (unary, server stream, client stream, bidi), checking request metadata, trailers (including trailers-only error replies), status codes and messages, half-close, deadlines and cancellation.
+
+```
+go test -C rpc/grpcws/internal/interop -count=1 ./...
+```
+
+The framework has no native HTTP/2 gRPC server: `grpcws.Server` speaks only the `grpc-ws.v1` tunnel, so the only grpc-go peer path covered is tunnel client -> `UpstreamProxy` -> grpc-go server.
 
 ---
 

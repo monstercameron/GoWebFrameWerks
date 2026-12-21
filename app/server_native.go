@@ -44,6 +44,7 @@ type handlerConfig struct {
 	hasSSRMode        bool
 	nonceFn           func(*http.Request) string
 	coiEnabled        bool
+	imagePreviews     bool
 	coepMode          COEPMode
 	trustedOrigins    []string
 	streamTimeout     time.Duration
@@ -162,6 +163,15 @@ func WithCrossOriginIsolation(mode ...COEPMode) HandlerOption {
 			c.coepMode = mode[0]
 		}
 	})
+}
+
+// WithImagePreviews adds img-src 'self' blob: to the Content-Security-Policy so
+// h.ImagePreview can show a dropped or pasted image (h.PreviewURL). The default
+// policy has no img-src and blocks blob: images; the directive is added only
+// when this option is set. An application that writes its own policy needs the
+// same directive.
+func WithImagePreviews() HandlerOption {
+	return handlerOptFn(func(c *handlerConfig) { c.imagePreviews = true })
 }
 
 // WithTrustedOrigins adds trusted cross-origin origins for RPC CSRF checks.

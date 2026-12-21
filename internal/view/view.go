@@ -158,33 +158,37 @@ type EventData struct {
 	// TargetEditable reports whether the event target is a text-entry control
 	// (input, textarea, select) or lies inside a contenteditable host. Only set
 	// on keyboard events by the js/wasm snapshot.
-	TargetEditable   bool
-	CtrlKey          bool
-	MetaKey          bool
-	ShiftKey         bool
-	AltKey           bool
-	Button           int
-	Buttons          int
-	Detail           int
-	ClientX          float64
-	ClientY          float64
-	PageX            float64
-	PageY            float64
-	ScreenX          float64
-	ScreenY          float64
-	OffsetX          float64
-	OffsetY          float64
-	MovementX        float64
-	MovementY        float64
-	PointerID        int
-	PointerType      string
-	Pressure         float64
-	DeltaX           float64
-	DeltaY           float64
-	DeltaZ           float64
-	DeltaMode        int
-	TouchCount       int
-	DataText         string
+	TargetEditable bool
+	CtrlKey        bool
+	MetaKey        bool
+	ShiftKey       bool
+	AltKey         bool
+	Button         int
+	Buttons        int
+	Detail         int
+	ClientX        float64
+	ClientY        float64
+	PageX          float64
+	PageY          float64
+	ScreenX        float64
+	ScreenY        float64
+	OffsetX        float64
+	OffsetY        float64
+	MovementX      float64
+	MovementY      float64
+	PointerID      int
+	PointerType    string
+	Pressure       float64
+	DeltaX         float64
+	DeltaY         float64
+	DeltaZ         float64
+	DeltaMode      int
+	TouchCount     int
+	DataText       string
+	// InputData and InputType are what a native-side harness set for input and
+	// beforeinput events. On js/wasm h.Event reads them from RawVal on demand.
+	InputData        string
+	InputType        string
 	FilesCount       int
 	ScrollTop        float64
 	ScrollLeft       float64

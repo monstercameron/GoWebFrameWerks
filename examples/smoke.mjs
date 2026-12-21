@@ -264,13 +264,22 @@ const EXAMPLES = [
     dir: "06-fullstack-rpc-ssr",
     async check(ctx) {
       await ctx.waitFor(`!!document.querySelector('input[placeholder="Write a post..."]')`);
+      // The feed must be on screen before the form is used: a refetch issued while the first
+      // load is still in flight races it, and the page text alone cannot tell the two apart.
+      await ctx.waitFor(`document.querySelectorAll("ul li").length >= 2`);
       await setInputValue(ctx, 'input[placeholder="Author"]', "smoke");
       await setInputValue(ctx, 'input[placeholder="Write a post..."]', "Hello from smoke");
       await submitForm(ctx, "form");
-      await ctx.waitFor(`
-        /Created post p-\\d+/.test(document.body.textContent) &&
-        Boolean(document.querySelector("ul")?.textContent?.includes("smoke: Hello from smoke"))
-      `);
+      try {
+        await ctx.waitFor(`
+          /Created post p-\\d+/.test(document.body.textContent) &&
+          Boolean(document.querySelector("ul")?.textContent?.includes("smoke: Hello from smoke"))
+        `);
+      } catch (err) {
+        // The generic page snapshot stops before the feed, so name the feed itself.
+        const feed = await ctx.evalAsync(`JSON.stringify([...document.querySelectorAll("ul li")].map((li) => li.textContent))`);
+        throw new Error(`${err.message}; feed items: ${feed}`);
+      }
       assertCleanText("feed list", await ctx.evalAsync(`document.querySelector("ul").textContent`));
       await clickEl(ctx, 'header button[type="button"]');
       await ctx.waitFor(`

@@ -16,20 +16,21 @@ import (
 const (
 	// siteVersion is the release line shown in the header, the footer and the
 	// build hash.
-	siteVersion = "1.15"
+	siteVersion = "1.17"
 	// siteReleaseNotesFor names the release line that releaseSummary and
 	// releaseChanges were written for.
-	siteReleaseNotesFor = "1.15"
+	siteReleaseNotesFor = "1.17"
 )
 
-const releaseSummary = "The fw CLI can validate and start a Wire application, read protected status and run reviewed SQL migrations. Existing applications keep their build commands. Install the optional Wire adapter to use the new commands."
+const releaseSummary = "Overlays stay on their anchors under sticky headers, zoom, right-to-left text and modal dialogs; cancelled rpc streams stop calling back at once; SSR admission counts queue time in the loaders' deadline and reports its timing; and gRPC-WebSocket servers can close a revoked session's socket, retire old builds and pass grpc-go interop tests. Nothing to change when upgrading: every addition is opt-in."
 
 // Each row pairs a task with its command or migration step.
-const releaseChanges = `Setup|Set FW_WIRE_ADAPTER to the absolute path of a trusted fw-wire executable. The Go 1.25 CLI stays independent of Wire's Go 1.28 toolchain and SQL drivers.
-Project checks|fw check --wire wire.json --json adds a redacted Wire report to the existing checks.
-Application startup|fw serve --wire wire.json --app /opt/feed/bin/server sends the validated settings to your compiled server on stdin.
-Operator status|fw status --url https://admin.example.org/status --app feed-a uses WIRE_STATUS_TOKEN to request a scoped snapshot.
-SQL migrations|fw migrate plan migrations.json works offline. Only fw migrate apply migrations.json opens the database using WIRE_MIGRATION_DSN.`
+const releaseChanges = `Overlay placement|a11y.PositionOptions gains Logical for right-to-left text and ZIndex for sticky headers. Mark a portal root with a11y.OverlayRootAttr so a modal dialog keeps it usable. CSS zoom is handled for you.
+Pointer capture|h.ElRef releases every pointer it captured when its element unmounts.
+Streams|Cancelling an rpc stream stops its callbacks at once, and OnDone runs after the last one. ResumeFromCursor drops repeated event IDs on js/wasm too.
+SSR admission|app.WithSSRDeadline counts admission queue time in the loaders' deadline. app.WithSSRObserver reports queue, loader and first-byte times per route.
+gRPC-WebSocket|grpcws.WithCloseOnDeliveryDenial closes the socket of a revoked session. WithServerBuildVersion retires old builds from the values given to app.WithBuildVersion.
+Rate limits|KeyFunc: app.ResolvedPeerKeyFunc() keys the HTTP rate limiter by the client address that app.ResolvePeer trusted.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,
@@ -39,7 +40,7 @@ func releaseSection(ctx context.Context) h.Node {
 		}, textRows(releaseChanges)),
 		linkRow(ctx,
 			extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1150", "Migration guide"),
+			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1170", "Migration guide"),
 			extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")),
 	)
 }

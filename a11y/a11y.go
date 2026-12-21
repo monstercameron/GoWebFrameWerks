@@ -36,6 +36,14 @@ type Announcement struct {
 	Politeness Politeness
 }
 
+// OverlayRootAttr is the attribute that keeps a portal target such as
+// <div id="portal-root" data-fw-a11y-overlay-root> out of the inert background
+// of a modal FocusTrap. A listbox or menu that a widget inside the modal
+// renders into that target through h.Portal stays reachable by pointer and
+// assistive technology; without the attribute the target is inert while the
+// modal is open, as every other sibling of the dialog is.
+const OverlayRootAttr = "data-fw-a11y-overlay-root"
+
 // FocusTrapOpts configures FocusTrap behavior.
 type FocusTrapOpts struct {
 	// RestoreFocus restores keyboard focus to the previously active element
@@ -45,7 +53,7 @@ type FocusTrapOpts struct {
 	OnEscape func()
 	// InertBackground marks sibling background subtrees outside the trapped
 	// element (walking ancestors up to document.body, skipping <script>, <style>,
-	// <link>, and [data-fw-a11y-live]) with inert and aria-hidden="true" while
+	// <link>, [data-fw-a11y-live] and OverlayRootAttr elements) with inert and aria-hidden="true" while
 	// the focus trap is active. Uses ref-counting so nested traps preserve the
 	// background state until the last trap releases.
 	InertBackground bool

@@ -92,6 +92,7 @@ func (a *App) renderToStreamWithOpts(
 		streamTimeout = defaultStreamTimeout
 	}
 
+	renderStart := time.Now()
 	reqCtx, rootOwner := rx.NewRootContext(ctx)
 	defer rootOwner.Dispose()
 	rxinternal.EnableBootRecording(rootOwner.Runtime())
@@ -146,16 +147,18 @@ func (a *App) renderToStreamWithOpts(
 		matchRes.Context.SetCodec(jsonCodec{})
 		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
-	if a.ssrAdmission != nil && !matchRes.Denied && !matchRes.NotFound {
-		release, admitErr := a.ssrAdmission.Acquire(reqCtx, matchRes.Location.Pattern)
+	var run *ssrRun
+	if !matchRes.Denied && !matchRes.NotFound {
+		var admitErr error
+		reqCtx, run, admitErr = a.beginSSRRoute(reqCtx, matchRes.Location.Pattern, renderStart, true)
 		if admitErr != nil {
 			return http.StatusServiceUnavailable, &ssrOverloadError{cause: admitErr}
 		}
-		if release != nil {
-			defer release()
-		}
+		defer run.end()
 	}
+	loadStart := time.Now()
 	shellNode, renderErr := matchRes.Render(reqCtx)
+	run.loaded(loadStart)
 	if renderErr != nil && !matchRes.Denied {
 		a.reportError(reqCtx, renderErr)
 	}
@@ -207,6 +210,7 @@ func (a *App) renderToStreamWithOpts(
 	if w.Header().Get("Content-Type") == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	}
+	run.head()
 	w.WriteHeader(status)
 
 	rc := http.NewResponseController(w)

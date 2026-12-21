@@ -312,6 +312,7 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
   //   Mouse/Pointer: Button(), Buttons(), Detail(), ClientX/Y(), PageX/Y(), ScreenX/Y(), OffsetX/Y(), MovementX/Y(),
   //                  IsPrimaryButton(), IsMiddleButton(), IsRightButton(), HasButton(mask), PointerID(), PointerType(), Pressure()
   //   Wheel/Touch/Transfer/Scroll/Motion: DeltaX/Y/Z(), DeltaMode(), TouchCount(), DataText(), FilesCount(), ScrollTop/Left(), PropertyName(), AnimationName()
+  //   Input/beforeinput: InputData(), InputType(), IsComposing() (read from the browser event on demand; testkit.EventData.InputData/InputType set them natively)
   // W3C Mouse Button Constants:
   //   MouseButtonPrimary (0), MouseButtonAuxiliary (1), MouseButtonSecondary (2), MouseButtonBack (3), MouseButtonForward (4)
   //   MouseButtonsPrimary (1), MouseButtonsSecondary (2), MouseButtonsAuxiliary (4), MouseButtonsBack (8), MouseButtonsForward (16)
@@ -489,6 +490,18 @@ func WithAssets(fsys fs.FS) HandlerOption                   // Auto-strips singl
 func WithSSRMode(mode SSRMode) HandlerOption                // Overrides fw.json features.ssrMode
 func WithCSPNonce(fn func(*http.Request) string) HandlerOption
 func WithCrossOriginIsolation(mode ...COEPMode) HandlerOption // Emits COOP: same-origin + COEP: credentialless (or require-corp) for SharedArrayBuffer
+func WithImagePreviews() HandlerOption                      // Adds img-src 'self' blob: to the CSP so h.ImagePreview can show a dropped or pasted image; the default policy has no img-src
+func WithSSRDeadline(d time.Duration) Option                // App option: SSR deadline counted from the start of the render, so WithSSRAdmission queue time comes out of what loaders get; 0 (default) adds none
+func WithSSRObserver(fn func(SSRAdmissionEvent)) Option     // App option: one event per rendered route with Queue, Loader, FirstByte and Outcome (SSRAdmitted, SSRRejected, SSRCancelled); never called under a lock
+
+// h (previews of dropped or pasted files; sanitize.URL still rejects string blob:/data: URLs)
+type PreviewURL struct{ /* unexported */ }                   // Sealed: only created from a file the framework holds; zero value (always on native) renders no src
+type PreviewSource interface{ JSBlob() (any, bool) }         // Satisfied by h.EventFile and device.File
+func NewPreviewURL(ctx context.Context, src PreviewSource) PreviewURL // createObjectURL once; revokeObjectURL when the rx.Owner in ctx is disposed; zero without an owner
+func (f EventFile) PreviewURL(ctx context.Context) PreviewURL        // = NewPreviewURL(ctx, f); device.File has the same method
+func (p PreviewURL) IsZero() bool
+func SrcPreview(p PreviewURL) Item                                    // src attribute; nil for the zero value
+func ImagePreview(p PreviewURL, alt string, opts ...ImageOption) Node // <img> showing p
 func WithTrustedOrigins(origins ...string) HandlerOption
 func WithStreamTimeout(d time.Duration) HandlerOption       // Default 15s
 func WithPreWasmStreamSwap() HandlerOption
@@ -666,7 +679,7 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
   - **Wrapped in `web/*`:** Clipboard (text + images), Geolocation, Notifications, Push, Media, Vitals, Scheduler, Web Locks, Intl/Collator, Device Orientation & Motion, Wake Lock, Fullscreen, Share, Gamepads, Network Info, Pointer Lock, Observers, Storage/IDB (`idbsync.NewSyncedList`), PWA, Realtime, Crypto, Cache, Graphics (Canvas 2D, shared `rAF`, WAAPI, View Transitions), Workers, and Interop.
   - **Planned (Tier 3 / post-v1):** Pure-Go wrappers for **WebGL**, **WebGPU**, and **WebRTC** are **not** shipped in `v1.x` (`PLT-8`); integrate them via Strict-CSP `web/interop.Widget` or `app.Expose`.
   - **Intentionally unwrapped (use `web/interop` + `app.Expose`):** **Payment Request API**, **Credential Management & FedCM** *(WebAuthn Passkeys are wrapped in `auth/`)*, **Compression Streams API** *(Go `compress/gzip` and `compress/flate` are available natively)*, **Browser Reporting API** *(replaced by `app.WithTelemetry` + `/_fw/telemetry` + `fwlog`)*, and Chromium-only hardware APIs (**Web Bluetooth**, **WebUSB**, **Web Serial**, **WebHID**, **Web NFC**).
-- **`a11y`:** Deterministic SSR/hydration `a11y.UseID(ctx, prefix)`, `a11y.FocusTrap(ctx, ref, FocusTrapOpts{RestoreFocus: true, OnEscape: fn, InertBackground: true})`, `a11y.Announce(ctx, msg, Polite|Assertive)`, `a11y.SkipLink`, and `router.WithA11yFocus()`.
+- **`a11y`:** Deterministic SSR/hydration `a11y.UseID(ctx, prefix)`, `a11y.FocusTrap(ctx, ref, FocusTrapOpts{RestoreFocus: true, OnEscape: fn, InertBackground: true})`, `a11y.Announce(ctx, msg, Polite|Assertive)`, `a11y.SkipLink`, `router.WithA11yFocus()`, and anchored overlay placement (`a11y.PositionOptions` with opt-in `Logical` right-to-left placement and `ZIndex`; a portal root marked `a11y.OverlayRootAttr` stays usable under a modal `FocusTrap`).
 - **`head`:** Sole owner of document `<head>` (`head.Title`, `head.TitleTemplate`, `head.BindTitle`, `head.Meta`, `head.Property`, `head.Canonical`, `head.JSONLD` — all returning `h.Item`). Merge order: `RootLayout -> NestedLayout -> Page`, deepest wins per key; collected in SSR Pass 1 before `DocumentFunc`; post-flush streaming `head.*` logs `FW-SSR-HEAD-FLUSHED` on SSR and diffs `<meta data-fw-head>` on client.
 - **`i18n`:** SSR negotiation (`URL prefix -> fw_locale cookie -> Accept-Language -> default`), sets `<html lang dir>`, seeds `__fw_boot.locale`, exposes `i18n.Locale(ctx)` (an `rx.Getter[string]`) / `i18n.WithLocaleSignal(ctx, sig)` / `i18n.SetLocale(ctx, tag)`.
 - **`validate`:** Shared `validate.Schema[T]` / `validate.Form[T]` with per-field reactive `Value`/`Touched`/`Error` signals and `form.ApplyRPCError(err)` (inspecting `interface{ FieldErrors() map[string]string }` without importing `rpc`).

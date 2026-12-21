@@ -67,6 +67,33 @@ func TestBuildPolicyDecisions(t *testing.T) {
 	}
 }
 
+func TestWithServerBuildVersionAndExplicitPolicyPrecedence(t *testing.T) {
+	tests := []struct {
+		name       string
+		options    []ServerOption
+		client     string
+		wantRetire bool
+	}{
+		{"current", []ServerOption{WithServerBuildVersion("b2", "b1")}, "b2", false},
+		{"tolerated", []ServerOption{WithServerBuildVersion("b2", "b1")}, "b1", false},
+		{"retired", []ServerOption{WithServerBuildVersion("b2", "b1")}, "b0", true},
+		{"explicit policy wins", []ServerOption{WithBuildPolicy(NewBuildPolicy("b3")), WithServerBuildVersion("b2")}, "b2", true},
+		{"explicit policy wins when last", []ServerOption{WithServerBuildVersion("b2"), WithBuildPolicy(NewBuildPolicy("b3"))}, "b2", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := serverConfig{}
+			for _, opt := range tc.options {
+				opt(&cfg)
+			}
+			_, retired := cfg.buildPolicy(context.Background(), tc.client)
+			if retired != tc.wantRetire {
+				t.Fatalf("retired = %v, want %v", retired, tc.wantRetire)
+			}
+		})
+	}
+}
+
 func TestRetiredBuildEndsCallOverOpenSocket(t *testing.T) {
 	defer assertNoGoroutineLeaks(t)
 
@@ -80,56 +107,65 @@ func TestRetiredBuildEndsCallOverOpenSocket(t *testing.T) {
 		{"retired", "b0", true},
 		{"legacy missing build", "", false},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var ran atomic.Int32
-			srv := NewServer(WithBuildPolicy(NewBuildPolicy("b2", "b1")))
-			RegisterUnary(srv, "/t.S/Write", StringCodec{}, StringCodec{}, func(_ context.Context, req string) (string, error) {
-				ran.Add(1)
-				return "ok:" + req, nil
+	options := []struct {
+		name string
+		opt  ServerOption
+	}{
+		{"policy", WithBuildPolicy(NewBuildPolicy("b2", "b1"))},
+		{"server build version", WithServerBuildVersion("b2", "b1")},
+	}
+	for _, o := range options {
+		for _, tc := range tests {
+			t.Run(o.name+"/"+tc.name, func(t *testing.T) {
+				var ran atomic.Int32
+				srv := NewServer(o.opt)
+				RegisterUnary(srv, "/t.S/Write", StringCodec{}, StringCodec{}, func(_ context.Context, req string) (string, error) {
+					ran.Add(1)
+					return "ok:" + req, nil
+				})
+				_, wsURL := startTestServer(t, srv)
+				ctx, rec := hubContext(t)
+
+				var opts []ClientOption
+				if tc.client != "" {
+					opts = append(opts, WithBuildVersion(tc.client))
+				}
+				c, err := Dial(ctx, wsURL, opts...)
+				if err != nil {
+					t.Fatalf("Dial err = %v", err)
+				}
+				defer func() { _ = c.Close() }()
+
+				got, err := Unary(ctx, c, "/t.S/Write", "x", StringCodec{}, StringCodec{})
+				if !tc.retired {
+					if err != nil || got != "ok:x" {
+						t.Fatalf("got (%q, %v), want (ok:x, nil)", got, err)
+					}
+					if n := len(rec.all()); n != 0 {
+						t.Fatalf("got %d update notices, want 0", n)
+					}
+					return
+				}
+				var rr *ReloadRequiredError
+				if !errors.As(err, &rr) {
+					t.Fatalf("err = %v, want *ReloadRequiredError", err)
+				}
+				if rr.ServerBuild != "b2" || rr.ClientBuild != "b0" {
+					t.Fatalf("got builds (%q, %q), want (b2, b0)", rr.ClientBuild, rr.ServerBuild)
+				}
+				st, _ := FromError(err)
+				if st.Code != FailedPrecondition || firstValue(st.Trailers, MetadataFWReloadRequired) == "" || firstValue(st.Trailers, MetadataFWBuild) != "b2" {
+					t.Fatalf("status = %+v, want FailedPrecondition with reload trailers", st)
+				}
+				if ran.Load() != 0 {
+					t.Fatalf("handler ran %d times for a retired call, want 0", ran.Load())
+				}
+				infos := rec.all()
+				if len(infos) != 1 || !infos[0].Required || infos[0].ServerBuild != "b2" {
+					t.Fatalf("notices = %+v, want one Required notice for b2", infos)
+				}
 			})
-			_, wsURL := startTestServer(t, srv)
-			ctx, rec := hubContext(t)
-
-			var opts []ClientOption
-			if tc.client != "" {
-				opts = append(opts, WithBuildVersion(tc.client))
-			}
-			c, err := Dial(ctx, wsURL, opts...)
-			if err != nil {
-				t.Fatalf("Dial err = %v", err)
-			}
-			defer func() { _ = c.Close() }()
-
-			got, err := Unary(ctx, c, "/t.S/Write", "x", StringCodec{}, StringCodec{})
-			if !tc.retired {
-				if err != nil || got != "ok:x" {
-					t.Fatalf("got (%q, %v), want (ok:x, nil)", got, err)
-				}
-				if n := len(rec.all()); n != 0 {
-					t.Fatalf("got %d update notices, want 0", n)
-				}
-				return
-			}
-			var rr *ReloadRequiredError
-			if !errors.As(err, &rr) {
-				t.Fatalf("err = %v, want *ReloadRequiredError", err)
-			}
-			if rr.ServerBuild != "b2" || rr.ClientBuild != "b0" {
-				t.Fatalf("got builds (%q, %q), want (b2, b0)", rr.ClientBuild, rr.ServerBuild)
-			}
-			st, _ := FromError(err)
-			if st.Code != FailedPrecondition || firstValue(st.Trailers, MetadataFWReloadRequired) == "" || firstValue(st.Trailers, MetadataFWBuild) != "b2" {
-				t.Fatalf("status = %+v, want FailedPrecondition with reload trailers", st)
-			}
-			if ran.Load() != 0 {
-				t.Fatalf("handler ran %d times for a retired call, want 0", ran.Load())
-			}
-			infos := rec.all()
-			if len(infos) != 1 || !infos[0].Required || infos[0].ServerBuild != "b2" {
-				t.Fatalf("notices = %+v, want one Required notice for b2", infos)
-			}
-		})
+		}
 	}
 }
 

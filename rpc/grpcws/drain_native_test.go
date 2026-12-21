@@ -5,11 +5,13 @@ package grpcws
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -447,5 +449,95 @@ func TestDrainNilAndZeroValue(t *testing.T) {
 	var _ Drainer = (*UpstreamProxy)(nil)
 	if err := NewServer().Drain(context.Background()); err != nil {
 		t.Fatalf("Drain of unused Server err = %v, want nil", err)
+	}
+}
+
+func TestReconnectToSecondInstanceResumesAfterApplicationCursor(t *testing.T) {
+	newInstance := func(t *testing.T, waitForDrain bool) (string, *Server, func()) {
+		t.Helper()
+		srv := NewServer()
+		RegisterServerStream(srv, "/feed.v1.Feed/Watch", StringCodec{}, StringCodec{}, func(ctx context.Context, after string, w *ServerStreamWriter[string]) error {
+			last := 0
+			if after != "" {
+				if _, err := fmt.Sscanf(after, "%d", &last); err != nil {
+					return err
+				}
+			}
+			if waitForDrain {
+				if err := w.Send("1"); err != nil {
+					return err
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			for seq := last + 1; seq <= 3; seq++ {
+				if err := w.Send(strconv.Itoa(seq)); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		mux := http.NewServeMux()
+		mux.Handle("/_fw/grpc-ws", srv)
+		ts := httptest.NewServer(mux)
+		return "ws" + strings.TrimPrefix(ts.URL, "http") + "/_fw/grpc-ws", srv, ts.Close
+	}
+	urlA, a, closeA := newInstance(t, true)
+	defer closeA()
+	urlB, _, closeB := newInstance(t, false)
+	defer closeB()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	clientA, err := Dial(ctx, urlA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientA.Close()
+	streamA, err := OpenServerStream(ctx, clientA, "/feed.v1.Feed/Watch", "", StringCodec{}, StringCodec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := streamA.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last != "1" {
+		t.Fatalf("first sequence = %q, want %q", last, "1")
+	}
+
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	err = a.Drain(drainCtx)
+	drainCancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Drain err = %v, want DeadlineExceeded", err)
+	}
+	if _, err := streamA.Recv(); err == nil {
+		t.Fatal("Recv after drain succeeded, want connection failure")
+	}
+	_ = streamA.Close()
+
+	clientB, err := Dial(ctx, urlB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientB.Close()
+	streamB, err := OpenServerStream(ctx, clientB, "/feed.v1.Feed/Watch", last, StringCodec{}, StringCodec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer streamB.Close()
+	want := []string{"2", "3"}
+	for _, seq := range want {
+		got, err := streamB.Recv()
+		if err != nil {
+			t.Fatalf("Recv err = %v, want sequence %s", err, seq)
+		}
+		if got != seq {
+			t.Fatalf("sequence = %q, want %q", got, seq)
+		}
+	}
+	if _, err := streamB.Recv(); !errors.Is(err, io.EOF) {
+		t.Fatalf("final Recv err = %v, want EOF", err)
 	}
 }
