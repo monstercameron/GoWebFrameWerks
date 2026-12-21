@@ -469,6 +469,26 @@ func TestCLISoakUsageAndTestBrowserJSON(t *testing.T) {
 }
 
 func TestCLINewCRUDFlagsAndRun(t *testing.T) {
+	feedDir := t.TempDir()
+	feedWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(feedDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(feedWD) })
+	var feedOut, feedErr bytes.Buffer
+	if code := run(context.Background(), []string{"new", "feed-app", "--template=feed"}, &feedOut, &feedErr); code != exitOK {
+		t.Fatalf("fw new --template=feed code = %d, want 0; stdout=%s stderr=%s", code, feedOut.String(), feedErr.String())
+	}
+	if _, err := os.Stat(filepath.Join(feedDir, "feed-app", "shared", "feed.go")); err != nil {
+		t.Fatalf("generated feed contract missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(feedDir, "feed-app", "cmd", "server", "main.go")); err != nil {
+		t.Fatalf("generated feed server missing: %v", err)
+	}
+
 	// 1. Shorthand: `fw new crud --table tasks`
 	proj, opts, errMsg := parseNewFlags([]string{"crud", "--table", "tasks"})
 	if errMsg != "" {

@@ -26,6 +26,7 @@ func TestScaffoldWritesCounterSizeBudget(t *testing.T) {
 		{name: "default template", template: ""},
 		{name: "local-first template", template: TemplateLocalFirst},
 		{name: "crud template", template: TemplateCRUD},
+		{name: "feed template", template: TemplateFeed},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
