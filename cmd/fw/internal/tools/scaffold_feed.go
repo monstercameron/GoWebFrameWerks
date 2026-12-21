@@ -242,7 +242,7 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /_feed/session", func(w http.ResponseWriter, r *http.Request) { createFeedSession(w, r, token) })
-	appHandler := a.Handler(app.WithAssets(assets.Dist()), app.WithHealthChecks("/healthz", "/readyz"))
+	appHandler := a.Handler(app.WithAssets(assets.Dist()), app.WithHealthChecks("/healthz", "/readyz"), app.WithSSRMode(app.SSRBuffered))
 	mux.Handle("/", requireFeedSession(appHandler, token))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
