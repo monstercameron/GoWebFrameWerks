@@ -54,6 +54,8 @@ func SanitizeNetwork(res *NetworkResult) {
 		e.RPC = RPCName(e.Path)
 		e.RequestHeaders = RedactHeaders(e.RequestHeaders)
 		e.ResponseHeaders = RedactHeaders(e.ResponseHeaders)
+		// Only the protocol capture sees frames; a page cannot add them.
+		e.Frames, e.FramesDropped = nil, 0
 		e.RequestBody = RedactBody(e.RequestBody)
 		e.ResponseBody = RedactBody(e.ResponseBody)
 		e.ErrorText = Truncate(RedactText(e.ErrorText), 300)

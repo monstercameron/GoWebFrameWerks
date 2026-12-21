@@ -102,6 +102,17 @@ Run these helpers directly in the Chrome DevTools Console while running `fw dev`
 
 **Component identity and `FW_DEV_COMPONENTS`.** `__FW_DEVTOOLS__.components()`, `__FW_DEVTOOLS__.component(id)` and the `fw mcp` tools `fw_component_tree`, `fw_component` and `fw_highlight` name each component by its function, source line and row key, and mark its root elements with `data-fw-owner`. A page built with `-tags fwdev` always does this. A native server renderer does it only when `FW_DEV_COMPONENTS=1`, which `fw dev` sets on the SSR server it starts so that the first HTML already carries the attribute. Without it, tests and other native processes built with `-tags fwdev` render the same HTML as any other build. Set it yourself only if you run a `-tags fwdev` server without `fw dev`.
 
+**Network faults and WebSocket frames (managed browsers).** In a browser started with `fw_browser_open`, these `fw mcp` tools make the network misbehave so error paths run in a real page:
+
+| Tool | What It Does |
+| --- | --- |
+| `fw_net_fault` with `rules` | Matches requests by `url` (substring or `*` glob) or `rpc` (procedure name) and answers with `status` (plus optional `body` and `headers`), `abort`s, `hang`s or delays them (`delayMs`), limited by `once` or `times`. `clear` removes every rule; with no argument it reports rules and hit counts. |
+| `fw_net_fault` with `closeSockets` | Closes open WebSockets with code 1000 or 3000-4999. |
+| `fw_offline` | Emulates going offline and back: new requests fail and the page gets `offline` and `online` events. |
+| `fw_network` | Lists each WebSocket's newest 200 frames with direction and size, and for gRPC-WS v1 the frame type, stream ID and method. Payloads need `includeBodies`, are redacted, and binary ones appear only when they are JSON. |
+
+For example, `{"rules":[{"rpc":"flaky","status":503,"times":2}]}` shows a query's `rpc.WithRetry` policy succeeding on the third attempt. Faults end with the browser session. Batched calls (`/_rpc/batch`), individual WebSocket frames and requests a service worker makes cannot be faulted, and `rpc` streams on `js/wasm` do not reconnect by themselves, so an app resumes from its own cursor. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`.
+
 ---
 
 ## 5. Symbolicating Stripped Production Wasm Panics (`fw symbolicate`)

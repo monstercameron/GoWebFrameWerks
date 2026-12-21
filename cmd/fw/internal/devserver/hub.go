@@ -553,6 +553,13 @@ func (h *AgentHub) Snapshot(ctx context.Context, sessionID string, includeScreen
 // managedFor resolves a session ID (empty means the only session) to the
 // browser the dev server started for it.
 func (h *AgentHub) managedFor(sessionID string) (*ManagedBrowser, error) {
+	// A managed browser named by its session stays reachable when its agent
+	// socket has dropped, for example while it is emulated offline.
+	if sessionID != "" && h.browsers != nil {
+		if mb, ok := h.browsers.BySession(sessionID); ok {
+			return mb, nil
+		}
+	}
 	h.mu.RLock()
 	st, err := h.resolveSessionLocked(sessionID)
 	var sid string
@@ -569,7 +576,7 @@ func (h *AgentHub) managedFor(sessionID string) (*ManagedBrowser, error) {
 		}
 	}
 	return nil, newBrowserError(codeBrowserNotManaged,
-		"session "+sid+" is a tab a person opened, so a screenshot is not available; open a managed browser with fw_browser_open and use its sessionId", nil)
+		"session "+sid+" is a tab a person opened, so this tool needs a managed browser; open a managed browser with fw_browser_open and use its sessionId", nil)
 }
 
 // sessionConnected reports whether the hub holds a live agent socket for sessionID.

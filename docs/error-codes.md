@@ -54,6 +54,8 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-MCP-AMBIGUOUS-TARGET` | `mcp` | true | Ambiguous Go AST edit target | Specify explicit file paths in fw.json targets. | `always-error` |
 | `FW-MCP-AST-VERIFY` | `mcp` | true | Generated Go AST edit failed type verification | Review the dryRun diff and fix target types. | `always-error` |
 | `FW-MCP-SCREENSHOT-UNSUPPORTED` | `mcp` | false | fw_snapshot was asked for a screenshot but the runtime returned none | Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots. | `always-error` |
+| `FW-NETFAULT-INVALID` | `netfault` | false | fw_net_fault got a rule that matches nothing, does nothing or contradicts itself | Give each rule url or rpc and one of status, abort, hang or delayMs. | `always-error` |
+| `FW-NETFAULT-NO-SOCKET` | `netfault` | true | fw_net_fault closeSockets matched no open WebSocket | Check the open sockets with fw_network and pass part of one URL, or omit url. | `always-error` |
 | `FW-PAR-FALLBACK` | `par` | true | Alias of FW-PARALLEL-FALLBACK emitted by the worker-pool trace marker | Same as FW-PARALLEL-FALLBACK: load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution. | `always-error` |
 | `FW-PARALLEL-COI-REQUIRED` | `parallel` | true | SharedArrayBuffer requires cross-origin isolation | Enable app.WithCrossOriginIsolation() or use parallel.Bytes (Transferable). | `always-error` |
 | `FW-PARALLEL-DUP-TASK` | `parallel` | false | Duplicate or invalid parallel task name | Use a unique valid task identifier in parallel.Define / DefineStream. | `always-panic` |

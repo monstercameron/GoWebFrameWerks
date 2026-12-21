@@ -168,6 +168,12 @@ func (c *Collector) handle(ev cdp.Event) {
 		c.onFailed(ev.Params)
 	case "Network.webSocketCreated":
 		c.onWebSocketCreated(ev.Params)
+	case "Network.webSocketHandshakeResponseReceived":
+		c.onWebSocketHandshake(ev.Params)
+	case "Network.webSocketFrameSent":
+		c.onWebSocketFrame(ev.Params, DirSent)
+	case "Network.webSocketFrameReceived":
+		c.onWebSocketFrame(ev.Params, DirReceived)
 	case "Network.webSocketClosed":
 		c.onWebSocketClosed(ev.Params)
 	}
@@ -580,4 +586,38 @@ func (c *Collector) onWebSocketClosed(raw json.RawMessage) {
 		return
 	}
 	c.store.FinishRequest(p.RequestID, nil)
+}
+
+func (c *Collector) onWebSocketHandshake(raw json.RawMessage) {
+	var p struct {
+		RequestID string       `json:"requestId"`
+		Response  responseInfo `json:"response"`
+	}
+	if json.Unmarshal(raw, &p) != nil || c.skip[p.RequestID] {
+		return
+	}
+	for name, v := range p.Response.Headers {
+		if strings.EqualFold(name, "Sec-WebSocket-Protocol") {
+			c.store.SetSubprotocol(p.RequestID, v)
+		}
+	}
+	c.store.UpdateRequest(p.RequestID, func(e *NetworkEntry) {
+		e.Status = int(p.Response.Status)
+		e.StatusText = p.Response.StatusText
+		e.ResponseHeaders = RedactHeaders(p.Response.Headers)
+	})
+}
+
+func (c *Collector) onWebSocketFrame(raw json.RawMessage, dir string) {
+	var p struct {
+		RequestID string `json:"requestId"`
+		Response  struct {
+			Opcode      float64 `json:"opcode"`
+			PayloadData string  `json:"payloadData"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(raw, &p) != nil || c.skip[p.RequestID] {
+		return
+	}
+	c.store.AddFrame(p.RequestID, dir, int(p.Response.Opcode), p.Response.PayloadData)
 }

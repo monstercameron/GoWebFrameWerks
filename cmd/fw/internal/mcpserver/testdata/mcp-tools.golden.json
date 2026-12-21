@@ -1249,6 +1249,94 @@
     }
   },
   {
+    "name": "fw_net_fault",
+    "inputSchema": {
+      "properties": {
+        "clear": {
+          "description": "Remove every rule first and release held requests",
+          "type": "boolean"
+        },
+        "closeSockets": {
+          "properties": {
+            "code": {
+              "description": "Close code: 1000 (default) or 3000-4999",
+              "type": "integer"
+            },
+            "reason": {
+              "description": "Close reason",
+              "type": "string"
+            },
+            "url": {
+              "description": "Close sockets whose URL matches (default all the app's sockets)",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed to change anything)",
+          "type": "string"
+        },
+        "rules": {
+          "description": "Fault rules, first match wins",
+          "items": {
+            "properties": {
+              "abort": {
+                "description": "Fail with a network error",
+                "type": "boolean"
+              },
+              "body": {
+                "description": "Response body: a string as is, anything else as JSON"
+              },
+              "delayMs": {
+                "description": "Hold the request this long (at most 60000)",
+                "type": "integer"
+              },
+              "hang": {
+                "description": "Never answer",
+                "type": "boolean"
+              },
+              "headers": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Response headers",
+                "type": "object"
+              },
+              "once": {
+                "description": "Apply to one request",
+                "type": "boolean"
+              },
+              "rpc": {
+                "description": "RPC procedure name",
+                "type": "string"
+              },
+              "status": {
+                "description": "Answer with this HTTP status (200-599)",
+                "type": "integer"
+              },
+              "times": {
+                "description": "Apply to this many requests",
+                "type": "integer"
+              },
+              "url": {
+                "description": "Substring of the request URL, or a glob with *",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_network",
     "inputSchema": {
       "properties": {
@@ -1279,8 +1367,35 @@
         "since": {
           "description": "Only entries with seq greater than this cursor",
           "type": "integer"
+        },
+        "sinceFrame": {
+          "description": "Only WebSocket frames with seq greater than this cursor (use lastFrameSeq); a socket with new frames is returned even when older than since",
+          "type": "integer"
         }
       },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_offline",
+    "inputSchema": {
+      "properties": {
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "offline": {
+          "description": "true to go offline, false to come back",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "offline"
+      ],
       "type": "object"
     }
   },

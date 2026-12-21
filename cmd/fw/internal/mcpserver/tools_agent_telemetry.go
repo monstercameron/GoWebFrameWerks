@@ -88,6 +88,7 @@ func (s *Server) registerAgentTelemetryTools() {
 	s.registerTool(toolDef{
 		Name: "fw_network",
 		Description: "Read a session's fetch and RPC traffic: method, URL path, RPC name for /_fw/rpc calls, status, timing, size and the error code of a failed RPC. " +
+			"In managed browsers a WebSocket entry lists its frames (direction, opcode, size, and for gRPC-WS v1 the frame type, stream ID and method); frame payloads need includeBodies and are redacted, and binary payloads appear only when they are JSON. " +
 			"Authorization, Cookie and Set-Cookie values, token-like query parameters and secrets in bodies are always redacted. Bodies and headers are left out unless includeBodies or includeHeaders is true (bodies are kept only for failed requests and RPC calls). " +
 			"The result's source says whether it came from the DevTools protocol (cdp) or the dev client (page)",
 		InputSchema: objSchema(map[string]any{
@@ -98,6 +99,7 @@ func (s *Server) registerAgentTelemetryTools() {
 			"limit":          intProp("Keep only the newest N entries"),
 			"includeBodies":  boolProp("Include redacted request and response bodies where captured"),
 			"includeHeaders": boolProp("Include request and response headers, with secrets redacted"),
+			"sinceFrame":     intProp("Only WebSocket frames with seq greater than this cursor (use lastFrameSeq); a socket with new frames is returned even when older than since"),
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
 			if s.opts.Runtime == nil {
@@ -114,6 +116,7 @@ func (s *Server) registerAgentTelemetryTools() {
 				Limit:          intArg(args, "limit", 0),
 				IncludeBodies:  boolArg(args, "includeBodies"),
 				IncludeHeaders: boolArg(args, "includeHeaders"),
+				SinceFrame:     uint64Arg(args, "sinceFrame"),
 			}
 			res, err := hub.Network(ctx, strArg(args, "sessionId"), q)
 			if err != nil {
