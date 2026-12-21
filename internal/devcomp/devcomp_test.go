@@ -23,7 +23,7 @@ func TestTagRoots(t *testing.T) {
 	li := func() *view.ElementNode {
 		return &view.ElementNode{Tag: "li", Items: []view.Item{view.Attr{Name: "class", Value: "row", Set: true}, view.TextNode{Content: "x"}}}
 	}
-	t.Run("element is copied and tagged", func(t *testing.T) {
+	t.Run("element is tagged, in place only in a page", func(t *testing.T) {
 		orig := li()
 		got, ok := tagRoots(orig, 42).(*view.ElementNode)
 		if !ok {
@@ -32,11 +32,15 @@ func TestTagRoots(t *testing.T) {
 		if v, n := attrValue(t, got, OwnerAttr); v != "42" || n != 1 {
 			t.Errorf("owner attr = %q (%d times), want 42 once", v, n)
 		}
-		if got == orig {
-			t.Errorf("tagRoots mutated and returned the original node, want a copy")
+		if same := got == orig; same != tagInPlace {
+			t.Errorf("tagRoots returned the original node = %v, want %v", same, tagInPlace)
 		}
-		if _, n := attrValue(t, orig, OwnerAttr); n != 0 {
-			t.Errorf("original node gained the owner attr, want it untouched")
+		want := 0
+		if tagInPlace {
+			want = 1
+		}
+		if _, n := attrValue(t, orig, OwnerAttr); n != want {
+			t.Errorf("original node has the owner attr %d times, want %d", n, want)
 		}
 		if v, _ := attrValue(t, got, "class"); v != "row" {
 			t.Errorf("class = %q, want row kept", v)
@@ -71,8 +75,22 @@ func TestTagRoots(t *testing.T) {
 		if _, n := attrValue(t, inner, OwnerAttr); n != 0 {
 			t.Errorf("a nested element was tagged, want only roots")
 		}
-		if frag.Items[0].(*view.ElementNode) == got.Items[0] {
-			t.Errorf("fragment root was not copied")
+		if same := got == frag; same != tagInPlace {
+			t.Errorf("tagRoots returned the original fragment = %v, want %v", same, tagInPlace)
+		}
+		if same := got.Items[0] == frag.Items[0]; same != tagInPlace {
+			t.Errorf("fragment root kept its identity = %v, want %v", same, tagInPlace)
+		}
+	})
+	t.Run("the caller's item slice is not written into", func(t *testing.T) {
+		items := make([]view.Item, 1, 4)
+		items[0] = view.Attr{Name: OwnerAttr, Value: "1", Set: true}
+		tagRoots(&view.ElementNode{Tag: "li", Items: items}, 2)
+		if got := items[0].(view.Attr).Value; got != "1" {
+			t.Errorf("caller's item = %q, want 1", got)
+		}
+		if got := items[:2][1]; got != nil {
+			t.Errorf("caller's spare capacity = %#v, want nil", got)
 		}
 	})
 	t.Run("other nodes pass through", func(t *testing.T) {

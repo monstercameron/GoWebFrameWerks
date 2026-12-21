@@ -6,6 +6,10 @@ package devcomp
 // server renderer. A page always identifies its components under -tags fwdev.
 const TagEnv = "FW_DEV_COMPONENTS"
 
+// tagInPlace says that a tag is written into the node it belongs to. A page is
+// single threaded, and each owner materializes a node right after building it.
+const tagInPlace = true
+
 // tagging reports whether components are identified in this process.
 func tagging() bool { return true }
 

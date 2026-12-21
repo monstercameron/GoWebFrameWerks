@@ -2,7 +2,11 @@
 
 package rx
 
+import "context"
+
 type compDevMeta struct{}
+
+func devNameAt(context.Context, string, int) {}
 
 func compDevKey(_ *compNode) string { return "" }
 func resetCompDev(_ *compNode)      {}

@@ -199,6 +199,9 @@ func Components() []ComponentInfo { return nil }
 // ComponentByID returns one registered component with its live reactive inputs (always false when !fwdev).
 func ComponentByID(ownerID uint64) (ComponentDetail, bool) { return ComponentDetail{}, false }
 
+// FuncPC returns the code pointer of fn (always 0 when !fwdev).
+func FuncPC(fn any) uintptr { return 0 }
+
 // FuncLocation returns the symbol-table identity of fn (the zero FuncLoc when !fwdev).
 func FuncLocation(fn any) FuncLoc { return FuncLoc{} }
 

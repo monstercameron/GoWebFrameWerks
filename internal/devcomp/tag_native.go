@@ -13,6 +13,9 @@ import (
 // same markup, node identities and allocations as any other build.
 const TagEnv = "FW_DEV_COMPONENTS"
 
+// tagInPlace is false on a server: see tagRoots.
+const tagInPlace = false
+
 const (
 	tagUnread int32 = iota
 	tagOn

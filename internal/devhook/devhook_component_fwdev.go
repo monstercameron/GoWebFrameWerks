@@ -168,18 +168,28 @@ func ComponentByID(ownerID uint64) (ComponentDetail, bool) {
 	return d, true
 }
 
-// FuncLocation returns the symbol-table name, file and line of the function
-// value fn. It reads the code pointer out of the function value, so it needs no
-// reflect; a value that is not a function, or a nil one, yields the zero FuncLoc.
-func FuncLocation(fn any) FuncLoc {
+// FuncPC returns the code pointer of the function value fn, which is the same
+// for every closure made from one function literal, or 0 for a nil one. It reads
+// the pointer out of the function value, so it needs no reflect and does not
+// allocate. fn must hold a function.
+func FuncPC(fn any) uintptr {
 	if fn == nil {
-		return FuncLoc{}
+		return 0
 	}
 	closure := (*[2]unsafe.Pointer)(unsafe.Pointer(&fn))[1]
 	if closure == nil {
+		return 0
+	}
+	return *(*uintptr)(closure)
+}
+
+// FuncLocation returns the symbol-table name, file and line of the function
+// value fn; a nil one yields the zero FuncLoc.
+func FuncLocation(fn any) FuncLoc {
+	pc := FuncPC(fn)
+	if pc == 0 {
 		return FuncLoc{}
 	}
-	pc := *(*uintptr)(closure)
 	f := runtime.FuncForPC(pc)
 	if f == nil {
 		return FuncLoc{}

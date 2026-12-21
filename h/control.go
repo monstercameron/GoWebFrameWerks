@@ -20,16 +20,22 @@ func If(when rx.Getter[bool], then func(ctx context.Context) Node) Node {
 
 // IfElse lazily mounts then(ctx) when when(t) is true or otherwise(ctx) when false.
 func IfElse(when rx.Getter[bool], then, otherwise func(ctx context.Context) Node) Node {
-	then = devcomp.Branch("if", then, then)
-	otherwise = devcomp.Branch("else", otherwise, otherwise)
 	if when == nil {
 		if otherwise == nil {
 			return None()
 		}
 		return &view.CondNode{
 			When:      func(view.TrackToken) bool { return false },
-			Otherwise: otherwise,
+			Otherwise: devcomp.Branch("else", otherwise, otherwise),
 		}
+	}
+	if devhook.Enabled {
+		c := devcomp.NewCond("if", then, then, otherwise)
+		c.When = func(tok view.TrackToken) bool {
+			c.Wrap()
+			return when(toTrack(tok))
+		}
+		return &c.CondNode
 	}
 	return &view.CondNode{
 		When:      func(tok view.TrackToken) bool { return when(toTrack(tok)) },
@@ -40,12 +46,19 @@ func IfElse(when rx.Getter[bool], then, otherwise func(ctx context.Context) Node
 
 // Unless lazily mounts then(ctx) when when(t) is false.
 func Unless(when rx.Getter[bool], then func(ctx context.Context) Node) Node {
-	then = devcomp.Branch("unless", then, then)
 	if when == nil {
 		return &view.CondNode{
 			When: func(view.TrackToken) bool { return true },
-			Then: then,
+			Then: devcomp.Branch("unless", then, then),
 		}
+	}
+	if devhook.Enabled {
+		c := devcomp.NewCond("unless", then, then, nil)
+		c.When = func(tok view.TrackToken) bool {
+			c.Wrap()
+			return !when(toTrack(tok))
+		}
+		return &c.CondNode
 	}
 	return &view.CondNode{
 		When: func(tok view.TrackToken) bool { return !when(toTrack(tok)) },
@@ -82,20 +95,27 @@ func Maybe[T any](val rx.Getter[*T], render func(ctx context.Context, v rx.Read[
 		return None()
 	}
 	mr := &maybeRead[T]{val: val}
-	return &view.CondNode{
-		When: func(tok view.TrackToken) bool {
-			p := val(toTrack(tok))
-			if p != nil {
-				cp := *p
-				mr.last.Store(&cp)
-				return true
-			}
-			return false
-		},
-		Then: devcomp.Branch("if", render, func(ctx context.Context) Node {
-			return render(ctx, mr)
-		}),
+	present := func(tok view.TrackToken) bool {
+		p := val(toTrack(tok))
+		if p != nil {
+			cp := *p
+			mr.last.Store(&cp)
+			return true
+		}
+		return false
 	}
+	branch := func(ctx context.Context) Node {
+		return render(ctx, mr)
+	}
+	if devhook.Enabled {
+		c := devcomp.NewCond("if", render, branch, nil)
+		c.When = func(tok view.TrackToken) bool {
+			c.Wrap()
+			return present(tok)
+		}
+		return &c.CondNode
+	}
+	return &view.CondNode{When: present, Then: branch}
 }
 
 // CaseBranch represents one branch in a Switch control-flow node.

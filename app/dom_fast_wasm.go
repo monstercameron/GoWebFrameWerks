@@ -1296,7 +1296,9 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	st.elemCount++
 
 	rt := st.rt
-	capture := st.captureStatic && !inSVG && el.SafeTag
+	// -tags fwdev writes each owner's ID into the nodes it builds, so a hoisted
+	// node serializes differently for each owner and cannot be cached by pointer.
+	capture := !devhook.Enabled && st.captureStatic && !inSVG && el.SafeTag
 	startOff := 0
 	startSide := 0
 	if capture {
