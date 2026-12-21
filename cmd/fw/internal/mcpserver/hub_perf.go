@@ -13,15 +13,17 @@ type RecordOptions struct {
 	// DurationMs is the shortest recording time; 0 means until the actions end,
 	// or 3000 without actions.
 	DurationMs int `json:"durationMs,omitempty"`
-	// CPUThrottle slows the CPU by this factor while recording.
+	// CPUThrottle slows the CPU by this factor while recording; 0 keeps the
+	// emulated rate.
 	CPUThrottle float64 `json:"cpuThrottle,omitempty"`
-	// Network is "slow3g", "fast3g" or "slow4g".
+	// Network is a fw_emulate network preset such as "slow-3g"; empty keeps the
+	// emulated one.
 	Network string `json:"network,omitempty"`
 }
 
 // Changes reports whether the recording alters the page, which needs the write lease.
 func (o RecordOptions) Changes() bool {
-	return len(o.Actions) > 0 || o.CPUThrottle > 1 || o.Network != ""
+	return len(o.Actions) > 0 || o.CPUThrottle != 0 || o.Network != ""
 }
 
 // TraceRequest configures fw_trace.

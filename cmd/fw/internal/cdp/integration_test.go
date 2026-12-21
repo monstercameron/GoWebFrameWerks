@@ -77,8 +77,8 @@ func TestRealBrowser(t *testing.T) {
 	}
 	loaded := page.Subscribe("Page.loadEventFired", 4)
 	defer loaded.Close()
-	if err := page.Emulate(ctx, EmulationOptions{Width: 640, Height: 480, ColorScheme: "dark"}); err != nil {
-		t.Fatalf("Emulate: %v", err)
+	if err := page.ApplyEnvironment(ctx, Environment{}, Environment{Width: 640, Height: 480, DeviceScaleFactor: 1, ColorScheme: "dark"}); err != nil {
+		t.Fatalf("ApplyEnvironment: %v", err)
 	}
 	nav, err := page.Navigate(ctx, site.URL)
 	if err != nil || nav.ErrorText != "" {

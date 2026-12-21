@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/perf"
 )
 
@@ -40,8 +41,8 @@ func recordSchema(extra map[string]any) map[string]any {
 			"items":       map[string]any{"type": "object"},
 		},
 		"durationMs":  intProp("Record at least this long, at most 60000 (default: until the actions end, or 3000 without actions)"),
-		"cpuThrottle": map[string]any{"type": "number", "description": "Slow the CPU by this factor, 1 to 20, while recording"},
-		"network":     map[string]any{"type": "string", "enum": []string{"slow3g", "fast3g", "slow4g"}, "description": "Throttle the network while recording"},
+		"cpuThrottle": map[string]any{"type": "number", "description": "Slow the CPU by this factor, 1 to 100, while recording; the fw_emulate rate comes back afterwards"},
+		"network":     map[string]any{"type": "string", "enum": []string{cdp.NetworkOnline, cdp.NetworkOffline, cdp.NetworkSlow3G, cdp.NetworkFast3G, cdp.NetworkSlow4G, cdp.NetworkFast4G}, "description": "Network conditions while recording; the fw_emulate and fw_offline settings come back afterwards"},
 	}
 	maps.Copy(props, extra)
 	return objSchema(props)

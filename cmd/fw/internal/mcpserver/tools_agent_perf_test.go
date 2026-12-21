@@ -43,10 +43,10 @@ func TestPerfToolArguments(t *testing.T) {
 		code       string
 	}{
 		{"trace read-only", "fw_trace", map[string]any{"durationMs": 100, "categories": []any{"loading", ""}}, ""},
-		{"trace with actions", "fw_trace", map[string]any{"leaseId": leaseID, "actions": actions, "cpuThrottle": 4, "network": "slow4g"}, ""},
+		{"trace with actions", "fw_trace", map[string]any{"leaseId": leaseID, "actions": actions, "cpuThrottle": 4, "network": "slow-4g"}, ""},
 		{"profile", "fw_cpu_profile", map[string]any{"leaseId": leaseID, "actions": actions, "topN": 3}, ""},
 		{"metrics", "fw_metrics", map[string]any{}, ""},
-		{"bad throttle", "fw_trace", map[string]any{"cpuThrottle": 50}, perf.CodeRecord},
+		{"bad throttle", "fw_trace", map[string]any{"cpuThrottle": 101}, perf.CodeRecord},
 		{"bad network", "fw_cpu_profile", map[string]any{"network": "5g"}, perf.CodeRecord},
 		{"too long", "fw_trace", map[string]any{"durationMs": 60001}, perf.CodeRecord},
 		{"bad actions", "fw_cpu_profile", map[string]any{"actions": "click"}, "FW-MCP-INVALID-PARAMS"},
@@ -59,7 +59,7 @@ func TestPerfToolArguments(t *testing.T) {
 			}
 		})
 	}
-	if hub.trace.CPUThrottle != 4 || hub.trace.Network != "slow4g" || len(hub.trace.Actions) != 1 {
+	if hub.trace.CPUThrottle != 4 || hub.trace.Network != "slow-4g" || len(hub.trace.Actions) != 1 {
 		t.Errorf("got trace request %+v, want the throttles and one action", hub.trace)
 	}
 	if hub.profile.TopN != 3 || len(hub.profile.Actions) != 1 {

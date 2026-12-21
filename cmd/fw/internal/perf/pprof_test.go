@@ -133,9 +133,9 @@ func TestValidateThrottle(t *testing.T) {
 		ok      bool
 	}{
 		{"none", 0, "", true},
-		{"both", 4, "slow3g", true},
+		{"both", 4, "slow-3g", true},
 		{"cpu below one", 0.5, "", false},
-		{"cpu too high", 21, "", false},
+		{"cpu too high", 101, "", false},
 		{"unknown network", 0, "5g", false},
 	}
 	for _, tc := range tests {

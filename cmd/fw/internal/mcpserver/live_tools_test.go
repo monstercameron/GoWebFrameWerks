@@ -21,6 +21,7 @@ import (
 // validation and the request `fw mcp` must send to the dev server for it. In
 // args, $REC stands for the ID of a recording the test starts first.
 var liveToolCalls = map[string]struct{ args, forwards string }{
+	"fw_a11y_audit":      {`{}`, "fw_a11y_audit"},
 	"fw_break_config":    {`{"label":"a","mode":"record"}`, "fw_break_config"},
 	"fw_breaks":          {`{}`, "fw_breaks"},
 	"fw_browser_close":   {`{"sessionId":"s1"}`, "fw_browser_close"},
@@ -30,6 +31,8 @@ var liveToolCalls = map[string]struct{ args, forwards string }{
 	"fw_component_tree":  {`{}`, "fw_component_tree"},
 	"fw_console":         {`{}`, "fw_console"},
 	"fw_crash_report":    {`{}`, "fw_crash_report"},
+	"fw_emulate":         {`{"colorScheme":"dark"}`, "fw_emulate"},
+	"fw_matrix":          {`{"url":"/","axes":{"width":[375]}}`, "fw_matrix"},
 	"fw_drive":           {`{"actions":[{"type":"click","selector":"#a"}]}`, "fw_drive"},
 	"fw_highlight":       {`{"name":"Row"}`, "fw_highlight"},
 	"fw_inspect":         {`{}`, "fw_inspect"},

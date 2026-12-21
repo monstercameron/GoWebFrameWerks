@@ -245,36 +245,48 @@ func (h *AgentHub) exercise(ctx context.Context, mb *ManagedBrowser, o mcpserver
 }
 
 // throttle applies the CPU and network limits of a recording and returns the
-// function that lifts them.
+// function that puts back what fw_emulate and fw_offline have in force by then.
 func throttle(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions) (func(), error) {
-	conditions, limitNetwork, err := perf.Network(o.Network)
-	if err != nil {
-		return nil, err
+	if o.CPUThrottle == 0 && o.Network == "" {
+		return func() {}, nil
 	}
-	bg := context.WithoutCancel(ctx)
-	var undo []func()
+	limited := func(env mcpserver.EmulationState) mcpserver.EmulationState {
+		if o.CPUThrottle != 0 {
+			env.CPUThrottle = o.CPUThrottle
+		}
+		if o.Network != "" {
+			env.Network = o.Network
+		}
+		return env
+	}
+	// move switches the page between the emulated environment and the
+	// recording's. It reads mb.env each time, so a fw_emulate made during the
+	// recording is what comes back.
+	move := func(ctx context.Context, lift bool) error {
+		mb.inputMu.Lock()
+		defer mb.inputMu.Unlock()
+		from, to := mb.env, limited(mb.env)
+		if lift {
+			from, to = to, from
+		}
+		if err := mb.page.ApplyEnvironment(ctx, cdpEnvironment(from), cdpEnvironment(to)); err != nil {
+			return err
+		}
+		// Network presets and fw_offline share one browser setting.
+		if o.Network != "" && mb.faults.State().Offline {
+			_, err := mb.faults.SetOffline(ctx, true)
+			return err
+		}
+		return nil
+	}
 	restore := func() {
-		for _, f := range undo {
-			f()
-		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revertTimeout)
+		defer cancel()
+		_ = move(rctx, true) // it fails only when the browser is gone, which ends the overrides too
 	}
-	network := func(ctx context.Context, latency, down, up float64) error {
-		return mb.page.Call(ctx, "Network.emulateNetworkConditions", map[string]any{
-			"offline": mb.faults.State().Offline, "latency": latency, "downloadThroughput": down, "uploadThroughput": up,
-		}, nil)
-	}
-	if o.CPUThrottle > 1 {
-		if err := mb.page.Call(ctx, "Emulation.setCPUThrottlingRate", map[string]any{"rate": o.CPUThrottle}, nil); err != nil {
-			return nil, perfError("throttle the CPU", err)
-		}
-		undo = append(undo, func() { _ = mb.page.Call(bg, "Emulation.setCPUThrottlingRate", map[string]any{"rate": 1}, nil) })
-	}
-	if limitNetwork {
-		if err := network(ctx, conditions.LatencyMs, conditions.DownloadBytes, conditions.UploadBytes); err != nil {
-			restore()
-			return nil, perfError("throttle the network", err)
-		}
-		undo = append(undo, func() { _ = network(bg, 0, -1, -1) })
+	if err := move(ctx, false); err != nil {
+		restore()
+		return nil, perfError("throttle the page", err)
 	}
 	return restore, nil
 }

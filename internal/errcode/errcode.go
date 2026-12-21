@@ -117,8 +117,12 @@ const (
 	MCPAmbiguousTarget Code = "FW-MCP-AMBIGUOUS-TARGET"
 	// MCPASTVerify reports: Generated Go AST edit failed type verification.
 	MCPASTVerify Code = "FW-MCP-AST-VERIFY"
+	// MCPA11y reports: fw_a11y_audit could not finish.
+	MCPA11y Code = "FW-MCP-A11Y"
 	// MCPScreenshotUnsupported reports: fw_snapshot includeScreenshot=true returned no screenshot.
 	MCPScreenshotUnsupported Code = "FW-MCP-SCREENSHOT-UNSUPPORTED"
+	// MCPEmulate reports: fw_emulate or fw_matrix could not apply or measure a browser environment.
+	MCPEmulate Code = "FW-MCP-EMULATE"
 	// VetGlobalSignal reports: Package-level mutable rx.Signal in shared/SSR package.
 	VetGlobalSignal Code = "FW-VET-GLOBAL-SIGNAL"
 	// VetEffectSSR reports: rx.Effect writes component state skipped during SSR initial render.
@@ -315,7 +319,9 @@ var catalog = []Spec{
 	{ExportCollision, "export", "fw export would overwrite a public file with a generated file of the same name", "Rename or remove the public file named in the error; the export owns that path.", true, "always-error"},
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
+	{MCPA11y, "mcp", "fw_a11y_audit could not finish", "Check that the managed browser and its page are still open (fw_browser_list), then run the audit again.", true, "always-error"},
 	{MCPScreenshotUnsupported, "mcp", "fw_snapshot was asked for a screenshot but the runtime returned none", "Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots.", false, "always-error"},
+	{MCPEmulate, "mcp", "fw_emulate or fw_matrix could not apply or measure a browser environment", "Check the message; if the browser stopped answering, close the session with fw_browser_close and open a new one.", true, "always-error"},
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
 	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true, "always-error"},
 
@@ -357,7 +363,7 @@ var catalog = []Spec{
 	{TelemetrySelectorNotFound, "telemetry", "fw_screenshot selector is invalid or matched no element with a visible area", "Check the selector with fw_snapshot or fw_wait_for selectorVisible first, or capture the whole page without a selector.", true, "always-error"},
 	{NetFaultInvalid, "netfault", "fw_net_fault got a rule that matches nothing, does nothing or contradicts itself", "Give each rule url or rpc and one of status, abort, hang or delayMs.", false, "always-error"},
 	{NetFaultNoSocket, "netfault", "fw_net_fault closeSockets matched no open WebSocket", "Check the open sockets with fw_network and pass part of one URL, or omit url.", true, "always-error"},
-	{PerfRecord, "perf", "A trace, CPU profile or metrics read could not be completed", "Read the message: keep cpuThrottle between 1 and 20 and durationMs at most 60000, name a known network preset, or reopen the browser with fw_browser_open.", true, "always-error"},
+	{PerfRecord, "perf", "A trace, CPU profile or metrics read could not be completed", "Read the message: keep cpuThrottle between 1 and 100 and durationMs at most 60000, name a known network preset, or reopen the browser with fw_browser_open.", true, "always-error"},
 	{BrowserNotManaged, "browser", "The operation needs a browser the dev server started, and the session is a manual tab", "Open a session with fw_browser_open; screenshots and other protocol features work only in browsers fw dev owns.", true, "always-error"},
 	{BrowserCleanup, "browser", "A stopped managed browser left a process or its profile directory behind", "Close what still holds a file in the profile directory named in the message, then delete the directory.", true, "always-error"},
 	{DebugDlvMissing, "debug", "The dlv (Delve) debugger is not installed or FW_DLV points to nothing", "Install it with go install github.com/go-delve/delve/cmd/dlv@latest, or set FW_DLV to the dlv executable; Delve does not support windows/arm64.", false, "always-error"},

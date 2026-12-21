@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -157,6 +158,7 @@ func New(opts Options) (*Server, error) {
 		Max:         opts.Config.Dev.MaxBrowsers,
 		Executable:  opts.BrowserExecutable,
 		ProfileRoot: opts.BrowserProfileRoot,
+		ArtifactDir: filepath.Join(opts.ProjectDir, ".fw", "matrix"),
 		OnEvent:     s.emitEvent,
 		ProjectDir:  opts.ProjectDir,
 	})

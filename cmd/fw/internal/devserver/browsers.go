@@ -33,6 +33,7 @@ const (
 	codeBrowserUnknown        = "FW-BROWSER-UNKNOWN"
 	codeBrowserNotManaged     = "FW-BROWSER-NOT-MANAGED"
 	codeBrowserLaunch         = "FW-BROWSER-LAUNCH"
+	codeEmulate               = "FW-MCP-EMULATE"
 )
 
 // browserError is a coded error from the browser manager; FWCode lets the MCP
@@ -65,11 +66,15 @@ type ManagedBrowser struct {
 	store     *telemetry.Store
 	collector *telemetry.Collector
 	// inputMu serializes trusted input: two fw_drive calls on one page would interleave their pointer and key events.
+	// It also guards env, which fw_emulate and fw_matrix change.
 	inputMu sync.Mutex
 	// perfMu serializes recordings: one page can run only one trace or CPU profile.
 	perfMu sync.Mutex
 	// faults injects network faults into the page; its state ends with the browser.
 	faults *netfault.Injector
+	// baseEnv is what fw_browser_open asked for; env is what the page emulates now.
+	// The overrides live in the browser process, so they end with the session.
+	baseEnv, env mcpserver.EmulationState
 }
 
 // stopTelemetry ends protocol collection. It is safe to call after the browser
@@ -107,6 +112,8 @@ type BrowserManagerOptions struct {
 	Executable string
 	// ProfileRoot holds the temporary profiles; empty means <temp dir>/fw-browsers.
 	ProfileRoot string
+	// ArtifactDir holds fw_matrix output; empty means <temp dir>/fw-matrix.
+	ArtifactDir string
 	// OnEvent receives lifecycle messages for the dev event stream.
 	OnEvent func(Event)
 	// ProjectDir is the application directory; traces and CPU profiles go under its .fw/.
@@ -122,9 +129,11 @@ type BrowserManager struct {
 	max     int
 	exe     string
 	root    string
-	onEvent func(Event)
+	// artifacts is the directory of fw_matrix runs.
+	artifacts string
 	// projectDir holds the .fw directory that receives recordings.
 	projectDir string
+	onEvent    func(Event)
 	launch     func(ctx context.Context, opts cdp.LaunchOptions) (*cdp.Browser, error)
 
 	mu       sync.Mutex
@@ -146,7 +155,12 @@ func NewBrowserManager(opts BrowserManagerOptions) *BrowserManager {
 	if root == "" {
 		root = filepath.Join(os.TempDir(), "fw-browsers")
 	}
+	artifacts := opts.ArtifactDir
+	if artifacts == "" {
+		artifacts = filepath.Join(os.TempDir(), "fw-matrix")
+	}
 	return &BrowserManager{
+		artifacts:  artifacts,
 		projectDir: opts.ProjectDir,
 		hub:        opts.Hub,
 		baseURL:    opts.BaseURL,
@@ -242,11 +256,8 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, target stri
 	if err != nil {
 		return nil, err
 	}
-	emu := cdp.EmulationOptions{Locale: req.Locale, ColorScheme: req.ColorScheme, ReducedMotion: req.ReducedMotion}
-	if req.Viewport != nil {
-		emu.Width, emu.Height = req.Viewport.Width, req.Viewport.Height
-	}
-	if err := page.Emulate(setupCtx, emu); err != nil {
+	base := openEnvironment(req)
+	if err := page.ApplyEnvironment(setupCtx, cdp.Environment{}, cdpEnvironment(base)); err != nil {
 		return nil, err
 	}
 	if err := page.Focus(setupCtx); err != nil {
@@ -294,7 +305,7 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, target stri
 		StartedAt: time.Now().UTC().Format(time.RFC3339),
 		Viewport:  req.Viewport,
 	}
-	return &ManagedBrowser{id: id, sessionID: sid, info: info, browser: b, page: page, store: store, collector: collector, faults: netfault.New(page)}, nil
+	return &ManagedBrowser{id: id, sessionID: sid, info: info, browser: b, page: page, store: store, collector: collector, faults: netfault.New(page), baseEnv: base, env: base}, nil
 }
 
 // waitForHubSession returns the agent-hub session ID of the page. The dev

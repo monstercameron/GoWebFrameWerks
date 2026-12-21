@@ -56,8 +56,8 @@ func checkPerformanceTools(t *testing.T, s *session) {
 	var throttled struct {
 		Path string `json:"path"`
 	}
-	s.ok(t, "fw_trace", map[string]any{"durationMs": 300, "cpuThrottle": 2, "network": "fast3g"}, &throttled)
-	s.fails(t, "fw_trace", map[string]any{"cpuThrottle": 99}, perf.CodeRecord)
+	s.ok(t, "fw_trace", map[string]any{"durationMs": 300, "cpuThrottle": 2, "network": "fast-3g"}, &throttled)
+	s.fails(t, "fw_trace", map[string]any{"cpuThrottle": 101}, perf.CodeRecord)
 
 	var profile struct {
 		Path string `json:"path"`

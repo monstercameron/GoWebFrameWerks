@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Accessibility fixture</title>
+<link rel="stylesheet" href="/fixture.css">
+</head>
+<body>
+<main data-fw-owner="1">
+  <h1>Accessibility fixture</h1>
+  <div data-fw-owner="2"><button id="icon" type="button"><svg aria-hidden="true" width="16" height="16"><circle cx="8" cy="8" r="6"></circle></svg></button></div>
+  <div data-fw-owner="3"><button id="broken" type="button" aria-labelledby="missing-label">Save</button></div>
+  <div data-fw-owner="4"><div id="fake" role="button">Fake button</div></div>
+  <div data-fw-owner="5"><p id="grey">Grey on grey text</p></div>
+  <div data-fw-owner="6"><label for="good">Email address</label> <input id="good" type="email"> <label><input id="wrap" type="checkbox"> Agree to terms</label> <input id="when" type="date" aria-label="Start date"></div>
+  <div data-fw-owner="7"><span id="dup">first</span> <span id="dup">second</span></div>
+  <div data-fw-owner="8"><div aria-hidden="true"><button id="hid" type="button">Hidden button</button></div></div>
+  <div data-fw-owner="10"><form><label id="orphan" for="nowhere">Orphan label</label></form></div>
+</main>
+<div id="trap" data-fw-owner="9" role="dialog" aria-label="Stuck">
+  <label for="t1">Nickname</label> <input id="t1" type="text">
+  <button id="t2" type="button">Next</button>
+</div>
+<script src="/fixture.js" defer></script>
+<script src="/_fw/dev/client.js" defer></script>
+</body>
+</html>

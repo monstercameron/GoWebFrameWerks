@@ -113,6 +113,8 @@ Run these helpers directly in the Chrome DevTools Console while running `fw dev`
 
 For example, `{"rules":[{"rpc":"flaky","status":503,"times":2}]}` shows a query's `rpc.WithRetry` policy succeeding on the third attempt. Faults end with the browser session. Batched calls (`/_rpc/batch`), individual WebSocket frames and requests a service worker makes cannot be faulted, and `rpc` streams on `js/wasm` do not reconnect by themselves, so an app resumes from its own cursor. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`.
 
+**Accessibility.** In a managed browser (`fw_browser_open`), `fw_snapshot` returns Chrome's own accessibility tree (`source: "chrome"`); a tab a person opened gets a tree the page builds from tags and attributes (`source: "page"`). `fw_a11y_audit` `{sessionId, ref?}` needs a managed browser and reports low contrast, missing names, broken ARIA and label references, widgets the keyboard cannot reach, focusable elements under `aria-hidden`, duplicate IDs, the Tab order and focus traps, each with its ref, component and source line. It audits the current media state, so run it once per theme. It presses Tab, and Escape when focus loops. Contrast is computed from CSS colours, so text over a background image is not checked.
+
 **Performance recording (managed browsers).** These `fw mcp` tools record a browser started with `fw_browser_open` through the DevTools protocol:
 
 | Tool | What It Does |
@@ -121,7 +123,7 @@ For example, `{"rules":[{"rpc":"flaky","status":503,"times":2}]}` shows a query'
 | `fw_cpu_profile` | Samples the CPU while running optional `actions`. Writes `.fw/profiles/run-*.pb.gz` for `go tool pprof` and returns the top functions by self time (`top`) and the application's own by total time (`appTop`), with Go names for Wasm frames. Web Workers are not sampled. |
 | `fw_metrics` | Returns LCP, FCP, TTFB, CLS and INP (after trusted input such as `fw_drive`) with `Performance.getMetrics` values. |
 
-To find why an interaction is slow, run `fw_trace` with the click as an action and read `longFrames[].causes`, then `fw_cpu_profile` with the same action and read `appTop`. `fw_trace` and `fw_cpu_profile` also take `cpuThrottle` (1 to 20) and `network` (`slow3g`, `fast3g`, `slow4g`), lifted when the recording ends. The newest 20 files of each kind are kept. `fw_profile` is the separate reactive view: watcher recompute timings and `KeyedList.All` copies. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`.
+To find why an interaction is slow, run `fw_trace` with the click as an action and read `longFrames[].causes`, then `fw_cpu_profile` with the same action and read `appTop`. `fw_trace` and `fw_cpu_profile` also take `cpuThrottle` (1 to 100) and `network` (the `fw_emulate` presets such as `slow-3g`) for the length of the recording; afterwards the page is back to what `fw_emulate` and `fw_offline` have in force. The newest 20 files of each kind are kept. `fw_profile` is the separate reactive view: watcher recompute timings and `KeyedList.All` copies. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`.
 
 ---
 
