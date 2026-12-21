@@ -4,6 +4,7 @@ package grpcws
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
@@ -37,6 +38,18 @@ type wsConn interface {
 	Send(data []byte) error
 	Recv() ([]byte, error)
 	Close() error
+}
+
+type wsCloser interface {
+	closeWithCode(uint16, string) error
+}
+
+func closeWS(ws wsConn, code uint16, reason string) {
+	if c, ok := ws.(wsCloser); ok {
+		_ = c.closeWithCode(code, reason)
+		return
+	}
+	_ = ws.Close()
 }
 
 type wsFrameConn struct {
@@ -398,7 +411,10 @@ func isOriginAllowed(origin, reqHost string, isTLS bool, allowed []string, requi
 	return normOriginHost != "" && normReqHost != "" && normOriginHost == normReqHost
 }
 
-func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin bool, maxFrameBytes int) (*wsFrameConn, error) {
+func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin bool, maxFrameBytes int) (wsConn, error) {
+	if r.ProtoMajor == 2 && r.Method == http.MethodConnect && r.Header.Get(":protocol") == "websocket" {
+		return acceptExtendedWebSocket(w, r, allowedOrigins, requireOrigin, maxFrameBytes)
+	}
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: websocket upgrade requires GET", nil)
@@ -449,4 +465,170 @@ func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []st
 		return nil, err
 	}
 	return newWSFrameConn(conn, rw.Reader, false, maxFrameBytes), nil
+}
+
+func acceptExtendedWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin bool, maxFrameBytes int) (wsConn, error) {
+	if r.Header.Get(":protocol") != "websocket" || !isOriginAllowed(r.Header.Get("Origin"), r.Host, r.TLS != nil, allowedOrigins, requireOrigin) {
+		http.Error(w, "cross-origin or invalid extended WebSocket", http.StatusForbidden)
+		return nil, errcode.New(errcode.RPCCSRF, "grpcws: invalid extended WebSocket origin", nil)
+	}
+	if r.ProtoMajor != 2 || r.Method != http.MethodConnect {
+		http.Error(w, "extended WebSocket requires HTTP/2 CONNECT", http.StatusBadRequest)
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: invalid extended WebSocket request", nil)
+	}
+	if !headerHasExactToken(r.Header, "Sec-WebSocket-Protocol", Subprotocol) {
+		http.Error(w, "unsupported websocket subprotocol", http.StatusBadRequest)
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unsupported websocket subprotocol", nil)
+	}
+	if r.TLS == nil || r.TLS.NegotiatedProtocol != "h2" {
+		http.Error(w, "extended WebSocket requires TLS HTTP/2", http.StatusHTTPVersionNotSupported)
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: extended WebSocket requires TLS HTTP/2", nil)
+	}
+	w.Header().Set("Sec-WebSocket-Protocol", Subprotocol)
+	w.WriteHeader(http.StatusOK)
+	controller := http.NewResponseController(w)
+	if err := controller.Flush(); err != nil {
+		return nil, err
+	}
+	return &extendedWSConn{ctx: r.Context(), body: r.Body, writer: w, controller: controller, maxFrameBytes: maxFrameBytes}, nil
+}
+
+// extendedWSConn carries RFC 6455 frames in an HTTP/2 Extended CONNECT stream.
+// The request body is the incoming direction and ResponseWriter is the outgoing
+// direction; the handler owns the stream lifetime.
+type extendedWSConn struct {
+	ctx           context.Context
+	body          io.ReadCloser
+	writer        http.ResponseWriter
+	controller    *http.ResponseController
+	maxFrameBytes int
+	writeMu       sync.Mutex
+	closed        atomic.Bool
+}
+
+func (c *extendedWSConn) Send(data []byte) error { return c.writeFrame(wsOpcodeBinary, data) }
+
+func (c *extendedWSConn) Recv() ([]byte, error) {
+	var message []byte
+	fragmented := false
+	for {
+		var h [2]byte
+		if _, err := io.ReadFull(c.body, h[:]); err != nil {
+			return nil, err
+		}
+		if h[0]&0x70 != 0 || h[1]&0x80 == 0 {
+			return nil, errcode.New(errcode.RPCBadRequest, "grpcws: invalid extended WebSocket frame", nil)
+		}
+		fin, opcode := h[0]&0x80 != 0, h[0]&0x0f
+		length := uint64(h[1] & 0x7f)
+		if length == 126 {
+			var b [2]byte
+			if _, err := io.ReadFull(c.body, b[:]); err != nil {
+				return nil, err
+			}
+			length = uint64(binary.BigEndian.Uint16(b[:]))
+		}
+		if length == 127 {
+			var b [8]byte
+			if _, err := io.ReadFull(c.body, b[:]); err != nil {
+				return nil, err
+			}
+			length = binary.BigEndian.Uint64(b[:])
+			if length&(1<<63) != 0 {
+				return nil, errcode.New(errcode.RPCBadRequest, "grpcws: invalid websocket length", nil)
+			}
+		}
+		if opcode >= wsOpcodeClose && (!fin || length > 125) {
+			return nil, errcode.New(errcode.RPCBadRequest, "grpcws: invalid WebSocket control frame", nil)
+		}
+		if length > uint64(c.maxFrameBytes) || uint64(len(message))+length > uint64(c.maxFrameBytes) {
+			return nil, errcode.New(errcode.RPCTooLarge, "grpcws: websocket message exceeds max bytes", nil)
+		}
+		var mask [4]byte
+		if _, err := io.ReadFull(c.body, mask[:]); err != nil {
+			return nil, err
+		}
+		payload := make([]byte, int(length))
+		if _, err := io.ReadFull(c.body, payload); err != nil {
+			return nil, err
+		}
+		for i := range payload {
+			payload[i] ^= mask[i&3]
+		}
+		switch opcode {
+		case wsOpcodePing:
+			if err := c.writeFrame(wsOpcodePong, payload); err != nil {
+				return nil, err
+			}
+			continue
+		case wsOpcodePong:
+			continue
+		case wsOpcodeClose:
+			_ = c.writeFrame(wsOpcodeClose, payload)
+			return nil, io.EOF
+		case wsOpcodeBinary, wsOpcodeText:
+			if fragmented {
+				return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unexpected WebSocket data frame during fragment", nil)
+			}
+			message = append(message[:0], payload...)
+			fragmented = !fin
+			if fin {
+				return message, c.ctx.Err()
+			}
+		case wsOpcodeCont:
+			if !fragmented {
+				return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unexpected WebSocket continuation frame", nil)
+			}
+			message = append(message, payload...)
+			if fin {
+				return message, c.ctx.Err()
+			}
+		default:
+			return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unsupported extended WebSocket opcode", nil)
+		}
+	}
+}
+
+func (c *extendedWSConn) Close() error { return c.closeWithCode(1000, "normal closure") }
+
+func (c *extendedWSConn) closeWithCode(code uint16, reason string) error {
+	if !c.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	payload := make([]byte, 2+len(reason))
+	binary.BigEndian.PutUint16(payload, code)
+	copy(payload[2:], reason)
+	err := c.writeFrame(wsOpcodeClose, payload)
+	closeErr := c.body.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+func (c *extendedWSConn) writeFrame(opcode byte, payload []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.ctx.Err() != nil {
+		return c.ctx.Err()
+	}
+	if len(payload) > c.maxFrameBytes {
+		return errcode.New(errcode.RPCTooLarge, "grpcws: websocket frame exceeds max bytes", nil)
+	}
+	var frame []byte
+	frame = append(frame, 0x80|opcode)
+	switch {
+	case len(payload) < 126:
+		frame = append(frame, byte(len(payload)))
+	case len(payload) <= 65535:
+		frame = append(frame, 126, byte(len(payload)>>8), byte(len(payload)))
+	default:
+		frame = append(frame, 127, 0, 0, 0, 0, 0, 0, 0, 0)
+		binary.BigEndian.PutUint64(frame[len(frame)-8:], uint64(len(payload)))
+	}
+	frame = append(frame, payload...)
+	if err := writeAll(c.writer, frame); err != nil {
+		return err
+	}
+	return c.controller.Flush()
 }

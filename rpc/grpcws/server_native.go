@@ -465,7 +465,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		frame, err := DecodeFrame(raw, s.cfg.maxMessageBytes+64*1024)
 		if err != nil {
-			_ = ws.closeWithCode(1002, "invalid tunnel frame")
+			closeWS(ws, 1002, "invalid tunnel frame")
 			return
 		}
 
