@@ -150,8 +150,22 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Install Delve for the real-debugger tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # Delve's latest release (v1.28.0) needs Go 1.26, but this job runs the
+          # Go 1.25 patch from go.mod, so pin the newest release whose go line is
+          # 1.25 or older: v1.27.2 (go 1.25.0).
+          go install github.com/go-delve/delve/cmd/dlv@v1.27.2
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          dlv version
+
       - name: Run root, fwdev, coverage, and cmd/fw tests (Linux)
         if: runner.os == 'Linux'
+        env:
+          # The real-dlv tests fail instead of skipping when dlv is missing.
+          FW_REQUIRE_DLV: "1"
         run: |
           env -i PATH="$PATH" HOME="$HOME" \
             GOROOT="$(go env GOROOT)" GOPATH="$(go env GOPATH)" \

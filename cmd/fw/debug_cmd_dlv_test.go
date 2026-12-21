@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/delve"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/delve/delvetest"
 )
 
@@ -17,9 +16,7 @@ import (
 // click handler, and the script reads the wrong value from there. It skips
 // without dlv; Linux CI installs it.
 func TestDebugReplayRunsInRealDelve(t *testing.T) {
-	if _, err := delve.FindDlv(); err != nil {
-		t.Skipf("dlv is not available: %v", err)
-	}
+	delvetest.RequireDlv(t)
 	bug := delvetest.WriteBugApp(t)
 	old, _ := os.Getwd()
 	if err := os.Chdir(bug.Dir); err != nil {

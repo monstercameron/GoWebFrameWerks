@@ -39,6 +39,12 @@ func fakeBrowserMain() {
 			pipe = true
 		}
 	}
+	// Without a profile the port file would land in the working directory, which
+	// is the package directory under go test. Refuse instead of polluting it.
+	if profile == "" {
+		fmt.Fprintln(os.Stderr, "fake browser: --user-data-dir is required; refusing to write DevToolsActivePort into the working directory")
+		os.Exit(2)
+	}
 	if os.Getenv("FW_CDP_FAKE_EXIT_EARLY") != "" {
 		fmt.Fprintln(os.Stderr, "fake browser: refusing to start")
 		os.Exit(3)
