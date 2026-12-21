@@ -187,6 +187,15 @@ type DriveAction struct {
 	URL      string `json:"url,omitempty"`
 	X        *int   `json:"x,omitempty"`
 	Y        *int   `json:"y,omitempty"`
+	// Condition, SignalKey, Level, Contains, QuietMs and TimeoutMs configure a
+	// waitFor step, which uses the fw_wait_for conditions (Selector, Text and
+	// Value carry their other fields).
+	Condition string `json:"condition,omitempty"`
+	SignalKey string `json:"signalKey,omitempty"`
+	Level     string `json:"level,omitempty"`
+	Contains  string `json:"contains,omitempty"`
+	QuietMs   int    `json:"quietMs,omitempty"`
+	TimeoutMs int    `json:"timeoutMs,omitempty"`
 }
 
 // DriveStepResult records the outcome of a single fw_drive action.

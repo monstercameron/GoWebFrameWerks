@@ -133,6 +133,17 @@ type ScreenshotOptions struct {
 	Quality int
 	// FullPage captures beyond the viewport.
 	FullPage bool
+	// Clip, when not nil, captures only this rectangle of the page, in CSS pixels
+	// from the document's top left corner.
+	Clip *Rect
+}
+
+// Rect is a rectangle in CSS pixels.
+type Rect struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
 }
 
 // CaptureScreenshot returns the screenshot as the base64 text the browser
@@ -146,6 +157,12 @@ func (s *Session) CaptureScreenshot(ctx context.Context, opts ScreenshotOptions)
 		params["quality"] = opts.Quality
 	}
 	if opts.FullPage {
+		params["captureBeyondViewport"] = true
+	}
+	if opts.Clip != nil {
+		params["clip"] = map[string]float64{
+			"x": opts.Clip.X, "y": opts.Clip.Y, "width": opts.Clip.Width, "height": opts.Clip.Height, "scale": 1,
+		}
 		params["captureBeyondViewport"] = true
 	}
 	var out struct {
