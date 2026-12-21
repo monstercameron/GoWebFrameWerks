@@ -87,3 +87,32 @@ func TestNoOpStubs(t *testing.T) {
 	RecordOwnerDispose(1)
 	ResetOwnerLifetimes()
 }
+
+func TestComponentStubsAreNoOps(t *testing.T) {
+	called := false
+	RecordComponent(1, 0, ComponentMeta{
+		Name:  "c",
+		Reads: func() []ComponentRead { called = true; return nil },
+	})
+	if RenameComponent(1, "x", "f.go", 1) {
+		t.Errorf("RenameComponent() = true, want false")
+	}
+	if HasComponent(1) {
+		t.Errorf("HasComponent() = true, want false")
+	}
+	if got := Components(); got != nil {
+		t.Errorf("Components() = %v, want nil", got)
+	}
+	if _, ok := ComponentByID(1); ok {
+		t.Errorf("ComponentByID() found a component")
+	}
+	if got := FuncLocation(TestComponentStubsAreNoOps); got != (FuncLoc{}) {
+		t.Errorf("FuncLocation() = %+v, want zero", got)
+	}
+	if file, line := CallerLocation(0); file != "" || line != 0 {
+		t.Errorf("CallerLocation() = %q:%d, want empty", file, line)
+	}
+	if called {
+		t.Errorf("a Reads callback ran, want none")
+	}
+}

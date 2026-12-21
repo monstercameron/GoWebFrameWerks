@@ -1128,6 +1128,7 @@ const clientCoreJS = `(() => {
     return tel[method](params);
   }
 
+` + componentRPCJS + `
   async function dispatchRPC(method, params) {
     switch (method) {
       case "inspect": return handleInspectRPC();
@@ -1142,6 +1143,9 @@ const clientCoreJS = `(() => {
       case "console":
       case "network":
       case "waitFor": return telemetryRPC(method, params || {});
+      case "componentTree": return handleComponentTreeRPC(params || {});
+      case "component": return handleComponentRPC(params || {});
+      case "highlight": return handleHighlightRPC(params || {});
       default: throw new Error("unknown RPC method: " + method);
     }
   }

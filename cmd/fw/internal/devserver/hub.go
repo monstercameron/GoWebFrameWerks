@@ -964,3 +964,41 @@ func writeWSClose(conn net.Conn, code uint16, reason string) error {
 	copy(payload[2:], reason)
 	return writeWSFrame(conn, 0x8, payload)
 }
+
+var _ mcpserver.AgentComponentHub = (*AgentHub)(nil)
+
+// ComponentTree implements mcpserver.AgentComponentHub.
+func (h *AgentHub) ComponentTree(ctx context.Context, sessionID string, filter mcpserver.ComponentFilter) (mcpserver.ComponentTree, error) {
+	var tree mcpserver.ComponentTree
+	sid, err := h.callSessionRPC(ctx, sessionID, "componentTree", map[string]any{"filter": filter}, 10*time.Second, &tree)
+	if err != nil {
+		return mcpserver.ComponentTree{}, err
+	}
+	tree.SessionID = sid
+	if tree.Components == nil {
+		tree.Components = []mcpserver.ComponentNode{}
+	}
+	return tree, nil
+}
+
+// Component implements mcpserver.AgentComponentHub.
+func (h *AgentHub) Component(ctx context.Context, sessionID string, ref mcpserver.ComponentRef) (mcpserver.ComponentDetail, error) {
+	var detail mcpserver.ComponentDetail
+	sid, err := h.callSessionRPC(ctx, sessionID, "component", ref, 10*time.Second, &detail)
+	if err != nil {
+		return mcpserver.ComponentDetail{}, err
+	}
+	detail.SessionID = sid
+	return detail, nil
+}
+
+// Highlight implements mcpserver.AgentComponentHub.
+func (h *AgentHub) Highlight(ctx context.Context, sessionID string, req mcpserver.HighlightRequest) (mcpserver.HighlightResult, error) {
+	var res mcpserver.HighlightResult
+	sid, err := h.callSessionRPC(ctx, sessionID, "highlight", req, 10*time.Second, &res)
+	if err != nil {
+		return mcpserver.HighlightResult{}, err
+	}
+	res.SessionID = sid
+	return res, nil
+}
