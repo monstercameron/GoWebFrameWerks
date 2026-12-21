@@ -718,7 +718,7 @@ func extractGlobalFlags(args []string) (jsonOut bool, configPath string, rest []
 }
 
 func parseNewFlags(args []string) (projName string, opts tools.ScaffoldOptions, errMsg string) {
-	const usage = "usage: fw new [--template=default|local-first|crud] [--table=<name>] [--dir=<name>] [--experimental] <name> | fw new crud --table <name>"
+	const usage = "usage: fw new [--template=default|local-first|crud|feed] [--table=<name>] [--dir=<name>] [--experimental] <name> | fw new crud --table <name>"
 	var (
 		tmpl         string
 		table        string
@@ -1653,7 +1653,7 @@ Usage:
   fw <command> [--json] [--config <path>] [options]
 
 Commands:
-  new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud [--table=<name>] [--experimental] | new crud --table <name>)
+  new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud|feed [--table=<name>] [--experimental] | new crud --table <name>)
   add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
   build               Build client Wasm bundle (--profile release|dev|tinygo [--simd] [--experimental] [--islands] [--element <tag>])
   release             Build production Wasm + static server binary (--docker [--force] [--dual-simd] [--experimental])
