@@ -33,6 +33,8 @@ type drainRig struct {
 	release   chan struct{}
 	inflight  atomic.Int32
 	stop      func()
+	dial      func(*testing.T) *Client
+	dialAgain func(context.Context) error
 }
 
 func (r *drainRig) enter() {
@@ -93,7 +95,65 @@ func newServerRig(t *testing.T) *drainRig {
 	return r
 }
 
+func newExtendedServerRig(t *testing.T) *drainRig {
+	t.Helper()
+	r := newRig()
+	srv := NewServer()
+	registerDrainMethods(t, srv, r)
+	mux := http.NewServeMux()
+	mux.Handle("/_fw/grpc-ws", srv)
+	ts := httptest.NewUnstartedServer(mux)
+	ts.EnableHTTP2 = true
+	enableExtendedConnect(t, ts.Config)
+	ts.StartTLS()
+	tlsConfig := ts.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	r.wsURL = "wss" + strings.TrimPrefix(ts.URL, "https") + "/_fw/grpc-ws"
+	r.dial = func(t *testing.T) *Client {
+		return dialExtendedTestClient(t, r.wsURL, tlsConfig, WithExtendedConnect(true))
+	}
+	r.dialAgain = func(ctx context.Context) error {
+		_, err := dialWS(ctx, r.wsURL, dialOptions{extendedConnect: true, tlsClientConfig: tlsConfig, maxFrameBytes: DefaultMaxMessageBytes + 64*1024})
+		return err
+	}
+	r.drainer = srv
+	r.draining = srv.drain.isDraining
+	r.stop = ts.Close
+	return r
+}
+
+func registerDrainMethods(t *testing.T, srv *Server, r *drainRig) {
+	t.Helper()
+	RegisterUnary(srv, "/t.S/Echo", StringCodec{}, StringCodec{}, func(ctx context.Context, req string) (string, error) {
+		return "echo:" + req, nil
+	})
+	RegisterUnary(srv, "/t.S/Hold", StringCodec{}, StringCodec{}, func(ctx context.Context, req string) (string, error) {
+		r.enter()
+		select {
+		case <-r.release:
+			r.leave(false)
+			return "held:" + req, nil
+		case <-ctx.Done():
+			r.leave(true)
+			return "", ctx.Err()
+		}
+	})
+	RegisterServerStream(srv, "/t.S/Block", StringCodec{}, StringCodec{}, func(ctx context.Context, req string, w *ServerStreamWriter[string]) error {
+		r.enter()
+		if err := w.Send("first"); err != nil {
+			r.leave(false)
+			return err
+		}
+		<-ctx.Done()
+		r.leave(true)
+		return ctx.Err()
+	})
+}
+
 func newProxyRig(t *testing.T) *drainRig {
+	return newProxyRigMode(t, false)
+}
+
+func newProxyRigMode(t *testing.T, extended bool) *drainRig {
 	t.Helper()
 	r := newRig()
 	up := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -144,17 +204,40 @@ func newProxyRig(t *testing.T) *drainRig {
 	proxy := NewDrainableUpstreamProxy("http://"+ln.Addr().String(), client)
 	mux := http.NewServeMux()
 	mux.Handle("/_fw/grpc-ws", proxy)
-	ts := httptest.NewServer(mux)
-	r.wsURL = "ws" + strings.TrimPrefix(ts.URL, "http") + "/_fw/grpc-ws"
+	var stopFront func()
+	if extended {
+		ts := httptest.NewUnstartedServer(mux)
+		ts.EnableHTTP2 = true
+		enableExtendedConnect(t, ts.Config)
+		ts.StartTLS()
+		tlsConfig := ts.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+		r.wsURL = "wss" + strings.TrimPrefix(ts.URL, "https") + "/_fw/grpc-ws"
+		r.dial = func(t *testing.T) *Client {
+			return dialExtendedTestClient(t, r.wsURL, tlsConfig, WithExtendedConnect(true))
+		}
+		r.dialAgain = func(ctx context.Context) error {
+			_, err := dialWS(ctx, r.wsURL, dialOptions{extendedConnect: true, tlsClientConfig: tlsConfig, maxFrameBytes: DefaultMaxMessageBytes + 64*1024})
+			return err
+		}
+		stopFront = ts.Close
+	} else {
+		ts := httptest.NewServer(mux)
+		r.wsURL = "ws" + strings.TrimPrefix(ts.URL, "http") + "/_fw/grpc-ws"
+		stopFront = ts.Close
+	}
 	r.drainer = proxy
 	r.draining = proxy.drain.isDraining
 	r.stop = func() {
-		ts.Close()
+		stopFront()
 		_ = h2.Close()
 		<-served
 		client.CloseIdleConnections()
 	}
 	return r
+}
+
+func newExtendedProxyRig(t *testing.T) *drainRig {
+	return newProxyRigMode(t, true)
 }
 
 // waitUntil spins on cond without sleeping; it fails the test at the deadline.
@@ -217,8 +300,10 @@ func TestDrain(t *testing.T) {
 		name string
 		new  func(*testing.T) *drainRig
 	}{
-		{"server", newServerRig},
-		{"proxy", newProxyRig},
+		{"server HTTP/1.1 Upgrade", newServerRig},
+		{"server HTTP/2 Extended CONNECT", newExtendedServerRig},
+		{"proxy HTTP/1.1 Upgrade", newProxyRig},
+		{"proxy HTTP/2 Extended CONNECT", newExtendedProxyRig},
 	}
 	scenarios := []struct {
 		name string
@@ -246,6 +331,9 @@ func TestDrain(t *testing.T) {
 
 func dialRig(t *testing.T, r *drainRig) *Client {
 	t.Helper()
+	if r.dial != nil {
+		return r.dial(t)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c, err := Dial(ctx, r.wsURL)
@@ -276,7 +364,13 @@ func drainIdle(t *testing.T, r *drainRig) {
 		t.Fatal("Unary on drained connection succeeded, want error")
 	}
 	// New upgrades are refused with 503.
-	if _, err := Dial(ctx, r.wsURL); err == nil {
+	var err error
+	if r.dialAgain != nil {
+		err = r.dialAgain(ctx)
+	} else {
+		_, err = Dial(ctx, r.wsURL)
+	}
+	if err == nil {
 		t.Fatal("Dial after drain succeeded, want error")
 	}
 }
