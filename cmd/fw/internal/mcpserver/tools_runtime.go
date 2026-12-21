@@ -31,7 +31,7 @@ func (s *Server) registerRuntimeTools() {
 			if rpcErr != nil {
 				return mcpToolCallResult{}, rpcErr
 			}
-			return toolOK("", map[string]any{"signals": sigs}), nil
+			return toolOK("", map[string]any{"signals": redactSignals(sigs)}), nil
 		},
 	})
 
@@ -52,7 +52,7 @@ func (s *Server) registerRuntimeTools() {
 			if err != nil {
 				return hubErr("FW-MCP-SIGNAL", err, ""), nil
 			}
-			return toolOK("", sig), nil
+			return toolOK("", redactSignal(sig)), nil
 		},
 	})
 
@@ -81,7 +81,7 @@ func (s *Server) registerRuntimeTools() {
 			if err != nil {
 				return hubErr("FW-MCP-SIGNAL", err, ""), nil
 			}
-			return toolOK("", sig), nil
+			return toolOK("", redactSignal(sig)), nil
 		},
 	})
 

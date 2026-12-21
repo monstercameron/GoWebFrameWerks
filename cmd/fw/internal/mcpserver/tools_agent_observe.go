@@ -27,6 +27,7 @@ func (s *Server) registerAgentObserveTools() {
 			if err != nil {
 				return hubErr("FW-MCP-INSPECT", err, ""), nil
 			}
+			snap.Signals = redactSignals(snap.Signals)
 			return toolOK("", snap), nil
 		},
 	})
