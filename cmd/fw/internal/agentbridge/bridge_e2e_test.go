@@ -550,6 +550,28 @@ func exercise(t *testing.T, s *session) {
 		t.Errorf("fw_component accessibility: got %.900s, want Chrome's subtree of ItemRow 2", raw)
 	}
 
+	// Styles and CSS coverage, over CDP.
+	var styled struct {
+		Element    string `json:"element"`
+		Properties []struct {
+			Property string `json:"property"`
+			Computed string `json:"computed"`
+		} `json:"properties"`
+	}
+	raw = s.ok(t, "fw_styles", map[string]any{"selector": "#inc", "properties": []string{"display"}, "pseudo": []string{"hover"}}, &styled)
+	if !strings.HasPrefix(styled.Element, "button#inc") || len(styled.Properties) != 1 || styled.Properties[0].Computed == "" {
+		t.Errorf("fw_styles: got %.900s, want the computed display of #inc", raw)
+	}
+	var cover struct {
+		Routes []string `json:"routes"`
+		Total  int      `json:"total"`
+	}
+	raw = s.ok(t, "fw_css_coverage", map[string]any{"routes": []string{"/about"}}, &cover)
+	if !slices.Equal(cover.Routes, []string{"/about"}) {
+		t.Errorf("fw_css_coverage: got %.900s, want the /about route", raw)
+	}
+	s.waitText(t, "Bridge fixture")
+
 	// Screenshots.
 	var shot struct {
 		Data   string `json:"data"`

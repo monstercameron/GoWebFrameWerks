@@ -16,6 +16,7 @@ var liveSessionTools = []string{
 	"fw_drive", "fw_inspect", "fw_profile", "fw_snapshot", "fw_why",
 	"fw_recording_start", "fw_recording_stop",
 	"fw_net_fault", "fw_offline",
+	"fw_css_coverage", "fw_styles",
 }
 
 // LiveSessionTools returns the names of the MCP tools that act on a live

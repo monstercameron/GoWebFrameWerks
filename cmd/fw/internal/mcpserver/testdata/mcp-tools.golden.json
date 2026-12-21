@@ -474,6 +474,29 @@
     }
   },
   {
+    "name": "fw_css_coverage",
+    "inputSchema": {
+      "properties": {
+        "leaseId": {
+          "description": "Active write leaseId (needed with routes)",
+          "type": "string"
+        },
+        "routes": {
+          "description": "Paths to visit, such as / and /settings",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "description": "Managed browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_debug_break",
     "inputSchema": {
       "properties": {
@@ -2020,6 +2043,44 @@
       "properties": {
         "sessionId": {
           "description": "Browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_styles",
+    "inputSchema": {
+      "properties": {
+        "ownerId": {
+          "description": "Component owner ID from fw_component_tree, for its first root element",
+          "type": "integer"
+        },
+        "properties": {
+          "description": "CSS properties to explain, such as background-color (default: those the page's rules set)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pseudo": {
+          "description": "Pseudo-classes to force: hover, focus, focus-visible, focus-within, active, checked",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ref": {
+          "description": "Element ref from fw_snapshot",
+          "type": "string"
+        },
+        "selector": {
+          "description": "CSS selector of the element, instead of ref",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Managed browser session ID (optional if 1 active)",
           "type": "string"
         }
       },

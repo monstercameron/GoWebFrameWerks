@@ -160,6 +160,7 @@ func New(opts Options) (*Server, error) {
 		OnEvent:     s.emitEvent,
 	})
 	hub.browsers = s.browsers
+	hub.projectDir = opts.ProjectDir
 
 	s.registerRoutes()
 	return s, nil
