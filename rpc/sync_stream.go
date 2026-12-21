@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
@@ -287,14 +287,16 @@ type crossTabBridge struct {
 }
 
 var (
-	crossTabSeq      atomic.Uint64
 	crossTabMu       sync.Mutex
 	crossTabBridges  = make(map[*QueryCache][]*crossTabBridge)
 	crossTabCacheIDs = make(map[*QueryCache]string)
 )
 
+// nextCrossTabSourceID returns a random ID. It must differ between tabs, not
+// only within one: a receiver drops messages carrying its own ID, and a
+// per-process counter would give the first cache of every tab the same one.
 func nextCrossTabSourceID() string {
-	return "rpc-tab-" + strconv.FormatUint(crossTabSeq.Add(1), 10)
+	return "rpc-tab-" + strconv.FormatUint(rand.Uint64(), 36)
 }
 
 func getOrAssignCacheSourceIDLocked(cache *QueryCache) string {

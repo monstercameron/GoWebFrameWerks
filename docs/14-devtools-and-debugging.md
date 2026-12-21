@@ -115,7 +115,33 @@ For example, `{"rules":[{"rpc":"flaky","status":503,"times":2}]}` shows a query'
 
 **Accessibility.** In a managed browser (`fw_browser_open`), `fw_snapshot` returns Chrome's own accessibility tree (`source: "chrome"`); a tab a person opened gets a tree the page builds from tags and attributes (`source: "page"`). `fw_a11y_audit` `{sessionId, ref?}` needs a managed browser and reports low contrast, missing names, broken ARIA and label references, widgets the keyboard cannot reach, focusable elements under `aria-hidden`, duplicate IDs, the Tab order and focus traps, each with its ref, component and source line. It audits the current media state, so run it once per theme. It presses Tab, and Escape when focus loops. Contrast is computed from CSS colours, so text over a background image is not checked.
 
+**Performance recording (managed browsers).** These `fw mcp` tools record a browser started with `fw_browser_open` through the DevTools protocol:
+
+| Tool | What It Does |
+| --- | --- |
+| `fw_trace` | Records a Chrome trace while running optional `fw_drive` `actions`. Writes `.fw/traces/run-*.json`, which the Performance panel opens, and returns long animation frames and long tasks with the reactive flush or event handler inside them, layout, style recalculation, paint, layout shifts, GC and the `GoWebFrameWerks` track spans. A dev build records an `Events` span such as `on:click` (`button#save`) around each handler and the flush it causes. |
+| `fw_cpu_profile` | Samples the CPU while running optional `actions`. Writes `.fw/profiles/run-*.pb.gz` for `go tool pprof` and returns the top functions by self time (`top`) and the application's own by total time (`appTop`), with Go names for Wasm frames. Web Workers are not sampled. |
+| `fw_metrics` | Returns LCP, FCP, TTFB, CLS and INP (after trusted input such as `fw_drive`) with `Performance.getMetrics` values. |
+
+To find why an interaction is slow, run `fw_trace` with the click as an action and read `longFrames[].causes`, then `fw_cpu_profile` with the same action and read `appTop`. `fw_trace` and `fw_cpu_profile` also take `cpuThrottle` (1 to 100) and `network` (the `fw_emulate` presets such as `slow-3g`) for the length of the recording; afterwards the page is back to what `fw_emulate` and `fw_offline` have in force. The newest 20 files of each kind are kept. `fw_profile` is the separate reactive view: watcher recompute timings and `KeyedList.All` copies. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`.
+
+**Styles and CSS coverage (managed browsers).** `fw_styles` `{sessionId, ref | selector | ownerId, properties?, pseudo?}` answers why an element looks as it does: for each property the computed value, the winning rule with its `@layer`, selector and the Go `file:line` of the `css.Style`, `css.When` or global rule that wrote it, the rules it overrode, and each `var(--...)` it resolved through with the source of that token. `pseudo` forces `hover`, `focus`, `focus-visible`, `focus-within`, `active` or `checked` for that call only. `fw_css_coverage` `{sessionId, routes?}` visits the routes and lists the `css.Style` values no element took, and global rules that match nothing, with their source; rules that only wait for a state or media condition are listed apart as `neverApplied`. It sees the styles the app has compiled, so a style built inside a function that never ran is not listed. Go sources need a `-tags fwdev` build (`fw dev` does this); a production build records nothing. A bare rule such as `css.Color("red")` passed straight to an element has no source of its own.
+
 ---
+
+### Workers, tabs, storage, permissions and passkeys
+
+In managed browsers, Web Workers (including the `parallel` pool) and service workers are attached automatically: their console output and requests carry a `target` label such as `worker-1`.
+
+| Tool | What it does |
+| --- | --- |
+| `fw_targets` | Lists the session's pages, iframes, workers and service workers with their labels. |
+| `fw_browser_open` with `sameContext` | Opens a second tab that shares cookies and storage, for cross-tab tests. Closing the first session closes its tabs. |
+| `fw_storage` | `list`, `get` or `clear` for `localStorage`, `sessionStorage`, `indexedDB`, `cacheStorage`, `cookies` and `serviceWorkers`. Values are redacted like `fw_network`; cookie values need `includeValues`. |
+| `fw_permissions` | Grants or denies `geolocation`, `notifications`, `camera`, `microphone`, `clipboard`, `midi` and `persistent-storage`, and emulates `geolocation` and `orientation`. `reset` undoes it. |
+| `fw_webauthn` | Adds a virtual passkey authenticator, lists its credentials without private keys, makes verification fail with `userVerified: false`, and removes it. Open the app on `http://localhost:<port>/`: passkeys refuse IP addresses. |
+
+Everything these tools change ends with the session. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`. `fw_stack`, `fw_breaks` and `fw_probes` still cover the page only, not workers.
 
 ## 5. Symbolicating Stripped Production Wasm Panics (`fw symbolicate`)
 

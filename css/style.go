@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -151,6 +152,13 @@ func MergeSheets(sheets ...view.StyleItem) (string, []view.StyleRuleEntry) {
 		}
 	}
 	merged := finalizeSheet(LayerBase, LayerBaseState, LayerDisabled, &acc)
+	if devhook.Enabled && !devhook.HasStyleParts(merged.StaticStyle.ClassName) {
+		parts := make([]string, 0, len(nonNil))
+		for _, item := range nonNil {
+			parts = append(parts, item.StyleClassName())
+		}
+		recordClass(LayerBase, merged, parts)
+	}
 	return merged.StaticStyle.ClassName, merged.StaticStyle.Entries
 }
 
@@ -484,7 +492,11 @@ func (a *ruleAccumulator) collect(atRules []string, suffix string, disabled bool
 func compileSheet(baseLayer, stateLayer, disabledLayer Layer, rules []Rule) *sheet {
 	var acc ruleAccumulator
 	acc.collect(nil, "", false, rules)
-	return finalizeSheet(baseLayer, stateLayer, disabledLayer, &acc)
+	out := finalizeSheet(baseLayer, stateLayer, disabledLayer, &acc)
+	if devhook.Enabled {
+		recordClass(baseLayer, out, sheetParts(nil, rules))
+	}
+	return out
 }
 
 func finalizeSheet(baseLayer, stateLayer, disabledLayer Layer, acc *ruleAccumulator) *sheet {

@@ -3,6 +3,7 @@ package css
 import (
 	"strings"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
@@ -115,6 +116,11 @@ func NewTokens(prefix string, defs ...VarDecl) *TokenSet {
 		}
 		ts.byName[name] = len(ts.decls)
 		ts.decls = append(ts.decls, VarDecl{Name: name, Value: d.Value})
+	}
+	// Recorded here so a token traces to where its value is written, not to the
+	// later TokenSet.Global call that emits it.
+	if devhook.Enabled {
+		recordTokens(":root", ts.decls)
 	}
 	return ts
 }

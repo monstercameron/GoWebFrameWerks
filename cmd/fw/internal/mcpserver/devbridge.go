@@ -437,6 +437,9 @@ func (h *RemoteHub) OpenBrowser(ctx context.Context, req BrowserOpenRequest) (Br
 	if req.ColorScheme != "" {
 		args["colorScheme"] = req.ColorScheme
 	}
+	if req.SameContext != "" {
+		args["sameContext"] = req.SameContext
+	}
 	if req.ReducedMotion {
 		args["reducedMotion"] = true
 	}

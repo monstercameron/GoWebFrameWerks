@@ -207,3 +207,18 @@ func FuncLocation(fn any) FuncLoc { return FuncLoc{} }
 
 // CallerLocation returns the "pkg/file.go" and line skip frames above its caller (empty when !fwdev).
 func CallerLocation(skip int) (file string, line int) { return "", 0 }
+
+// HasStyle reports whether class is in the dev class map (always false when !fwdev).
+func HasStyle(class string) bool { return false }
+
+// HasStyleParts reports whether class has recorded parts (always false when !fwdev).
+func HasStyleParts(class string) bool { return false }
+
+// RecordStyle discards the style without the fwdev tag.
+func RecordStyle(m StyleMeta) {}
+
+// Styles returns the dev class map (nil when !fwdev).
+func Styles() []StyleMeta { return nil }
+
+// ResetStyles clears the dev class map (no-op when !fwdev).
+func ResetStyles() {}

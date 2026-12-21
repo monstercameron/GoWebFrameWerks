@@ -552,6 +552,42 @@ func exercise(t *testing.T, s *session) {
 		}
 	}
 
+	// Workers, storage, permissions and virtual passkeys (#144).
+	var targets struct {
+		Targets []struct {
+			Type      string `json:"type"`
+			SessionID string `json:"sessionId"`
+		} `json:"targets"`
+	}
+	raw = s.ok(t, "fw_targets", nil, &targets)
+	if !slices.ContainsFunc(targets.Targets, func(x struct {
+		Type      string `json:"type"`
+		SessionID string `json:"sessionId"`
+	}) bool {
+		return x.Type == "page" && x.SessionID == s.sid
+	}) {
+		t.Errorf("fw_targets: got %s, want the session's page", raw)
+	}
+	raw = s.ok(t, "fw_storage", map[string]any{"op": "list", "area": "localStorage"}, nil)
+	if !strings.Contains(raw, `"localStorage"`) {
+		t.Errorf("fw_storage list: got %s", raw)
+	}
+	s.ok(t, "fw_storage", map[string]any{"op": "clear", "area": "sessionStorage", "key": "no-such-key"}, nil)
+	raw = s.ok(t, "fw_permissions", map[string]any{"grant": []string{"geolocation"}}, nil)
+	if !strings.Contains(raw, "granted") {
+		t.Errorf("fw_permissions grant: got %s, want granted", raw)
+	}
+	s.ok(t, "fw_permissions", map[string]any{"reset": true}, nil)
+	var passkeys struct {
+		Authenticators []string `json:"authenticators"`
+	}
+	raw = s.ok(t, "fw_webauthn", map[string]any{"op": "add"}, &passkeys)
+	if len(passkeys.Authenticators) != 1 {
+		t.Errorf("fw_webauthn add: got %s, want one authenticator", raw)
+	}
+	s.ok(t, "fw_webauthn", map[string]any{"op": "list"}, nil)
+	s.ok(t, "fw_webauthn", map[string]any{"op": "remove"}, nil)
+
 	// Components.
 	var tree struct {
 		Components []treeNode `json:"components"`
@@ -632,6 +668,28 @@ func exercise(t *testing.T, s *session) {
 		t.Errorf("fw_component accessibility: got %.900s, want Chrome's subtree of ItemRow 2", raw)
 	}
 
+	// Styles and CSS coverage, over CDP.
+	var styled struct {
+		Element    string `json:"element"`
+		Properties []struct {
+			Property string `json:"property"`
+			Computed string `json:"computed"`
+		} `json:"properties"`
+	}
+	raw = s.ok(t, "fw_styles", map[string]any{"selector": "#inc", "properties": []string{"display"}, "pseudo": []string{"hover"}}, &styled)
+	if !strings.HasPrefix(styled.Element, "button#inc") || len(styled.Properties) != 1 || styled.Properties[0].Computed == "" {
+		t.Errorf("fw_styles: got %.900s, want the computed display of #inc", raw)
+	}
+	var cover struct {
+		Routes []string `json:"routes"`
+		Total  int      `json:"total"`
+	}
+	raw = s.ok(t, "fw_css_coverage", map[string]any{"routes": []string{"/about"}}, &cover)
+	if !slices.Equal(cover.Routes, []string{"/about"}) {
+		t.Errorf("fw_css_coverage: got %.900s, want the /about route", raw)
+	}
+	s.waitText(t, "Bridge fixture")
+
 	// Screenshots.
 	var shot struct {
 		Data   string `json:"data"`
@@ -655,6 +713,8 @@ func exercise(t *testing.T, s *session) {
 	if profile.Drive == nil || !profile.Drive.Passed || !strings.Contains(profile.Summary, "Scale Profile") {
 		t.Errorf("fw_profile: got %+v, want a passed drive and a summary", profile)
 	}
+
+	checkPerformanceTools(t, s)
 
 	// Recording.
 	var started struct {

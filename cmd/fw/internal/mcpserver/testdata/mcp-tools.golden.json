@@ -153,6 +153,10 @@
           "description": "Emulate prefers-reduced-motion: reduce",
           "type": "boolean"
         },
+        "sameContext": {
+          "description": "Session ID of a managed browser to open a second tab in",
+          "type": "string"
+        },
         "timeoutMs": {
           "description": "How long to wait for the page to connect (default 30000)",
           "type": "integer"
@@ -462,11 +466,81 @@
     }
   },
   {
+    "name": "fw_cpu_profile",
+    "inputSchema": {
+      "properties": {
+        "actions": {
+          "description": "fw_drive actions to run while recording",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "cpuThrottle": {
+          "description": "Slow the CPU by this factor, 1 to 100, while recording; the fw_emulate rate comes back afterwards",
+          "type": "number"
+        },
+        "durationMs": {
+          "description": "Record at least this long, at most 60000 (default: until the actions end, or 3000 without actions)",
+          "type": "integer"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed with actions or throttling)",
+          "type": "string"
+        },
+        "network": {
+          "description": "Network conditions while recording; the fw_emulate and fw_offline settings come back afterwards",
+          "enum": [
+            "online",
+            "offline",
+            "slow-3g",
+            "fast-3g",
+            "slow-4g",
+            "fast-4g"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        },
+        "topN": {
+          "description": "Maximum functions per list (default 10)",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_crash_report",
     "inputSchema": {
       "properties": {
         "sessionId": {
           "description": "Browser session ID",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_css_coverage",
+    "inputSchema": {
+      "properties": {
+        "leaseId": {
+          "description": "Active write leaseId (needed with routes)",
+          "type": "string"
+        },
+        "routes": {
+          "description": "Paths to visit, such as / and /settings",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "description": "Managed browser session ID (optional if 1 active)",
           "type": "string"
         }
       },
@@ -1396,6 +1470,18 @@
     }
   },
   {
+    "name": "fw_metrics",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_navigate",
     "inputSchema": {
       "properties": {
@@ -1641,6 +1727,67 @@
       "properties": {
         "dir": {
           "description": "Optional relative directory to scan (default project root)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_permissions",
+    "inputSchema": {
+      "properties": {
+        "deny": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres (default 1)",
+              "type": "number"
+            },
+            "latitude": {
+              "type": "number"
+            },
+            "longitude": {
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "grant": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed to change anything)",
+          "type": "string"
+        },
+        "orientation": {
+          "properties": {
+            "alpha": {
+              "type": "number"
+            },
+            "beta": {
+              "type": "number"
+            },
+            "gamma": {
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "reset": {
+          "description": "Undo this session's permissions and sensor overrides first",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
           "type": "string"
         }
       },
@@ -2181,6 +2328,107 @@
     }
   },
   {
+    "name": "fw_storage",
+    "inputSchema": {
+      "properties": {
+        "area": {
+          "enum": [
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "cacheStorage",
+            "cookies",
+            "serviceWorkers"
+          ],
+          "type": "string"
+        },
+        "cache": {
+          "description": "Cache Storage cache name",
+          "type": "string"
+        },
+        "database": {
+          "description": "IndexedDB database",
+          "type": "string"
+        },
+        "includeValues": {
+          "description": "Return cookie values (still redacted)",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "Storage key, record key, cached URL or cookie name",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed to change anything)",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Most items to return (default 100, at most 500)",
+          "type": "integer"
+        },
+        "op": {
+          "enum": [
+            "list",
+            "get",
+            "clear"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        },
+        "store": {
+          "description": "IndexedDB object store",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "area"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_styles",
+    "inputSchema": {
+      "properties": {
+        "ownerId": {
+          "description": "Component owner ID from fw_component_tree, for its first root element",
+          "type": "integer"
+        },
+        "properties": {
+          "description": "CSS properties to explain, such as background-color (default: those the page's rules set)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pseudo": {
+          "description": "Pseudo-classes to force: hover, focus, focus-visible, focus-within, active, checked",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ref": {
+          "description": "Element ref from fw_snapshot",
+          "type": "string"
+        },
+        "selector": {
+          "description": "CSS selector of the element, instead of ref",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Managed browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_symbolicate",
     "inputSchema": {
       "properties": {
@@ -2197,6 +2445,18 @@
         "symFile",
         "trace"
       ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_targets",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
       "type": "object"
     }
   },
@@ -2281,6 +2541,56 @@
         "name",
         "value"
       ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_trace",
+    "inputSchema": {
+      "properties": {
+        "actions": {
+          "description": "fw_drive actions to run while recording",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "categories": {
+          "description": "Trace categories instead of the default set",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cpuThrottle": {
+          "description": "Slow the CPU by this factor, 1 to 100, while recording; the fw_emulate rate comes back afterwards",
+          "type": "number"
+        },
+        "durationMs": {
+          "description": "Record at least this long, at most 60000 (default: until the actions end, or 3000 without actions)",
+          "type": "integer"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed with actions or throttling)",
+          "type": "string"
+        },
+        "network": {
+          "description": "Network conditions while recording; the fw_emulate and fw_offline settings come back afterwards",
+          "enum": [
+            "online",
+            "offline",
+            "slow-3g",
+            "fast-3g",
+            "slow-4g",
+            "fast-4g"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
       "type": "object"
     }
   },
@@ -2399,6 +2709,58 @@
       },
       "required": [
         "condition"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_webauthn",
+    "inputSchema": {
+      "properties": {
+        "authenticatorId": {
+          "description": "Authenticator from add (default all for list and remove)",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed to change anything)",
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "add",
+            "list",
+            "remove",
+            "setUserVerified"
+          ],
+          "type": "string"
+        },
+        "protocol": {
+          "enum": [
+            "ctap2",
+            "u2f"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        },
+        "transport": {
+          "enum": [
+            "internal",
+            "usb",
+            "nfc",
+            "ble"
+          ],
+          "type": "string"
+        },
+        "userVerified": {
+          "description": "Whether user verification succeeds (default true)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op"
       ],
       "type": "object"
     }

@@ -75,6 +75,8 @@ type ConsoleEntry struct {
 	URL   string  `json:"url,omitempty"`
 	Line  int     `json:"line,omitempty"`
 	Stack []Frame `json:"stack,omitempty"`
+	// Target labels the worker or frame that produced the entry; empty means the page.
+	Target string `json:"target,omitempty"`
 }
 
 // NetworkEntry is one request. Bodies and headers are filled only when the
@@ -107,6 +109,8 @@ type NetworkEntry struct {
 	Frames []WSFrame `json:"frames,omitempty"`
 	// FramesDropped counts older frames the entry no longer holds.
 	FramesDropped uint64 `json:"framesDropped,omitempty"`
+	// Target labels the worker or frame that made the request; empty means the page.
+	Target string `json:"target,omitempty"`
 }
 
 // Alert is a compact notice about something an agent should be told about.

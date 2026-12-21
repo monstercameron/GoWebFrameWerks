@@ -10,6 +10,7 @@ import (
 	"syscall/js"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/internal/wasmel"
@@ -26,6 +27,9 @@ type delegatedKey struct {
 }
 
 type eventEntry struct {
+	// trace names the last activation in dev performance spans. It is empty
+	// without -tags fwdev, and first so that it then takes no space.
+	trace   eventTrace
 	handler view.EventHandler
 	owner   *rx.Owner
 	ctx     context.Context
@@ -524,6 +528,9 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 	}
 
 	data := snapshotEventData(ev, target, stopped)
+	if devhook.Enabled {
+		e.trace.note(target)
+	}
 
 	if e.handler.Debounce > 0 {
 		delay := e.handler.Debounce
@@ -610,6 +617,11 @@ func leadingThrottleAllows(lastRun, now time.Time, interval time.Duration) bool 
 func (em *eventManager) execUserHandler(e *eventEntry, data view.EventData) {
 	if e.owner != nil && e.owner.Disposed() {
 		return
+	}
+	// The span covers the handler and the reactive flush its writes cause, so
+	// fw_trace can tie a long frame to the event that produced it.
+	if devhook.Enabled {
+		defer e.trace.span(e.handler.Event, devhook.NowMs())
 	}
 	em.rt.rxRT.Batch(func() {
 		defer func() {
