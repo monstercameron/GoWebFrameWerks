@@ -303,13 +303,7 @@ func TestAgentHubComponentRPCRoundTrip(t *testing.T) {
 
 	conn, br := dialAgentWS(t, ts.Listener.Addr().String(), srv.BrowserSessionToken(), "tab-comp")
 	defer conn.Close()
-	deadline := time.Now().Add(2 * time.Second)
-	for len(srv.Hub().Sessions()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for WS session registration")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitForSession(t, srv.Hub())
 
 	// The fake browser records the params it was sent so the test can check the
 	// hub forwards the selectors and filters under the names ClientJS reads.
