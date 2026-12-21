@@ -37,7 +37,17 @@ func (a *App) beginSSRRoute(ctx context.Context, pattern string, start time.Time
 	}
 	if a.ssrAdmission != nil {
 		waitStart := time.Now()
-		release, err := a.ssrAdmission.Acquire(ctx, pattern)
+		var release func()
+		var err error
+		if admission, ok := a.ssrAdmission.(ssrContextAdmission); ok {
+			admittedCtx, acquiredRelease, acquireErr := admission.AcquireContext(ctx, pattern)
+			release, err = acquiredRelease, acquireErr
+			if admittedCtx != nil {
+				ctx = admittedCtx
+			}
+		} else {
+			release, err = a.ssrAdmission.Acquire(ctx, pattern)
+		}
 		run.queue = time.Since(waitStart)
 		if err != nil {
 			run.outcome = SSRRejected

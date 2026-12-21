@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/router"
@@ -145,5 +146,49 @@ func TestSSRAdmission(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type deadlineAdmission struct{ timeout time.Duration }
+
+func (d deadlineAdmission) Acquire(context.Context, string) (func(), error) {
+	return nil, errors.New("legacy admission method called")
+}
+
+func (d deadlineAdmission) AcquireContext(ctx context.Context, _ string) (context.Context, func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, d.timeout)
+	return ctx, cancel, nil
+}
+
+func TestSSRContextAdmissionBoundsLoaderInBothModes(t *testing.T) {
+	for _, mode := range []struct {
+		name string
+		mode SSRMode
+	}{{name: "buffered", mode: SSRBuffered}, {name: "streamed", mode: SSRStream}} {
+		t.Run(mode.name, func(t *testing.T) {
+			var loaderCtx context.Context
+			mux := router.New()
+			mux.Handle("/page", router.Loaded(
+				func(ctx context.Context, _ *router.Context) (string, error) {
+					loaderCtx = ctx
+					if _, ok := ctx.Deadline(); !ok {
+						t.Error("loader context has no render deadline")
+					}
+					return "ready", nil
+				},
+				func(_ context.Context, _ *router.Context, _ rx.Read[string]) h.Node {
+					return h.P(h.T("ready"))
+				},
+			))
+			handler := New(mux, WithSSRAdmission(deadlineAdmission{timeout: time.Second})).Handler(WithSSRMode(mode.mode))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/page", nil))
+			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "ready") {
+				t.Fatalf("got response %d %q, want rendered loader value", response.Code, response.Body.String())
+			}
+			if loaderCtx == nil || !errors.Is(loaderCtx.Err(), context.Canceled) {
+				t.Fatalf("loader context after render = %v, want canceled on release", loaderCtx)
+			}
+		})
 	}
 }
