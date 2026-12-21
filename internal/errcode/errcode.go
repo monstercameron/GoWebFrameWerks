@@ -189,6 +189,32 @@ const (
 	// BrowserNotManaged reports: The operation needs a browser the dev server started, and the session is a manual tab.
 	BrowserNotManaged Code = "FW-BROWSER-NOT-MANAGED"
 
+	// Debugging with Delve (cmd/fw)
+	// DebugDlvMissing reports: The dlv (Delve) debugger is not installed or FW_DLV points to nothing.
+	DebugDlvMissing Code = "FW-DEBUG-DLV-MISSING"
+	// DebugStart reports: dlv failed to start or never reported its API address.
+	DebugStart Code = "FW-DEBUG-START"
+	// DebugTarget reports: A debug target is malformed or could not be prepared.
+	DebugTarget Code = "FW-DEBUG-TARGET"
+	// DebugLimit reports: The maximum number of debug sessions is already running.
+	DebugLimit Code = "FW-DEBUG-LIMIT"
+	// DebugUnknown reports: No debug session has the requested id, or it was stopped.
+	DebugUnknown Code = "FW-DEBUG-UNKNOWN"
+	// DebugBreakpoint reports: dlv refused to set or clear a breakpoint.
+	DebugBreakpoint Code = "FW-DEBUG-BREAKPOINT"
+	// DebugRunning reports: The request needs a stopped program but a command is still running.
+	DebugRunning Code = "FW-DEBUG-RUNNING"
+	// DebugExited reports: The debugged program or dlv has exited.
+	DebugExited Code = "FW-DEBUG-EXITED"
+	// DebugTimeout reports: A debug command did not stop in time and the program was halted.
+	DebugTimeout Code = "FW-DEBUG-TIMEOUT"
+	// DebugRPC reports: dlv answered a request with an error.
+	DebugRPC Code = "FW-DEBUG-RPC"
+	// DebugEvalRefused reports: The expression could call a function or is not a single Go expression.
+	DebugEvalRefused Code = "FW-DEBUG-EVAL-REFUSED"
+	// DebugVSCode reports: launch.json cannot be updated without losing data.
+	DebugVSCode Code = "FW-DEBUG-VSCODE"
+
 	// Replay JSON decoding (replay)
 	ReplayDecode Code = "FW-REPLAY-DECODE"
 
@@ -310,6 +336,18 @@ var catalog = []Spec{
 	{BrowserConnectTimeout, "browser", "A managed browser opened its page but the page never connected to the agent hub", "Check that the URL is served by this dev server with the dev client injected and that the page loads without errors.", true, "always-error"},
 	{BrowserUnknown, "browser", "No managed browser has the requested id", "List the sessions with fw_browser_list; a closed browser's id is not reused.", true, "always-error"},
 	{BrowserNotManaged, "browser", "The operation needs a browser the dev server started, and the session is a manual tab", "Open a session with fw_browser_open; screenshots and other protocol features work only in browsers fw dev owns.", true, "always-error"},
+	{DebugDlvMissing, "debug", "The dlv (Delve) debugger is not installed or FW_DLV points to nothing", "Install it with go install github.com/go-delve/delve/cmd/dlv@latest, or set FW_DLV to the dlv executable; Delve does not support windows/arm64.", false, "always-error"},
+	{DebugStart, "debug", "dlv failed to start or never reported its API address", "Read the dlv output in the message: a compile error in the test package or a bad package path is the usual cause.", true, "always-error"},
+	{DebugTarget, "debug", "A debug target is malformed or could not be prepared", "Give a test target with pkg (and run) or a replay target with file and appFactory; check the message for the field.", false, "always-error"},
+	{DebugLimit, "debug", "The maximum number of debug sessions is already running", "Stop a session with fw_debug_stop and start again.", true, "always-error"},
+	{DebugUnknown, "debug", "No debug session has the requested id, or it was stopped", "Start a session with fw_debug_start; a stopped session's id is not reused.", true, "always-error"},
+	{DebugBreakpoint, "debug", "dlv refused to set or clear a breakpoint", "Check that the file is part of the debugged package and the line has code; the message carries dlv's reason.", true, "always-error"},
+	{DebugRunning, "debug", "The request needs a stopped program but a command is still running", "Wait for the running fw_debug_continue or fw_debug_step to return, or end the session with fw_debug_stop.", true, "always-error"},
+	{DebugExited, "debug", "The debugged program or dlv has exited", "Read the output tail in the message; start a new session to debug again.", true, "always-error"},
+	{DebugTimeout, "debug", "A debug command did not stop in time and the program was halted", "The session is still open at the halt location; inspect it with fw_debug_state or pass a larger timeoutMs.", true, "always-error"},
+	{DebugRPC, "debug", "dlv answered a request with an error", "Read dlv's message in the error; the arguments or the program state were rejected.", true, "always-error"},
+	{DebugEvalRefused, "debug", "The expression could call a function or is not a single Go expression", "fw_debug_eval is read-only: use variables, fields, indexes and arithmetic; len, cap and conversions to predeclared types are allowed.", false, "always-error"},
+	{DebugVSCode, "debug", "launch.json cannot be updated without losing data", "Add the printed configuration to .vscode/launch.json by hand, or remove the comments from the file.", false, "always-error"},
 }
 
 // All returns a copy of the complete canonical error catalog.
