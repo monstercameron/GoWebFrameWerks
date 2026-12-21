@@ -74,7 +74,8 @@ go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@latest
 
 ```bash
 fw doctor
-fw new crud --table tasks   # Full typed local-first CRUD app in one command (or `fw new myapp`)
+fw new crud --table tasks   # Full typed local-first CRUD app in one command
+fw new feed-app --template=feed # Shared-contract Werks, Widgets, and Wire feed
 cd tasks
 fw dev
 ```

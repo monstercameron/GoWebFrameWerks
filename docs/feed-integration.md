@@ -23,6 +23,15 @@ transport encoding remains an implementation detail. Werks must not depend on
 Widgets or Wire, and Widgets must not absorb Wire deployment or provider policy.
 Wire remains a design-stage consumer in this sequence.
 
+The feed scaffold is available through `fw new <name> --template=feed`. It
+pins released Werks, Widgets, and Wire module versions, generates one shared
+typed RPC contract, and includes an accessible Widgets form plus a Wasm
+client. Its starter server keeps posts in process memory. It demonstrates the
+consumer boundary; it does not claim durable multi-instance delivery,
+authentication, delegated access, or production deployment acceptance. Use
+Wire's SQL adapters and an explicitly shared database for a multi-instance
+deployment.
+
 ## Issue sequence and expected Werks surface
 
 Items are ordered as the tracking issue groups them. Each linked issue owns its
