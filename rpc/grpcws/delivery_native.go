@@ -124,8 +124,13 @@ func retireOnDenial(enabled bool, cancel context.CancelFunc, ws wsConn) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			cancel()
+			// Close the socket before cancelling: a cancel first lets the other
+			// handlers return context.Canceled and send a Canceled trailer that can
+			// beat the close frame, so a peer stream would see Canceled instead of
+			// the Unavailable that a closed socket must give. A closed socket
+			// rejects every later write.
 			closeWS(ws, 1008, "session no longer authorized")
+			cancel()
 		})
 	}
 }

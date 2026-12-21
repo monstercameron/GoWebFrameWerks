@@ -26,6 +26,8 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | --- | --- |
 | `fw new <name>` | Scaffold a new GoWebFrameWerks workspace (`fw.json`, shared UI, Wasm client, SSR server, tests). |
 | `fw dev` | Run the in-process dev server with `fsnotify` debounced rebuilds, in-flight cancel, and 3-step `.wasm` hot swap (`__FW_HOTSWAP__`). |
+| `fw browser open\|close\|list` | Start, stop or list the headless browsers of the running `fw dev` (`--url`, `--viewport`, `--locale`, `--color-scheme`, `--reduced-motion`, `--timeout`). `fw dev --browser` opens one at start. |
+| `fw debug test\|replay` | Step through a test or a `.fwreplay.json` session with Delve (`-run`, `--break`, `--app-factory`, `--import`, `--pkg`, `--vscode`, `--dry-run`). |
 | `fw build` | Build client `.wasm` bundle (`--profile` `dev` / `release` / `tinygo`, `--fast-no-dwarf`, `--simd`, `--out`). |
 | `fw release` | Build production `.wasm` (with 2-pass `wasm-opt` + Brotli q11 / Gzip L9 / Zstd precompression) + static native server binary (`--docker`, `--force`, `--out`). |
 | `fw export` | Export static/CDN bundle (`--out`, `--target`, `--precompressed-edge`, `--allow-csr-fallback`, `--api-origin`). |
@@ -47,13 +49,31 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.18.0
+## Migrating to v1.19.0
+
+Application code builds as before: the new `devtools` and `rx` functions are opt-in and compile to nothing without `-tags fwdev`. Agents and scripts that use `fw mcp` should check these behaviour changes.
+
+- **Redacted signals.** `fw_signal_list`, `fw_signal_get`, `fw_signal_set` and `fw_inspect` hide the value of a secret-named signal or key and scrub tokens, API keys and email addresses from strings.
+- **No rebuild after driving.** `fw_drive`, `fw_profile` with actions, `fw_signal_set`, `fw_navigate` and `fw_reload` no longer rebuild and reload the page afterwards. They still need the write lease.
+- **Screenshots.** `fw_snapshot` with `includeScreenshot` returns a PNG from a browser started with `fw_browser_open`, and otherwise fails with `FW-MCP-SCREENSHOT-UNSUPPORTED` if it has none.
+- **Trusted input.** In a managed browser, `fw_drive` reports a covered target and does not click it.
+- **Browsers and Delve.** Managed browsers need Chrome, Chromium or Edge; set `FW_CHROME` if `fw` does not find one. `fw debug` needs `dlv` (`go install github.com/go-delve/delve/cmd/dlv@latest`), which does not support `windows/arm64`.
+- **Build versions once.** Pass `grpcws.WithBuildVersionSource(myApp)` instead of repeating the values of `app.WithBuildVersion` in `grpcws.WithServerBuildVersion`. The app reports the versions given to its most recent `Handler` call.
+- **SSR under load.** `app.WithSSRShellFallback()` turns an admission 503 for a GET into the client-render shell. Leave it off for routes whose first paint must carry data, or list them as skip patterns.
+- **Behind a trusted proxy.** Wrap the handler in `app.ResolvePeer(cidrs...)`, then opt in with `app.WithResolvedPeer()`, `rpc.WithResolvedPeer()`, `rpc.WithFormResolvedPeer()`, `rpc.RateLimitConfig.UseResolvedClient` or `grpcws.WithResolvedPeer()`. Without `ResolvePeer` these options change nothing.
+- **Cross-tab cache.** `rpc` invalidations now reach other tabs, so a query you worked around by hand may refetch twice. Remove the workaround.
+
+---
+
+## Migrating to v1.18.0 <!-- fw:history -->
 
 The additions are opt-in. Existing admission implementations and HTTP/1.1 WebSocket clients continue to work.
 
 - **SSR admission contexts.** An admission type may implement `AcquireContext(ctx, pattern) (context.Context, func(), error)` in addition to `Acquire`. Werks uses the returned context for route loaders and rendering, and calls its release function when rendering ends. This extends the existing `WithSSRDeadline` and `WithSSRObserver` options: the deadline still includes queue time, while the observer still reports queue, loader and first-byte timing. There is no second deadline or observer API.
 - **HTTP/2 Extended CONNECT.** On Go 1.28, enable `http.Server.HTTP2Config.EnableConnectProtocol` on every server or proxy hop. `grpcws.Server` and `UpstreamProxy` accept CONNECT with `:protocol=websocket`; native clients can opt in with `grpcws.WithExtendedConnect(true)`. The existing HTTP/1.1 Upgrade path remains available. A browser probe can verify the HTTP/2 negotiation in Chromium.
 - **Feed scaffold.** Run `fw new --template=feed` to create the feed application. The generated module pins the released framework version; the included integration guide documents the optional Wire services.
+
+---
 
 ## Migrating to v1.17.0 <!-- fw:history -->
 
@@ -244,6 +264,9 @@ Reported only: `session.Get()` and `session.Track(t)` in files that import `auth
 
 ### MCP Tool Families
 
+- **Managed browsers and page capture:** `fw_browser_open`, `fw_browser_close`, `fw_browser_list`, `fw_console`, `fw_network`, `fw_wait_for`, `fw_screenshot`, `fw_inspect`, `fw_snapshot`, `fw_why`, `fw_drive`, `fw_profile`, `fw_component_tree`, `fw_component`, `fw_highlight`, `fw_a11y_audit`, `fw_styles`, `fw_css_coverage`.
+- **Conditions, faults and performance (managed browsers):** `fw_emulate`, `fw_matrix`, `fw_net_fault`, `fw_offline`, `fw_targets`, `fw_storage`, `fw_permissions`, `fw_webauthn`, `fw_trace`, `fw_cpu_profile`, `fw_metrics`.
+- **Pause points and step debugging:** `fw_breaks`, `fw_break_config`, `fw_probes`, `fw_stack`, `fw_debug_start`, `fw_debug_break`, `fw_debug_clear`, `fw_debug_continue`, `fw_debug_step`, `fw_debug_state`, `fw_debug_eval`, `fw_debug_stop`, `fw_debug_list`.
 - **AST & Scaffolding:** `fw_route_list`, `fw_route_create`, `fw_route_update`, `fw_route_delete`, `fw_rpc_list`, `fw_rpc_create`, `fw_rpc_delete`, `fw_theme_get`, `fw_theme_set_token`, `fw_theme_delete_token`, `fw_scaffold_new`, `fw_import_html`, `fw_i18n_audit`, `fw_i18n_add_key`, `fw_parallel_list`, `fw_parallel_create`.
 - **Config, Flags & Build Gates:** `fw_config_get`, `fw_config_set`, `fw_config_patch`, `fw_config_reset`, `fw_feature_list`, `fw_feature_enable`, `fw_feature_disable`, `fw_flag_create`, `fw_flag_update`, `fw_flag_delete`, `fw_build`, `fw_build_report`, `fw_vet`, `fw_test_run`, `fw_size_analyze`, `fw_doclint`, `fw_export`, `fw_reprobuild`, `fw_symbolicate`, `fw_doctor`, `fw_error_code_lookup`, `fw_job_status`, `fw_job_cancel`.
 - **Live Dev Runtime Inspection, Replay & Recording (via `.fw/dev.json` bridge):** `fw_session_list`, `fw_signal_list`, `fw_signal_get`, `fw_signal_set`, `fw_owner_tree`, `fw_navigate`, `fw_reload`, `fw_trace_causal`, `fw_crash_report`, `fw_recording_start`, `fw_recording_stop`, `fw_export_test`, `fw_replay_inspect`, `fw_replay_to_test` (see [14 — Chrome DevTools, Replay & Debugging Guide](14-devtools-and-debugging.md)).

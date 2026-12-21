@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/peerctx"
 )
 
 const (
@@ -48,6 +49,11 @@ type Call struct {
 	RequestID  string
 	Headers    http.Header
 	RemoteAddr string
+	// ClientAddr is the client address validated by app.ResolvePeer. It is set
+	// only by a handler built with WithResolvedPeer and only for a request that
+	// ResolvePeer resolved; otherwise it is empty and RemoteAddr is the only
+	// peer information. It is never read from a request header.
+	ClientAddr string
 }
 
 // HandlerFunc is the uniform server-side RPC handler signature.
@@ -303,6 +309,7 @@ func (r *Registry) ValidateCompleteness() {
 }
 
 type httpHandlerConfig struct {
+	resolvedPeer       bool
 	trustedOrigins     []string
 	buildID            string
 	errorLogger        func(requestID string, err error)
@@ -497,13 +504,13 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 		_ = cop.AddTrustedOrigin(origin)
 		trustedSet[origin] = struct{}{}
 	}
-	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	deny := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if cfg.buildID != "" {
 			w.Header().Set("X-FW-Build", cfg.buildID)
 		}
 		if cfg.logger != nil {
 			reqID := requestIDFromRequest(req)
-			cfg.logger.WarnContext(req.Context(), "rpc security rejection",
+			securityLogger(cfg.logger, cfg.resolvedPeer, req).WarnContext(req.Context(), "rpc security rejection",
 				"event", "csrf_rejected",
 				"code", string(errcode.RPCCSRF),
 				"procedure", rpcProcedureFromPath(req.URL.Path),
@@ -517,7 +524,8 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			Code:    string(errcode.RPCCSRF),
 			Message: "cross-origin request blocked",
 		})
-	}))
+	})
+	cop.SetDenyHandler(deny)
 
 	core := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if cfg.buildID != "" {
@@ -555,7 +563,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 
 		reqID := requestIDFromRequest(req)
 		if m.kind == KindUpload {
-			serveUpload(w, req, m, mws, reqID, cfg.errorLogger, cfg.logger, cfg.uploadAdmission)
+			serveUpload(w, req, m, mws, reqID, cfg.errorLogger, cfg.logger, cfg.uploadAdmission, cfg.resolvedPeer)
 			return
 		}
 		var rawBody []byte
@@ -614,7 +622,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 				origin := req.Header.Get("Origin")
 				if _, ok := trustedSet[origin]; !ok {
 					if cfg.logger != nil {
-						cfg.logger.WarnContext(req.Context(), "rpc security rejection",
+						securityLogger(cfg.logger, cfg.resolvedPeer, req).WarnContext(req.Context(), "rpc security rejection",
 							"event", "csrf_rejected",
 							"code", string(errcode.RPCCSRF),
 							"procedure", m.name,
@@ -704,6 +712,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			RequestID:  reqID,
 			Headers:    req.Header.Clone(),
 			RemoteAddr: req.RemoteAddr,
+			ClientAddr: resolvedClientAddr(cfg.resolvedPeer, req),
 		}
 
 		if m.kind == KindStream {
@@ -762,6 +771,9 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 		_, _ = w.Write(encodedOut)
 	})
 
+	if cfg.resolvedPeer {
+		return resolvedPeerCSRF(cop, core, deny)
+	}
 	return cop.Handler(core)
 }
 
@@ -1301,10 +1313,11 @@ func WithSSRDispatch(ctx context.Context, reg Registrar, req *http.Request) cont
 	ctx = context.WithValue(ctx, ssrModeKey{}, isGet)
 
 	var headers http.Header
-	var remoteAddr string
+	var remoteAddr, clientAddr string
 	if req != nil {
 		headers = req.Header.Clone()
 		remoteAddr = req.RemoteAddr
+		clientAddr = resolvedClientAddr(peerctx.SSRLookup(ctx), req)
 	} else {
 		headers = make(http.Header)
 	}
@@ -1336,6 +1349,7 @@ func WithSSRDispatch(ctx context.Context, reg Registrar, req *http.Request) cont
 			RequestID:  reqID,
 			Headers:    headers,
 			RemoteAddr: remoteAddr,
+			ClientAddr: clientAddr,
 		}
 		return invokeWithMiddleware(dctx, call, in, m.handler.(HandlerFunc), mws)
 	})

@@ -100,11 +100,87 @@ Run these helpers directly in the Chrome DevTools Console while running `fw dev`
 | `__FW_DEVTOOLS__.lastError()` | Returns the most recent structured error envelope captured by the runtime. |
 | `__FW_DEVTOOLS__.help()` | Prints a quick summary of all available inspector methods. |
 
+**Component identity and `FW_DEV_COMPONENTS`.** `__FW_DEVTOOLS__.components()`, `__FW_DEVTOOLS__.component(id)` and the `fw mcp` tools `fw_component_tree`, `fw_component` and `fw_highlight` name each component by its function, source line and row key, and mark its root elements with `data-fw-owner`. A page built with `-tags fwdev` always does this. A native server renderer does it only when `FW_DEV_COMPONENTS=1`, which `fw dev` sets on the SSR server it starts so that the first HTML already carries the attribute. Without it, tests and other native processes built with `-tags fwdev` render the same HTML as any other build. Set it yourself only if you run a `-tags fwdev` server without `fw dev`.
+
+**Network faults and WebSocket frames (managed browsers).** In a browser started with `fw_browser_open`, these `fw mcp` tools make the network misbehave so error paths run in a real page:
+
+| Tool | What It Does |
+| --- | --- |
+| `fw_net_fault` with `rules` | Matches requests by `url` (substring or `*` glob) or `rpc` (procedure name) and answers with `status` (plus optional `body` and `headers`), `abort`s, `hang`s or delays them (`delayMs`), limited by `once` or `times`. `clear` removes every rule; with no argument it reports rules and hit counts. |
+| `fw_net_fault` with `closeSockets` | Closes open WebSockets with code 1000 or 3000-4999. |
+| `fw_offline` | Emulates going offline and back: new requests fail and the page gets `offline` and `online` events. |
+| `fw_network` | Lists each WebSocket's newest 200 frames with direction and size, and for gRPC-WS v1 the frame type, stream ID and method. Payloads need `includeBodies`, are redacted, and binary ones appear only when they are JSON. |
+
+For example, `{"rules":[{"rpc":"flaky","status":503,"times":2}]}` shows a query's `rpc.WithRetry` policy succeeding on the third attempt. Faults end with the browser session. Batched calls (`/_rpc/batch`), individual WebSocket frames and requests a service worker makes cannot be faulted, and `rpc` streams on `js/wasm` do not reconnect by themselves, so an app resumes from its own cursor. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`.
+
+**Accessibility.** In a managed browser (`fw_browser_open`), `fw_snapshot` returns Chrome's own accessibility tree (`source: "chrome"`); a tab a person opened gets a tree the page builds from tags and attributes (`source: "page"`). `fw_a11y_audit` `{sessionId, ref?}` needs a managed browser and reports low contrast, missing names, broken ARIA and label references, widgets the keyboard cannot reach, focusable elements under `aria-hidden`, duplicate IDs, the Tab order and focus traps, each with its ref, component and source line. It audits the current media state, so run it once per theme. It presses Tab, and Escape when focus loops. Contrast is computed from CSS colours, so text over a background image is not checked.
+
+**Performance recording (managed browsers).** These `fw mcp` tools record a browser started with `fw_browser_open` through the DevTools protocol:
+
+| Tool | What It Does |
+| --- | --- |
+| `fw_trace` | Records a Chrome trace while running optional `fw_drive` `actions`. Writes `.fw/traces/run-*.json`, which the Performance panel opens, and returns long animation frames and long tasks with the reactive flush or event handler inside them, layout, style recalculation, paint, layout shifts, GC and the `GoWebFrameWerks` track spans. A dev build records an `Events` span such as `on:click` (`button#save`) around each handler and the flush it causes. |
+| `fw_cpu_profile` | Samples the CPU while running optional `actions`. Writes `.fw/profiles/run-*.pb.gz` for `go tool pprof` and returns the top functions by self time (`top`) and the application's own by total time (`appTop`), with Go names for Wasm frames. Web Workers are not sampled. |
+| `fw_metrics` | Returns LCP, FCP, TTFB, CLS and INP (after trusted input such as `fw_drive`) with `Performance.getMetrics` values. |
+
+To find why an interaction is slow, run `fw_trace` with the click as an action and read `longFrames[].causes`, then `fw_cpu_profile` with the same action and read `appTop`. `fw_trace` and `fw_cpu_profile` also take `cpuThrottle` (1 to 100) and `network` (the `fw_emulate` presets such as `slow-3g`) for the length of the recording; afterwards the page is back to what `fw_emulate` and `fw_offline` have in force. The newest 20 files of each kind are kept. `fw_profile` is the separate reactive view: watcher recompute timings and `KeyedList.All` copies. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`.
+
+**Styles and CSS coverage (managed browsers).** `fw_styles` `{sessionId, ref | selector | ownerId, properties?, pseudo?}` answers why an element looks as it does: for each property the computed value, the winning rule with its `@layer`, selector and the Go `file:line` of the `css.Style`, `css.When` or global rule that wrote it, the rules it overrode, and each `var(--...)` it resolved through with the source of that token. `pseudo` forces `hover`, `focus`, `focus-visible`, `focus-within`, `active` or `checked` for that call only. `fw_css_coverage` `{sessionId, routes?}` visits the routes and lists the `css.Style` values no element took, and global rules that match nothing, with their source; rules that only wait for a state or media condition are listed apart as `neverApplied`. It sees the styles the app has compiled, so a style built inside a function that never ran is not listed. Go sources need a `-tags fwdev` build (`fw dev` does this); a production build records nothing. A bare rule such as `css.Color("red")` passed straight to an element has no source of its own.
+
 ---
+
+### Managed browsers, capture and pause points
+
+`fw dev` can own headless Chrome or Edge sessions, so no person has to keep a tab open. Start one with `fw_browser_open`, `fw browser open` or `fw dev --browser`, and set `FW_CHROME` if `fw` does not find a browser. The session ID works with every live tool.
+
+- `fw_console` and `fw_network` read Go output and panics, uncaught errors, CSP violations, `FW-*` warnings and redacted fetch and RPC traffic. `fw_wait_for` waits for a selector, a text, a signal value, an idle network or a console entry. `fw_screenshot` captures a PNG.
+- `fw_drive` sends trusted input through the browser: click, hover, drag, tap, swipe, wheel, typing with IME composition and key chords. A covered target is reported and not sent. A tab a person opened keeps the in-page driver and the result says `trusted:false`.
+- `fw_emulate` sets viewport, color scheme, contrast, forced colors, reduced motion, locale, timezone, CPU and network throttling and vision deficiencies; `reset` restores them. `fw_matrix` runs overflow, console, text, layout-shift and screenshot checks over a grid of these and writes screenshots under `.fw/matrix`. There is no `fw test --lane matrix` yet, and `fw.json` has no matrix settings.
+
+Mark a place in Go that you want to look at without rebuilding each time:
+
+```go
+func addToCart(qty int, total float64) {
+	devtools.Break("cart.add", devtools.Int("qty", qty))
+	devtools.Probe("cart.total", devtools.Float("total", total))
+}
+```
+
+`Break` records the fields, the Go stack, the owner chain, dev-keyed signals and recent causal events, and the page keeps running. `fw_breaks` reads the snapshots; `fw_break_config` turns a label off, to record or to pause, with an optional condition such as `qty > 1`. Pause stops Chrome only when DevTools is open. `Probe` records only while `fw_probes` has enabled a matching label. `fw_stack` returns the goroutine stacks. All of this compiles to nothing without `-tags fwdev`, field values pass the `fwlog` redaction rules, and it covers the page only, not Web Workers.
+
+On macOS a force-killed `fw` leaves the app server running; a normal exit stops it.
+
+### Step debugging with Delve
+
+Install Delve with `go install github.com/go-delve/delve/cmd/dlv@latest`. Delve does not support `windows/arm64`.
+
+```bash
+# Stop at a line in one test.
+fw debug test ./cart -run TestAdd --break cart/cart.go:19
+
+# Step through a recorded bug report, and add a VS Code launch entry.
+fw debug replay bug.fwreplay.json --app-factory "newApp()" --vscode
+```
+
+Agents use `fw_debug_start`, `fw_debug_break`, `fw_debug_continue`, `fw_debug_step`, `fw_debug_state` and `fw_debug_eval`. `fw_debug_eval` is read-only: it refuses function calls other than `len`, `cap` and predeclared conversions.
+
+### Workers, tabs, storage, permissions and passkeys
+
+In managed browsers, Web Workers (including the `parallel` pool) and service workers are attached automatically: their console output and requests carry a `target` label such as `worker-1`.
+
+| Tool | What it does |
+| --- | --- |
+| `fw_targets` | Lists the session's pages, iframes, workers and service workers with their labels. |
+| `fw_browser_open` with `sameContext` | Opens a second tab that shares cookies and storage, for cross-tab tests. Closing the first session closes its tabs. |
+| `fw_storage` | `list`, `get` or `clear` for `localStorage`, `sessionStorage`, `indexedDB`, `cacheStorage`, `cookies` and `serviceWorkers`. Values are redacted like `fw_network`; cookie values need `includeValues`. |
+| `fw_permissions` | Grants or denies `geolocation`, `notifications`, `camera`, `microphone`, `clipboard`, `midi` and `persistent-storage`, and emulates `geolocation` and `orientation`. `reset` undoes it. |
+| `fw_webauthn` | Adds a virtual passkey authenticator, lists its credentials without private keys, makes verification fail with `userVerified: false`, and removes it. Open the app on `http://localhost:<port>/`: passkeys refuse IP addresses. |
+
+Everything these tools change ends with the session. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`. `fw_stack`, `fw_breaks` and `fw_probes` still cover the page only, not workers.
 
 ## 5. Symbolicating Stripped Production Wasm Panics (`fw symbolicate`)
 
-Production Wasm binaries built with `-ldflags="-s -w"` and `wasm-opt` strip DWARF debug info to save hundreds of kilobytes, turning browser panic traces into raw Wasm function indices (`wasm-function[1482]:0x4a2f1`).
+Production Wasm binaries built with `-ldflags="-s -w"` (and `wasm-opt`) lose the `name` section that holds Go function names (about 35 KB on a small probe module), turning browser panic traces into raw Wasm function indices (`wasm-function[1482]:0x4a2f1`).
 
 Keep the unstripped binary or symbol map emitted by `fw release` in your CI artifact store (never deploy the symbol map publicly), and translate any user crash stack back to exact Go `package.Func` and `file.go:line` frames with `fw symbolicate`:
 
@@ -121,7 +197,7 @@ cat crash.txt | fw symbolicate --sym dist/app.wasm.sym
 
 ---
 
-## 6. Scale Profile Overlay, `fw soak` & Chrome DevTools DWARF Stepping (`DX-2`)
+## 6. Scale Profile Overlay, `fw soak` & Chrome DevTools Wasm Debugging Limits (`DX-2`)
 
 ### Scale Profile (`devtools.ScaleProfile()` & Overlay **Scale** Tab)
 
@@ -142,21 +218,24 @@ window.__FW_DEVTOOLS__.resetScaleProfile();
 - **`fw test --browser --url http://127.0.0.1:8080 --script tests/browser/app.test.mjs`**: preloads the bundled browser harness (`seed`, `waitForStable`, `createErrorCollector`, `collectMetrics`) so browser tests invoke `app.Expose(...)` hooks safely without writing raw `syscall/js` boilerplate.
 - **`fw soak --url http://127.0.0.1:8080 --duration 30s --seed 1 --json`**: drives deterministic randomized clicks, text input, keyboard navigation, and scrolling in headless Chromium while reporting JS heap, Go heap/goroutines, DOM node count, and zero-error assertions (catching `pageerror`, `console.error`, and fatal `fw:exit` Wasm crashes).
 
-### Chrome DevTools Wasm DWARF Source Stepping
+### Chrome DevTools Wasm Debugging Limits
 
-`fw dev` preserves DWARF custom sections by default (pass `fw dev --fast-no-dwarf` only when you want faster stripped rebuilds). To set source-level breakpoints inside `.go` files directly in Chrome DevTools **Sources**:
+Standard Go (`GOOS=js GOARCH=wasm`) writes **no DWARF** debug sections, with or without `-tags fwdev`. The C/C++ DevTools Support (DWARF) extension therefore has nothing to read, and Chrome **cannot** set breakpoints on `.go` lines or show Go local variables in the Scope pane. We checked this on 2026-12-20 with Go 1.27.3: `GOOS=js GOARCH=wasm go build -tags fwdev ./examples/01-counter/client` (no `-s -w`) produces a module whose only custom sections are `go:buildid`, `producers` and `name`. The regression test `TestWasmCustomSectionsMatchDebugDocs` (`cmd/fw/internal/builder`) keeps that fact checked.
 
-1. **Run `fw dev` (or build unstripped dev Wasm)** — omit `-ldflags="-s -w"` and do **not** run `wasm-opt --strip-debug` (or `--fast-no-dwarf`):
-   ```bash
-   GOOS=js GOARCH=wasm go build -tags fwdev -o dist/app.wasm ./client
-   ```
-2. **Install the Chrome extension:** Install **C/C++ DevTools Support (DWARF)** from the Chrome Web Store, and ensure DevTools **Settings -> Experiments -> WebAssembly Debugging: Enable DWARF support** is enabled if required by your Chrome build.
-3. **Know the current Go `js/wasm` DWARF caveats:**
-   - Go's Wasm compiler optimizes locals and register/stack slots aggressively, so local variables often appear as `<optimized out>`, and Go interfaces/slices do not always render cleanly in the Scope pane.
-   - Go's cooperative goroutine scheduler and relocatable/segmented stacks can confuse DWARF stack unwinding and step-over across goroutine switches or `syscall/js` trampolines.
-   - Unstripped DWARF Wasm binaries are tens of megabytes larger; never ship DWARF sections to production.
+What Chrome does give you on a dev build:
 
-Because of these upstream Go DWARF-in-Wasm limitations, **`-tags fwdev` (`devtools.Install`, `devtools.MountOverlay` + Scale tab, Performance `GoWebFrameWerks` tracks, `window.__FW_DEVTOOLS__`), `replay.FlightRecorder`, `fw symbolicate`, `fw soak`, and headless `testkit` + `go test -race` remain the primary debugging workflow.**
+- **Go function names in Wasm frames and stacks.** The `name` section lets DevTools show names such as `main.main` instead of raw `wasm-function[N]` indices.
+- **Pausing on Wasm instructions.** You can pause at the Wasm instruction level in DevTools. That is compiler output, not Go source, so it is for low-level inspection only.
+- **The `fwdev` tools:** `devtools.Install`, `devtools.MountOverlay` with the Scale tab, the Performance `GoWebFrameWerks` tracks, and `window.__FW_DEVTOOLS__`.
+
+For Go source-level stepping, use **native** Delve on a reproduction. Native builds have full debug info:
+
+1. Reproduce the bug in a `testkit` test, or replay a recorded `.fwreplay.json` session as a test (`replay` / `fw_replay_to_test`).
+2. Step through it natively: `fw debug test ./path/to/pkg -run TestName`, or `dlv test ./path/to/pkg -- -run TestName`.
+
+`fw build --fast-no-dwarf` adds `-ldflags=-w` and does **not** remove the `name` section on `js/wasm`, so it does not cost you function names. Production `-ldflags="-s -w"` does remove the `name` section, which is why production panics show `wasm-function[N]` indices; translate them with `fw symbolicate`.
+
+Because Go locals and source breakpoints are not available in Chrome, **`-tags fwdev` (`devtools.Install`, `devtools.MountOverlay` + Scale tab, Performance `GoWebFrameWerks` tracks, `window.__FW_DEVTOOLS__`), `replay.FlightRecorder`, `fw symbolicate`, `fw soak`, and headless `testkit` + `go test -race` with Delve remain the primary debugging workflow.**
 
 ---
 

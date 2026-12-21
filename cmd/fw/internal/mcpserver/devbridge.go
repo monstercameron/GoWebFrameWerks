@@ -19,6 +19,10 @@ import (
 // via .fw/dev.json.
 var ErrDevServerOffline = errors.New("dev server is offline")
 
+// maxBridgeResponse bounds one dev server response. A full-page screenshot is
+// by far the largest.
+const maxBridgeResponse = 64 * 1024 * 1024
+
 // DevDiscovery holds the parsed and loopback-validated metadata from .fw/dev.json.
 type DevDiscovery struct {
 	Addr      string `json:"addr"`
@@ -95,10 +99,28 @@ func DiscoverDevFile(projectDir string) (DevDiscovery, error) {
 type RemoteHub struct {
 	projectDir string
 	client     *http.Client
-	nextID     atomic.Int64
+	// slow serves calls that legitimately take long, such as starting a browser.
+	slow   *http.Client
+	nextID atomic.Int64
 }
 
 var _ RuntimeHub = (*RemoteHub)(nil)
+
+// RemoteToolError is a failed tool call on the dev server. It keeps the tool's
+// whole failure envelope, with the canonical code readable through FWCode.
+type RemoteToolError struct {
+	Code      string
+	Message   string
+	Hint      string
+	Retryable bool
+	Details   map[string]any
+}
+
+// Error returns "CODE: message".
+func (e *RemoteToolError) Error() string { return e.Code + ": " + e.Message }
+
+// FWCode returns the canonical code the dev server's tool reported.
+func (e *RemoteToolError) FWCode() string { return e.Code }
 
 // NewRemoteHub constructs a RemoteHub that lazily discovers .fw/dev.json under
 // projectDir and proxies RuntimeHub calls to the running dev server's /_fw/mcp.
@@ -106,6 +128,7 @@ func NewRemoteHub(projectDir string) *RemoteHub {
 	return &RemoteHub{
 		projectDir: projectDir,
 		client:     &http.Client{Timeout: 5 * time.Second},
+		slow:       &http.Client{Timeout: 2 * time.Minute},
 	}
 }
 
@@ -245,11 +268,15 @@ func (h *RemoteHub) CrashReport(sessionID string) (*CrashReport, error) {
 }
 
 func (h *RemoteHub) callMutatingTool(ctx context.Context, name string, args map[string]any, out any) error {
+	return h.callMutatingToolWith(ctx, h.client, name, args, out)
+}
+
+func (h *RemoteHub) callMutatingToolWith(ctx context.Context, client *http.Client, name string, args map[string]any, out any) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	var lease Lease
-	if err := h.callTool(ctx, "fw_lease_acquire", map[string]any{
+	if err := h.callToolWith(ctx, client, "fw_lease_acquire", map[string]any{
 		"holder": "fw-mcp-bridge",
 		"reason": "remote runtime bridge: " + name,
 		"ttlSec": 30,
@@ -269,12 +296,16 @@ func (h *RemoteHub) callMutatingTool(ctx context.Context, name string, args map[
 		callArgs[k] = v
 	}
 	callArgs["leaseId"] = lease.LeaseID
-	return h.callTool(ctx, name, callArgs, out)
+	return h.callToolWith(ctx, client, name, callArgs, out)
 }
 
 func (h *RemoteHub) callTool(ctx context.Context, name string, args map[string]any, out any) error {
+	return h.callToolWith(ctx, h.client, name, args, out)
+}
+
+func (h *RemoteHub) callToolWith(ctx context.Context, client *http.Client, name string, args map[string]any, out any) error {
 	var res mcpToolCallResult
-	if err := h.callJSONRPC(ctx, "tools/call", map[string]any{
+	if err := h.callJSONRPCWith(ctx, client, "tools/call", map[string]any{
 		"name":      name,
 		"arguments": args,
 	}, &res); err != nil {
@@ -291,7 +322,7 @@ func (h *RemoteHub) callTool(ctx context.Context, name string, args map[string]a
 	if res.IsError {
 		var fail ToolFailure
 		if err := json.Unmarshal(raw, &fail); err == nil && fail.Message != "" {
-			return fmt.Errorf("%s: %s", fail.Code, fail.Message)
+			return &RemoteToolError{Code: fail.Code, Message: fail.Message, Hint: fail.Hint, Retryable: fail.Retryable, Details: fail.Details}
 		}
 		return fmt.Errorf("mcp tool %s failed: %s", name, res.Content[0].Text)
 	}
@@ -316,6 +347,10 @@ func (h *RemoteHub) callTool(ctx context.Context, name string, args map[string]a
 }
 
 func (h *RemoteHub) callJSONRPC(ctx context.Context, method string, params any, out any) error {
+	return h.callJSONRPCWith(ctx, h.client, method, params, out)
+}
+
+func (h *RemoteHub) callJSONRPCWith(ctx context.Context, client *http.Client, method string, params any, out any) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -342,13 +377,13 @@ func (h *RemoteHub) callJSONRPC(ctx context.Context, method string, params any, 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+disc.MCPToken)
 
-	resp, err := h.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrDevServerOffline, err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBridgeResponse))
 	if err != nil {
 		return fmt.Errorf("read /_fw/mcp response: %w", err)
 	}
@@ -380,4 +415,112 @@ func (h *RemoteHub) callJSONRPC(ctx context.Context, method string, params any, 
 		}
 	}
 	return nil
+}
+
+var (
+	_ BrowserHub      = (*RemoteHub)(nil)
+	_ AgentObserveHub = (*RemoteHub)(nil)
+)
+
+// OpenBrowser implements BrowserHub by asking the dev server to start a browser.
+func (h *RemoteHub) OpenBrowser(ctx context.Context, req BrowserOpenRequest) (BrowserInfo, error) {
+	args := map[string]any{}
+	if req.URL != "" {
+		args["url"] = req.URL
+	}
+	if req.Viewport != nil {
+		args["viewport"] = map[string]any{"width": req.Viewport.Width, "height": req.Viewport.Height}
+	}
+	if req.Locale != "" {
+		args["locale"] = req.Locale
+	}
+	if req.ColorScheme != "" {
+		args["colorScheme"] = req.ColorScheme
+	}
+	if req.SameContext != "" {
+		args["sameContext"] = req.SameContext
+	}
+	if req.ReducedMotion {
+		args["reducedMotion"] = true
+	}
+	if req.TimeoutMs > 0 {
+		args["timeoutMs"] = req.TimeoutMs
+	}
+	var info BrowserInfo
+	if err := h.callMutatingToolWith(ctx, h.slow, "fw_browser_open", args, &info); err != nil {
+		return BrowserInfo{}, err
+	}
+	return info, nil
+}
+
+// CloseBrowser implements BrowserHub.
+func (h *RemoteHub) CloseBrowser(ctx context.Context, sessionID string) error {
+	return h.callMutatingToolWith(ctx, h.slow, "fw_browser_close", map[string]any{"sessionId": sessionID}, nil)
+}
+
+// ListBrowsers implements BrowserHub.
+func (h *RemoteHub) ListBrowsers(ctx context.Context) ([]BrowserInfo, error) {
+	var data struct {
+		Browsers []BrowserInfo `json:"browsers"`
+	}
+	if err := h.callTool(ctx, "fw_browser_list", map[string]any{}, &data); err != nil {
+		return nil, err
+	}
+	return data.Browsers, nil
+}
+
+func sessionArgs(sessionID string, args map[string]any) map[string]any {
+	if sessionID != "" {
+		args["sessionId"] = sessionID
+	}
+	return args
+}
+
+// Inspect implements AgentInspectHub through the dev server.
+func (h *RemoteHub) Inspect(ctx context.Context, sessionID string) (InspectSnapshot, error) {
+	var snap InspectSnapshot
+	err := h.callToolWith(ctx, h.slow, "fw_inspect", sessionArgs(sessionID, map[string]any{}), &snap)
+	return snap, err
+}
+
+// Snapshot implements AgentSnapshotHub through the dev server.
+func (h *RemoteHub) Snapshot(ctx context.Context, sessionID string, includeScreenshot bool) (DOMSnapshot, error) {
+	var snap DOMSnapshot
+	args := sessionArgs(sessionID, map[string]any{"includeScreenshot": includeScreenshot})
+	err := h.callToolWith(ctx, h.slow, "fw_snapshot", args, &snap)
+	return snap, err
+}
+
+// Why implements AgentWhyHub through the dev server. A target of the form
+// "ref:e1" is sent as a ref, anything else as a selector.
+func (h *RemoteHub) Why(ctx context.Context, sessionID, target string) (WhyExplanation, error) {
+	args := map[string]any{}
+	if ref, ok := strings.CutPrefix(target, "ref:"); ok {
+		args["ref"] = ref
+	} else {
+		args["selector"] = target
+	}
+	var exp WhyExplanation
+	err := h.callToolWith(ctx, h.slow, "fw_why", sessionArgs(sessionID, args), &exp)
+	return exp, err
+}
+
+// Drive implements AgentDriveHub through the dev server.
+func (h *RemoteHub) Drive(ctx context.Context, sessionID string, actions []DriveAction) (DriveResult, error) {
+	var res DriveResult
+	err := h.callMutatingToolWith(ctx, h.slow, "fw_drive", sessionArgs(sessionID, map[string]any{"actions": actions}), &res)
+	return res, err
+}
+
+// Profile implements AgentProfileHub through the dev server.
+func (h *RemoteHub) Profile(ctx context.Context, sessionID string, opts ProfileRequest) (ProfileReport, error) {
+	args := sessionArgs(sessionID, map[string]any{"reset": opts.Reset, "topN": opts.TopN})
+	var rep ProfileReport
+	if len(opts.Actions) > 0 {
+		args["actions"] = opts.Actions
+		err := h.callMutatingToolWith(ctx, h.slow, "fw_profile", args, &rep)
+		return rep, err
+	}
+	err := h.callToolWith(ctx, h.slow, "fw_profile", args, &rep)
+	return rep, err
 }

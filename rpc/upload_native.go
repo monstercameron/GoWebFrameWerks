@@ -128,6 +128,7 @@ func serveUpload(
 	errorLogger func(string, error),
 	logger *slog.Logger,
 	admission func(context.Context, *http.Request) error,
+	resolvedPeer bool,
 ) {
 	if req.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, &StatusError{
@@ -319,6 +320,7 @@ func serveUpload(
 		RequestID:  reqID,
 		Headers:    req.Header.Clone(),
 		RemoteAddr: req.RemoteAddr,
+		ClientAddr: resolvedClientAddr(resolvedPeer, req),
 	}
 
 	hdrBuf := NewSSRHeaderBuffer()

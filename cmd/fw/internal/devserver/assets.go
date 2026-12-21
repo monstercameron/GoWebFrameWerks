@@ -3,8 +3,11 @@ package devserver
 // ClientJS is the strict-CSP-compliant external dev client script served at
 // /_fw/dev/client.js. It uses zero inline scripts/styles, connects to SSE +
 // AgentHub WS, performs 3-step .wasm hot swap, and renders accessible
-// role="alertdialog" compile error overlays.
-const ClientJS = `(() => {
+// role="alertdialog" compile error overlays. The telemetry module runs first
+// so it sees what the page logs while it loads.
+const ClientJS = telemetryClientJS + clientCoreJS
+
+const clientCoreJS = `(() => {
   "use strict";
   const meta = (name) => {
     const el = document.querySelector('meta[name="' + name + '"]');
@@ -385,6 +388,12 @@ const ClientJS = `(() => {
     return nextId;
   }
 
+  // fw dev names the elements of Chrome's accessibility tree with the same refs.
+  window.__FW_ASSIGN_REFS__ = function(els) {
+    pruneRefs();
+    return els.map((el) => el ? assignRef(el) : "");
+  };
+
   function resolveTarget(ref, selector) {
     if (ref) {
       return refMap.get(ref) || null;
@@ -484,6 +493,11 @@ const ClientJS = `(() => {
       if (lbl && typeof lbl.textContent === "string" && lbl.textContent.trim()) {
         return lbl.textContent.trim();
       }
+    }
+    // A control inside its label.
+    if (el.labels && el.labels.length) {
+      const wrapped = (el.labels[0].textContent || "").replace(/\s+/g, " ").trim();
+      if (wrapped) return wrapped;
     }
     const placeholder = safeAttr(el, "placeholder").trim();
     if (placeholder) return placeholder;
@@ -889,6 +903,25 @@ const ClientJS = `(() => {
             }
             break;
           }
+          case "waitFor": {
+            const tel = window.__FW_DEV_TELEMETRY__;
+            if (!tel || typeof tel.waitFor !== "function") throw new Error("the dev client has no telemetry module; reload the page");
+            let want = act.value;
+            if (typeof want === "string") {
+              try { want = JSON.parse(want); } catch (_) {}
+            }
+            const limit = Number(act.timeoutMs) > 0 ? Number(act.timeoutMs) : 5000;
+            const res = await tel.waitFor({
+              condition: typeof act.condition === "string" ? act.condition : "",
+              selector: selector, text: act.text, key: act.signalKey, value: want,
+              quietMs: act.quietMs, level: act.level, contains: act.contains, timeoutMs: limit
+            });
+            if (!res.matched) {
+              throw new Error("[FW-TELEMETRY-WAIT-TIMEOUT] " + act.condition + " did not hold within " + limit + "ms (" + res.detail + ")");
+            }
+            detail = res.detail;
+            break;
+          }
           default:
             throw new Error("unsupported drive action: " + type);
         }
@@ -1000,6 +1033,113 @@ const ClientJS = `(() => {
     return report;
   }
 
+  // The only debugger statement the dev tools use. It sits here, in a static script the
+  // page's CSP already allows, so Go never has to build code at run time to stop Chrome.
+  // devtools.Break calls it for a break point in "pause" mode: it stops when DevTools is
+  // open and is a no-op otherwise. The label, the fields and the Go call chain (goStack)
+  // are in scope for DevTools; the Wasm frames below show the innermost Go functions.
+  window.__FW_BREAK__ = function fwBreak(label, fields, goStack) {
+    debugger;
+    return label;
+  };
+
+  function requireDT(fn) {
+    const dt = getDT();
+    if (!dt || typeof dt[fn] !== "function") {
+      throw new Error("[FW-DEVTOOLS-UNAVAILABLE] devtools." + fn + " is unavailable: build the app with -tags fwdev (fw dev does this)");
+    }
+    return dt;
+  }
+
+  function handleBreaksRPC(params) {
+    const dt = requireDT("breaks");
+    const label = typeof params.label === "string" ? params.label : "";
+    const since = Number(params.since) || 0;
+    let list = Array.isArray(dt.breaks()) ? dt.breaks() : [];
+    list = list.filter((b) => b && Number(b.seq) > since && (!label || b.label === label));
+    const limit = Number(params.limit) > 0 ? Math.floor(Number(params.limit)) : 0;
+    if (limit > 0 && list.length > limit) list = list.slice(list.length - limit);
+    return {
+      route: getRoute(),
+      breaks: list,
+      breakPoints: typeof dt.breakPoints === "function" ? (dt.breakPoints() || []) : [],
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function handleBreakConfigRPC(params) {
+    const dt = requireDT("configureBreak");
+    const res = dt.configureBreak({
+      label: typeof params.label === "string" ? params.label : "",
+      mode: typeof params.mode === "string" ? params.mode : "",
+      condition: typeof params.condition === "string" ? params.condition : "",
+      hitLimit: Number(params.hitLimit) > 0 ? Math.floor(Number(params.hitLimit)) : 0
+    });
+    if (!res || res.ok !== true) {
+      throw new Error(res && res.error ? String(res.error) : "configureBreak failed");
+    }
+    return {
+      breakPoint: res.breakPoint,
+      breakPoints: typeof dt.breakPoints === "function" ? (dt.breakPoints() || []) : [],
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function stringList(v) {
+    if (typeof v === "string") return v ? [v] : [];
+    if (Array.isArray(v)) return v.filter((x) => typeof x === "string" && x);
+    return [];
+  }
+
+  function handleProbesRPC(params) {
+    const dt = getDT();
+    const probes = dt && dt.probes;
+    if (!probes || typeof probes.read !== "function") {
+      throw new Error("[FW-DEVTOOLS-UNAVAILABLE] devtools.probes is unavailable: build the app with -tags fwdev (fw dev does this)");
+    }
+    if (params.reset === true) probes.reset();
+    if (params.disableAll === true) probes.disable("");
+    const on = stringList(params.enable);
+    for (let i = 0; i < on.length; i++) probes.enable(on[i]);
+    const off = stringList(params.disable);
+    for (let i = 0; i < off.length; i++) probes.disable(off[i]);
+    const label = typeof params.label === "string" ? params.label : "";
+    const since = Number(params.since) || 0;
+    const records = probes.read(label, since) || [];
+    let lastSeq = since;
+    for (let i = 0; i < records.length; i++) {
+      if (Number(records[i].seq) > lastSeq) lastSeq = Number(records[i].seq);
+    }
+    return {
+      route: getRoute(),
+      patterns: probes.patterns() || [],
+      records: records,
+      lastSeq: lastSeq,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function handleStackRPC() {
+    const dt = requireDT("stack");
+    const dump = dt.stack() || {};
+    return {
+      route: getRoute(),
+      text: typeof dump.text === "string" ? dump.text : "",
+      goroutines: Array.isArray(dump.goroutines) ? dump.goroutines : [],
+      truncated: dump.truncated === true,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function telemetryRPC(method, params) {
+    const tel = window.__FW_DEV_TELEMETRY__;
+    if (!tel || typeof tel[method] !== "function") {
+      throw new Error("the dev client has no telemetry module; reload the page");
+    }
+    return tel[method](params);
+  }
+
+` + componentRPCJS + stateRPCJS + `
   async function dispatchRPC(method, params) {
     switch (method) {
       case "inspect": return handleInspectRPC();
@@ -1007,6 +1147,20 @@ const ClientJS = `(() => {
       case "why": return handleWhyRPC(params || {});
       case "drive": return handleDriveRPC(params || {});
       case "profile": return handleProfileRPC(params || {});
+      case "breaks": return handleBreaksRPC(params || {});
+      case "breakConfig": return handleBreakConfigRPC(params || {});
+      case "probes": return handleProbesRPC(params || {});
+      case "stack": return handleStackRPC();
+      case "console":
+      case "network":
+      case "waitFor": return telemetryRPC(method, params || {});
+      case "componentTree": return handleComponentTreeRPC(params || {});
+      case "component": return handleComponentRPC(params || {});
+      case "highlight": return handleHighlightRPC(params || {});
+      case "signals": return handleSignalsRPC();
+      case "signalSet": return handleSignalSetRPC(params || {});
+      case "ownerTree": return handleOwnerTreeRPC();
+      case "causal": return handleCausalRPC();
       default: throw new Error("unknown RPC method: " + method);
     }
   }
@@ -1073,7 +1227,8 @@ const ClientJS = `(() => {
         token: sessionToken,
         sessionId: tabSessionID,
         predecessor: predecessor || "",
-        url: location.href
+        url: location.href,
+        state: "rpc"
       }));
     });
     ws.addEventListener("message", (ev) => {
@@ -1096,6 +1251,11 @@ const ClientJS = `(() => {
       }
     });
     agentWS = ws;
+    if (window.__FW_DEV_TELEMETRY__) {
+      window.__FW_DEV_TELEMETRY__.sink = (alert) => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "telemetry:alert", alert: alert }));
+      };
+    }
   }
 
   // activeGo is the Go instance this page last hot-swapped in. The loader's
@@ -1227,6 +1387,17 @@ const ClientJS = `(() => {
   }
 
   connectAgentWS("");
+
+  // A page kept in the back-forward cache must not hold the agent socket: it is
+  // frozen, so anything sent to it is lost. Reconnect if the page is restored.
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", () => {
+      if (agentWS) agentWS.close(1000, "pagehide");
+    });
+    window.addEventListener("pageshow", (ev) => {
+      if (ev && ev.persisted) connectAgentWS(tabSessionID);
+    });
+  }
 })();
 `
 

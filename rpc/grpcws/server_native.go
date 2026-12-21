@@ -50,6 +50,7 @@ func sanitizedStatusMessage(code Code) string {
 }
 
 type serverConfig struct {
+	resolvedPeer          bool
 	allowedOrigins        []string
 	requireOrigin         bool
 	maxMessageBytes       int
@@ -73,6 +74,17 @@ func WithAllowedOrigins(origins ...string) ServerOption {
 	return func(c *serverConfig) {
 		c.allowedOrigins = append(c.allowedOrigins, origins...)
 	}
+}
+
+// WithResolvedPeer makes the same-host WebSocket Origin check, used when no
+// explicit allowed origins are configured, compare against the external host
+// and scheme validated by app.ResolvePeer instead of r.Host and the TLS state.
+// It is off by default. Only a Peer stored by app.ResolvePeer is used, which it
+// does for forwarded values only from a configured trusted proxy; a request with
+// no Peer, including one from an untrusted client with forged X-Forwarded-*
+// headers, is checked against r.Host exactly as without this option.
+func WithResolvedPeer() ServerOption {
+	return func(c *serverConfig) { c.resolvedPeer = true }
 }
 
 // WithRequireOrigin rejects WebSocket upgrades missing an Origin header with
@@ -426,7 +438,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "server draining", http.StatusServiceUnavailable)
 		return
 	}
-	ws, err := acceptWebSocket(w, r, s.cfg.allowedOrigins, s.cfg.requireOrigin, s.cfg.maxMessageBytes+64*1024)
+	ws, err := acceptWebSocketPeer(w, r, s.cfg.allowedOrigins, s.cfg.requireOrigin, s.cfg.resolvedPeer, s.cfg.maxMessageBytes+64*1024)
 	if err != nil {
 		return
 	}

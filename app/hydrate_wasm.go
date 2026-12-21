@@ -457,6 +457,9 @@ func (sc *scopeCursor) skipStaticNode(node view.Node) {
 			sc.cursorValid = false
 			return
 		}
+		if devhook.Enabled {
+			retagOwnerDOM(n, sc.cur)
+		}
 		sc.cur = sc.cur.Get("nextSibling")
 	case *view.PortalSlotNode:
 		if n == nil || n.ID == "" {
@@ -649,9 +652,11 @@ func (sc *scopeCursor) hydrateNode(ctx context.Context, node view.Node, isLast b
 			}
 		}
 		limit := len(n.Items)
-		if isLast && lastActive >= 0 {
+		// A dev build walks trailing static elements too, so each one's
+		// data-fw-owner is replaced by the client's ID (see retagOwnerDOM).
+		if isLast && lastActive >= 0 && !devhook.Enabled {
 			limit = lastActive + 1
-		} else if isLast && lastActive < 0 {
+		} else if isLast && lastActive < 0 && !devhook.Enabled {
 			return nil
 		}
 		for i := 0; i < limit; i++ {
@@ -665,7 +670,7 @@ func (sc *scopeCursor) hydrateNode(ctx context.Context, node view.Node, isLast b
 			}
 			childIsLast := isLast && i == lastActive
 			if isStaticSubtree(child, 0) {
-				if !childIsLast {
+				if !childIsLast || devhook.Enabled {
 					sc.skipStaticNode(child)
 				}
 				continue
@@ -1476,14 +1481,14 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 	// bindings/events on their own node skip descending into DOM children
 	// completely (zero DOM child walk, zero childNodes JS crossings).
 	if hasHydrationBoundaryMarker(el) {
-		if !isLast {
+		if !isLast || devhook.Enabled {
 			sc.skipStaticNode(el)
 		}
 		sc.advanceSkippedScopes(el)
 		return nil
 	}
 	if isStaticSubtree(el, 0) {
-		if !isLast {
+		if !isLast || devhook.Enabled {
 			sc.skipStaticNode(el)
 		}
 		return nil
@@ -1556,6 +1561,10 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 		} else {
 			sc.cursorValid = false
 		}
+	}
+
+	if devhook.Enabled && !jsNil(domEl) {
+		retagOwnerDOM(el, domEl)
 	}
 
 	// Hydrate child nodes before BindSelect and MountHook run.
@@ -3230,6 +3239,9 @@ func tryHydrateForBatch(
 			return rollback()
 		}
 		pos = scanner.pos
+		if devhook.Enabled {
+			retagOwnerDOM(elNode, els.Index(i))
+		}
 
 		if pos+len(rowCloseMarker) > endPos || html[pos:pos+len(rowCloseMarker)] != rowCloseMarker {
 			return rollback()

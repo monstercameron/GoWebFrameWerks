@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 )
@@ -40,9 +41,12 @@ type sessionState struct {
 	sendCh  chan []byte
 	pending map[string]chan rpcReply
 	conn    net.Conn
+	// answersState is true when the connected client answers state RPCs.
+	answersState bool
 }
 
 var _ mcpserver.AgentObserveHub = (*AgentHub)(nil)
+var _ mcpserver.AgentDebugHub = (*AgentHub)(nil)
 
 // AgentHub tracks connected browser dev sessions, stores signal snapshots,
 // owner trees, causal traces, and crash reports, and implements mcpserver.RuntimeHub.
@@ -60,6 +64,13 @@ type AgentHub struct {
 	sessions     map[string]*sessionState
 	sseClients   map[chan sseEvent]struct{}
 	rpcSeq       atomic.Uint64
+	// recordSeq numbers the trace and CPU profile files.
+	recordSeq atomic.Int64
+	// browsers owns the headless browsers behind fw_browser_open; nil on a bare hub.
+	browsers *BrowserManager
+	// projectDir is the app's directory: fw_styles reports source paths relative
+	// to it, and traces and CPU profiles go under its .fw/.
+	projectDir string
 }
 
 type sseEvent struct {
@@ -243,6 +254,11 @@ func (h *AgentHub) resolveSessionLocked(sessionID string) (*sessionState, error)
 
 // Signals implements mcpserver.RuntimeHub.
 func (h *AgentHub) Signals(sessionID string) ([]mcpserver.SignalSnapshot, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return nil, err
+	} else if live {
+		return h.pageSignals(sid)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -258,6 +274,20 @@ func (h *AgentHub) Signals(sessionID string) ([]mcpserver.SignalSnapshot, error)
 
 // GetSignal implements mcpserver.RuntimeHub.
 func (h *AgentHub) GetSignal(sessionID, key string) (mcpserver.SignalSnapshot, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return mcpserver.SignalSnapshot{}, err
+	} else if live {
+		sigs, err := h.pageSignals(sid)
+		if err != nil {
+			return mcpserver.SignalSnapshot{}, err
+		}
+		for _, sig := range sigs {
+			if sig.Key == key {
+				return sig, nil
+			}
+		}
+		return mcpserver.SignalSnapshot{}, fmt.Errorf("signal %q not found in session %q", key, sid)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -272,7 +302,12 @@ func (h *AgentHub) GetSignal(sessionID, key string) (mcpserver.SignalSnapshot, e
 }
 
 // SetSignal implements mcpserver.RuntimeHub.
-func (h *AgentHub) SetSignal(_ context.Context, sessionID, key string, value any) (mcpserver.SignalSnapshot, error) {
+func (h *AgentHub) SetSignal(ctx context.Context, sessionID, key string, value any) (mcpserver.SignalSnapshot, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return mcpserver.SignalSnapshot{}, err
+	} else if live {
+		return h.pageSetSignal(ctx, sid, key, value)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -300,6 +335,11 @@ func (h *AgentHub) SetSignal(_ context.Context, sessionID, key string, value any
 
 // OwnerTree implements mcpserver.RuntimeHub.
 func (h *AgentHub) OwnerTree(sessionID string) (mcpserver.OwnerNode, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return mcpserver.OwnerNode{}, err
+	} else if live {
+		return h.pageOwnerTree(sid)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -350,6 +390,11 @@ func (h *AgentHub) Reload(_ context.Context, sessionID string, hard bool) error 
 
 // CausalTrace implements mcpserver.RuntimeHub.
 func (h *AgentHub) CausalTrace(sessionID string) ([]mcpserver.CausalEvent, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return nil, err
+	} else if live {
+		return h.pageCausal(context.Background(), sid)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -361,13 +406,20 @@ func (h *AgentHub) CausalTrace(sessionID string) ([]mcpserver.CausalEvent, error
 
 // CrashReport implements mcpserver.RuntimeHub.
 func (h *AgentHub) CrashReport(sessionID string) (*mcpserver.CrashReport, error) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	st, err := h.resolveSessionLocked(sessionID)
+	sid, live, err := h.liveSession(sessionID)
 	if err != nil {
 		return nil, err
 	}
-	return st.crash, nil
+	h.mu.RLock()
+	var recorded *mcpserver.CrashReport
+	if st, ok := h.sessions[sid]; ok {
+		recorded = st.crash
+	}
+	h.mu.RUnlock()
+	if recorded != nil || !live {
+		return recorded, nil
+	}
+	return h.consoleCrash(sid)
 }
 
 func (h *AgentHub) callSessionRPC(ctx context.Context, sessionID, method string, params any, defaultTimeout time.Duration, out any) (string, error) {
@@ -470,20 +522,86 @@ func (h *AgentHub) Inspect(ctx context.Context, sessionID string) (mcpserver.Ins
 	return snap, nil
 }
 
-// Snapshot implements mcpserver.AgentSnapshotHub.
+// Snapshot implements mcpserver.AgentSnapshotHub. A managed browser answers with
+// Chrome's accessibility tree; any other tab builds the tree itself.
+// includeScreenshot works only for browsers the dev server started, because the
+// pixels come from the DevTools protocol (page JavaScript cannot capture them).
+// For a tab a person opened it is an FW-BROWSER-NOT-MANAGED error, never
+// silently ignored.
 func (h *AgentHub) Snapshot(ctx context.Context, sessionID string, includeScreenshot bool) (mcpserver.DOMSnapshot, error) {
-	var snap mcpserver.DOMSnapshot
-	sid, err := h.callSessionRPC(ctx, sessionID, "snapshot", map[string]any{
-		"includeScreenshot": includeScreenshot,
-	}, 10*time.Second, &snap)
+	var shooter *ManagedBrowser
+	if includeScreenshot {
+		var err error
+		if shooter, err = h.managedFor(sessionID); err != nil {
+			return mcpserver.DOMSnapshot{}, err
+		}
+	}
+	sid, mb, err := h.sessionBrowser(sessionID)
 	if err != nil {
 		return mcpserver.DOMSnapshot{}, err
+	}
+	var snap mcpserver.DOMSnapshot
+	if mb != nil {
+		if snap, err = h.chromeSnapshot(ctx, mb); err != nil {
+			return mcpserver.DOMSnapshot{}, err
+		}
+	} else {
+		if _, err := h.callSessionRPC(ctx, sid, "snapshot", map[string]any{
+			"includeScreenshot": includeScreenshot,
+		}, 10*time.Second, &snap); err != nil {
+			return mcpserver.DOMSnapshot{}, err
+		}
+		snap.Source, snap.Note = sourcePage, pageSnapshotNote
 	}
 	snap.SessionID = sid
 	if snap.Nodes == nil {
 		snap.Nodes = []mcpserver.DOMSnapshotNode{}
 	}
+	if shooter != nil {
+		shot, err := shooter.page.CaptureScreenshot(ctx, cdp.ScreenshotOptions{})
+		if err != nil {
+			return mcpserver.DOMSnapshot{}, err
+		}
+		snap.Screenshot = shot
+	}
 	return snap, nil
+}
+
+// managedFor resolves a session ID (empty means the only session) to the
+// browser the dev server started for it.
+func (h *AgentHub) managedFor(sessionID string) (*ManagedBrowser, error) {
+	// A managed browser named by its session stays reachable when its agent
+	// socket has dropped, for example while it is emulated offline.
+	if sessionID != "" && h.browsers != nil {
+		if mb, ok := h.browsers.BySession(sessionID); ok {
+			return mb, nil
+		}
+	}
+	h.mu.RLock()
+	st, err := h.resolveSessionLocked(sessionID)
+	var sid string
+	if err == nil {
+		sid = st.info.ID
+	}
+	h.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	if h.browsers != nil {
+		if mb, ok := h.browsers.BySession(sid); ok {
+			return mb, nil
+		}
+	}
+	return nil, newBrowserError(codeBrowserNotManaged,
+		"session "+sid+" is a tab a person opened, so this tool needs a managed browser; open a managed browser with fw_browser_open and use its sessionId", nil)
+}
+
+// sessionConnected reports whether the hub holds a live agent socket for sessionID.
+func (h *AgentHub) sessionConnected(sessionID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	st, ok := h.sessions[sessionID]
+	return ok && st.conn != nil
 }
 
 // Why implements mcpserver.AgentWhyHub.
@@ -507,26 +625,10 @@ func (h *AgentHub) Why(ctx context.Context, sessionID, selector string) (mcpserv
 	return exp, nil
 }
 
-// Drive implements mcpserver.AgentDriveHub.
-func (h *AgentHub) Drive(ctx context.Context, sessionID string, actions []mcpserver.DriveAction) (mcpserver.DriveResult, error) {
-	var res mcpserver.DriveResult
-	sid, err := h.callSessionRPC(ctx, sessionID, "drive", map[string]any{
-		"actions": actions,
-	}, 15*time.Second, &res)
-	if err != nil {
-		return mcpserver.DriveResult{}, err
-	}
-	res.SessionID = sid
-	if res.Steps == nil {
-		res.Steps = []mcpserver.DriveStepResult{}
-	}
-	return res, nil
-}
-
 // Profile implements mcpserver.AgentProfileHub.
 func (h *AgentHub) Profile(ctx context.Context, sessionID string, opts mcpserver.ProfileRequest) (mcpserver.ProfileReport, error) {
 	var rep mcpserver.ProfileReport
-	sid, err := h.callSessionRPC(ctx, sessionID, "profile", opts, 15*time.Second, &rep)
+	sid, err := h.callSessionRPC(ctx, sessionID, "profile", opts, driveBudget(inPageDriveTimeout, opts.Actions), &rep)
 	if err != nil {
 		return mcpserver.ProfileReport{}, err
 	}
@@ -536,6 +638,68 @@ func (h *AgentHub) Profile(ctx context.Context, sessionID string, opts mcpserver
 	}
 	if rep.TopListCopies == nil {
 		rep.TopListCopies = []mcpserver.ListCopyStat{}
+	}
+	return rep, nil
+}
+
+// Breaks implements mcpserver.AgentBreaksHub.
+func (h *AgentHub) Breaks(ctx context.Context, sessionID string, req mcpserver.BreaksRequest) (mcpserver.BreaksReport, error) {
+	var rep mcpserver.BreaksReport
+	sid, err := h.callSessionRPC(ctx, sessionID, "breaks", req, 10*time.Second, &rep)
+	if err != nil {
+		return mcpserver.BreaksReport{}, err
+	}
+	rep.SessionID = sid
+	if rep.Breaks == nil {
+		rep.Breaks = []mcpserver.BreakSnapshot{}
+	}
+	if rep.BreakPoints == nil {
+		rep.BreakPoints = []mcpserver.BreakPointInfo{}
+	}
+	return rep, nil
+}
+
+// ConfigureBreak implements mcpserver.AgentBreakConfigHub.
+func (h *AgentHub) ConfigureBreak(ctx context.Context, sessionID string, req mcpserver.BreakConfigRequest) (mcpserver.BreakConfigResult, error) {
+	var res mcpserver.BreakConfigResult
+	sid, err := h.callSessionRPC(ctx, sessionID, "breakConfig", req, 10*time.Second, &res)
+	if err != nil {
+		return mcpserver.BreakConfigResult{}, err
+	}
+	res.SessionID = sid
+	if res.BreakPoints == nil {
+		res.BreakPoints = []mcpserver.BreakPointInfo{}
+	}
+	return res, nil
+}
+
+// Probes implements mcpserver.AgentProbesHub.
+func (h *AgentHub) Probes(ctx context.Context, sessionID string, req mcpserver.ProbesRequest) (mcpserver.ProbesReport, error) {
+	var rep mcpserver.ProbesReport
+	sid, err := h.callSessionRPC(ctx, sessionID, "probes", req, 10*time.Second, &rep)
+	if err != nil {
+		return mcpserver.ProbesReport{}, err
+	}
+	rep.SessionID = sid
+	if rep.Patterns == nil {
+		rep.Patterns = []string{}
+	}
+	if rep.Records == nil {
+		rep.Records = []mcpserver.ProbeRecord{}
+	}
+	return rep, nil
+}
+
+// Stack implements mcpserver.AgentStackHub.
+func (h *AgentHub) Stack(ctx context.Context, sessionID string) (mcpserver.StackReport, error) {
+	var rep mcpserver.StackReport
+	sid, err := h.callSessionRPC(ctx, sessionID, "stack", map[string]any{}, 10*time.Second, &rep)
+	if err != nil {
+		return mcpserver.StackReport{}, err
+	}
+	rep.SessionID = sid
+	if rep.Goroutines == nil {
+		rep.Goroutines = []mcpserver.GoroutineStack{}
 	}
 	return rep, nil
 }
@@ -661,6 +825,9 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		SessionID   string `json:"sessionId"`
 		Predecessor string `json:"predecessor"`
 		URL         string `json:"url"`
+		// State is "rpc" when the client answers the signals, signalSet,
+		// ownerTree and causal RPCs.
+		State string `json:"state"`
 	}
 	if err := json.Unmarshal(payload, &authMsg); err != nil || authMsg.Type != "auth" || !h.verifyBrowserToken(authMsg.Token) {
 		_ = writeWSClose(conn, 4003, "unauthorized")
@@ -695,8 +862,17 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 			pending: make(map[string]chan rpcReply),
 		}
 		h.sessions[sid] = st
+	} else if st.conn != nil {
+		// A newer page took the session over (a reload, or a navigation that
+		// left the old page in the back-forward cache with its socket open).
+		// The old connection keeps its own channel, so it can no longer take
+		// frames meant for this one.
+		st.sendCh = make(chan []byte, 16)
+		failPendingLocked(st)
 	}
 	st.conn = conn
+	sendCh := st.sendCh
+	st.answersState = authMsg.State == "rpc"
 	if st.pending == nil {
 		st.pending = make(map[string]chan rpcReply)
 	}
@@ -714,15 +890,11 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		<-done
 		h.mu.Lock()
-		for id, ch := range st.pending {
-			select {
-			case ch <- rpcReply{OK: false, Error: "browser session disconnected"}:
-			default:
+		if st.conn == conn {
+			failPendingLocked(st)
+			if h.sessions[sid] == st {
+				delete(h.sessions, sid)
 			}
-			delete(st.pending, id)
-		}
-		if cur, exists := h.sessions[sid]; exists && cur == st && cur.conn == conn {
-			delete(h.sessions, sid)
 		}
 		h.mu.Unlock()
 	}()
@@ -751,8 +923,16 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 				Owners  *mcpserver.OwnerNode       `json:"owners"`
 				Causal  []mcpserver.CausalEvent    `json:"causal"`
 				Crash   *mcpserver.CrashReport     `json:"crash"`
+				Alert   *struct {
+					Name    string         `json:"name"`
+					Payload map[string]any `json:"payload"`
+				} `json:"alert"`
 			}
 			if json.Unmarshal(data, &msg) == nil {
+				if msg.Type == "telemetry:alert" && msg.Alert != nil {
+					h.pageAlert(sid, msg.Alert.Name, msg.Alert.Payload)
+					continue
+				}
 				if msg.Type == "rpc:response" && msg.ID != "" {
 					h.mu.Lock()
 					ch := st.pending[msg.ID]
@@ -777,11 +957,23 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-done:
 			return
-		case out := <-st.sendCh:
+		case out := <-sendCh:
 			if err := writeFrame(0x1, out); err != nil {
 				return
 			}
 		}
+	}
+}
+
+// failPendingLocked answers every RPC still waiting on st's page with a
+// disconnect error. The hub's lock must be held.
+func failPendingLocked(st *sessionState) {
+	for id, ch := range st.pending {
+		select {
+		case ch <- rpcReply{OK: false, Error: "browser session disconnected"}:
+		default:
+		}
+		delete(st.pending, id)
 	}
 }
 
@@ -858,4 +1050,42 @@ func writeWSClose(conn net.Conn, code uint16, reason string) error {
 	binary.BigEndian.PutUint16(payload[:2], code)
 	copy(payload[2:], reason)
 	return writeWSFrame(conn, 0x8, payload)
+}
+
+var _ mcpserver.AgentComponentHub = (*AgentHub)(nil)
+
+// ComponentTree implements mcpserver.AgentComponentHub.
+func (h *AgentHub) ComponentTree(ctx context.Context, sessionID string, filter mcpserver.ComponentFilter) (mcpserver.ComponentTree, error) {
+	var tree mcpserver.ComponentTree
+	sid, err := h.callSessionRPC(ctx, sessionID, "componentTree", map[string]any{"filter": filter}, 10*time.Second, &tree)
+	if err != nil {
+		return mcpserver.ComponentTree{}, err
+	}
+	tree.SessionID = sid
+	if tree.Components == nil {
+		tree.Components = []mcpserver.ComponentNode{}
+	}
+	return tree, nil
+}
+
+// Component implements mcpserver.AgentComponentHub.
+func (h *AgentHub) Component(ctx context.Context, sessionID string, ref mcpserver.ComponentRef) (mcpserver.ComponentDetail, error) {
+	var detail mcpserver.ComponentDetail
+	sid, err := h.callSessionRPC(ctx, sessionID, "component", ref, 10*time.Second, &detail)
+	if err != nil {
+		return mcpserver.ComponentDetail{}, err
+	}
+	detail.SessionID = sid
+	return detail, nil
+}
+
+// Highlight implements mcpserver.AgentComponentHub.
+func (h *AgentHub) Highlight(ctx context.Context, sessionID string, req mcpserver.HighlightRequest) (mcpserver.HighlightResult, error) {
+	var res mcpserver.HighlightResult
+	sid, err := h.callSessionRPC(ctx, sessionID, "highlight", req, 10*time.Second, &res)
+	if err != nil {
+		return mcpserver.HighlightResult{}, err
+	}
+	res.SessionID = sid
+	return res, nil
 }

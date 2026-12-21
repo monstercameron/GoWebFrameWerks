@@ -355,6 +355,9 @@ func clientWasmBuildArgs(opts BuildOptions, outWasm, clientPkg string) []string 
 	if opts.Profile == ProfileRelease {
 		args = append(args, "-ldflags=-s -w")
 	} else if opts.FastNoDwarf {
+		// -w turns off linker DWARF output. Go writes no DWARF for js/wasm, so on
+		// Go 1.27 this leaves the module's custom sections (name included) as they
+		// are; the flag is kept for its name and for future toolchains.
 		args = append(args, "-ldflags=-w")
 	}
 	args = append(args, otherFlags...)

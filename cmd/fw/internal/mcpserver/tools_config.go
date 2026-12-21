@@ -356,7 +356,7 @@ func (s *Server) registerConfigAndBuildTools() {
 		Description: "Build client Wasm bundle (supports profile=dev|release|tinygo and async=true)",
 		InputSchema: objSchema(map[string]any{
 			"profile":     strProp("dev, release, or tinygo"),
-			"fastNoDwarf": boolProp("Strip DWARF in dev builds"),
+			"fastNoDwarf": boolProp("Add -ldflags=-w to dev builds (the --fast-no-dwarf flag); on js/wasm this does not strip the name section"),
 			"async":       boolProp("Run build asynchronously and return jobId"),
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {

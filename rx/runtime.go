@@ -249,7 +249,7 @@ func (rt *Runtime) allocCompLocked() *compNode {
 		c.watchDone = false
 		c.inlineDepUsed = false
 		c.disposed.Store(false)
-		setCompDevKey(c, "")
+		resetCompDev(c)
 		return c
 	}
 	if rt.compSlabIdx >= len(rt.compSlab) {
@@ -568,6 +568,7 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 		if durMs < 0 {
 			durMs = 0
 		}
+		recordCompRun(c, startMs, durMs)
 		name := compDevKey(c)
 		if name != "" || durMs >= 0.5 {
 			if name == "" {
@@ -1066,6 +1067,10 @@ func (o *Owner) markDisposedLocked() {
 		o.err = context.Canceled
 	}
 	o.disposed.Store(true)
+	if devhook.Enabled {
+		// Every owner of a disposed subtree leaves the dev registries, not only the root of the call.
+		devhook.RecordOwnerDispose(ownerDevID(o))
+	}
 }
 
 // takeDisposeItemLocked detaches everything o still has to tear down.
@@ -1170,9 +1175,6 @@ func (o *Owner) Dispose() {
 		var one [1]disposeItem
 		var td teardown
 		o.markDisposedLocked()
-		if devhook.Enabled {
-			devhook.RecordOwnerDispose(ownerDevID(o))
-		}
 		if o.stopAfterFunc == nil && o.compsHead == nil && len(o.cleanups) == 0 {
 			// Nothing can panic: skip the drain and its defer.
 			o.unlock()
@@ -1568,7 +1570,14 @@ func watchWithOwner(owner *Owner, fn func(t *Track)) {
 	}
 	c.watchDone = false
 	defer rt.finishWatch(c)
-	fn(t)
+	if devhook.Enabled {
+		// The first run does not pass through runCompLocked, so the component inspector counts it here.
+		startMs := devhook.NowMs()
+		fn(t)
+		recordCompRun(c, startMs, max(devhook.NowMs()-startMs, 0))
+	} else {
+		fn(t)
+	}
 	c.watchDone = true
 }
 

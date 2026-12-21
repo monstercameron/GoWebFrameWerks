@@ -983,16 +983,32 @@ func TestClientReconnectOnDrop(t *testing.T) {
 	<-droppedFirst
 	// Wait briefly until reconnect establishes connection #2 and Unary succeeds.
 	var got string
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	pollUntil(2*time.Second, 15*time.Millisecond, func() bool {
 		got, err = Unary(ctx, client, "/test.Reconn/Ping", "after", StringCodec{}, StringCodec{})
-		if err == nil {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
+		return err == nil
+	})
 	if err != nil || got != "ok:after" {
 		t.Fatalf("Unary after reconnect = (%q, %v), want ok:after", got, err)
+	}
+}
+
+// pollUntil reports whether cond became true within d, checking every tick. It
+// waits on real sockets and OS timers that a synctest bubble cannot drive, so it
+// is bounded by a deadline instead of a fixed sleep.
+func pollUntil(d, every time.Duration, cond func() bool) bool {
+	deadline := time.NewTimer(d)
+	defer deadline.Stop()
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		if cond() {
+			return true
+		}
+		select {
+		case <-deadline.C:
+			return cond()
+		case <-tick.C:
+		}
 	}
 }
 
@@ -1188,10 +1204,7 @@ func TestUpstreamHTTP2Proxy(t *testing.T) {
 	_, _ = bs.Recv()
 	_ = bs.Close()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !canceledOnUpstream.Load() {
-		time.Sleep(10 * time.Millisecond)
-	}
+	pollUntil(2*time.Second, 10*time.Millisecond, canceledOnUpstream.Load)
 	if !canceledOnUpstream.Load() {
 		t.Fatalf("expected upstream HTTP/2 request context cancellation")
 	}
@@ -1474,10 +1487,7 @@ func TestClientCloseMidFlightReconnectExhaustedAndProxyStreaming(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dial dropTS err = %v", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !cDrop.isClosed() {
-		time.Sleep(10 * time.Millisecond)
-	}
+	pollUntil(2*time.Second, 10*time.Millisecond, cDrop.isClosed)
 	if !cDrop.isClosed() {
 		t.Fatalf("expected reconnect exhaustion to mark client closed")
 	}

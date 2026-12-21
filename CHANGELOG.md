@@ -6,6 +6,57 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.19.0] - 2026-12-20
+
+Debugging and testing that a coding agent can drive through `fw dev` and `fw mcp` (#135), and opt-in build retirement, SSR shell fallback and resolved-peer checks (#110, #93, #106). The branch that carried this work was numbered 1.18.0 before another 1.18.0 was published, so it ships as 1.19.0. See the [migration notes](docs/07-cli-mcp-testing-security.md#migrating-to-v1190) and the [debugging guide](docs/14-devtools-and-debugging.md).
+
+### Added
+
+- `fw`: headless Chrome or Edge sessions owned by the dev server. `fw_browser_open`, `fw_browser_close` and `fw_browser_list`, `fw dev --browser` and `fw browser open|close|list` start and stop them, over a standard-library DevTools Protocol client (#126, #136). `fw_snapshot` with `includeScreenshot` returns a PNG from them. Set `FW_CHROME` to choose the browser.
+- `fw mcp`: `fw_console`, `fw_network`, `fw_wait_for` and `fw_screenshot` read a session's console, CSP violations and redacted fetch and RPC traffic, wait for a condition instead of sleeping and capture a PNG; errors and CSP violations are also sent as alerts, and `fw_drive` gains a `waitFor` step (#127).
+- `fw mcp`: in managed browsers `fw_drive` sends trusted input with hit testing, touch, drag and IME composition; a covered target is reported and not sent (#137).
+- `devtools`: `Break` records a pause snapshot and `Probe` a logpoint, with typed fields (`Str`, `Int`, `Float`, `Bool`, `Any`), `ConfigureBreak`, `EnableProbes` and `Stacks`; all compile to nothing without `-tags fwdev`. The `fw_breaks`, `fw_break_config`, `fw_probes` and `fw_stack` tools read them from a live page. `fwlog.RedactValue` applies the log redaction rules to one value (#128).
+- `fw debug test`, `fw debug replay` (with `--vscode`) and the `fw_debug_*` MCP tools step through native Go with Delve, including from a `.fwreplay.json` session; `fw doctor` reports `dlv` (#129).
+- `rx`: `DevName` names a component. `fw_component_tree`, `fw_component` and `fw_highlight` find components by function, source line and row key (#138).
+- `fw mcp`: `fw_snapshot` returns Chrome's accessibility tree in managed browsers, and `fw_a11y_audit` reports contrast, naming, ARIA, keyboard and focus-trap findings (#139).
+- `fw mcp`: `fw_emulate` sets viewport, color scheme, contrast, motion, locale, timezone, throttling and vision deficiencies, and `fw_matrix` runs checks and screenshots over a grid of them (#140, partial).
+- `fw mcp`: `fw_styles` traces computed styles to the Go `file:line` of the `css.Style` that wrote them, and `fw_css_coverage` lists unused styles (#141).
+- `fw mcp`: `fw_trace` records a Chrome trace, `fw_cpu_profile` writes a pprof profile with Go names and `fw_metrics` reports Web Vitals; recordings from two tabs of one browser take turns (#142).
+- `fw mcp`: `fw_net_fault` and `fw_offline` fail, delay, hang or answer requests and close WebSockets, and `fw_network` lists WebSocket and gRPC-WebSocket frames (#143).
+- `fw mcp`: Web Workers and service workers are attached with their console output and requests labelled; `fw_targets`, `fw_storage`, `fw_permissions` and `fw_webauthn` (virtual passkeys) are new, and `fw_browser_open` takes `sameContext` for a second tab (#144).
+- Tests and CI: an `agent-bridge-e2e` job calls every live-session MCP tool over stdio and HTTP against a real browser (#125); a `time.Sleep` check for tests, a per-package coverage ratchet and an `examples-smoke` job (#132).
+
+- `rpc/grpcws`: `WithBuildVersionSource(src)` retires old client builds from the versions an application gave `app.WithBuildVersion` and `app.WithToleratedBuildVersions`, so they are stated once. `*app.App` implements it through the new `BuildVersions()`. An explicit `WithBuildPolicy` still wins, and nothing is retired while no build version is set (#110).
+- `app`: `WithSSRShellFallback(skipPatterns...)` answers a GET or HEAD that SSR admission rejects, or whose SSR deadline expires in the queue, with the client-render shell instead of a 503. The shell carries the nonce, assets and head defaults, no loader runs and no data is sent, and it is marked `Cache-Control: no-store`. `WithSSRObserver` reports it as `SSRShell`. Other methods and the listed routes keep the 503 (#93).
+- `app`, `rpc` and `rpc/grpcws`: opt-in use of the endpoint `app.ResolvePeer` validated. `app.WithResolvedPeer()` and `rpc.WithResolvedPeer()` run the RPC CSRF check against the external host, fill the new `rpc.Call.ClientAddr` (also on uploads and in-process SSR calls) and add the client to security logs. `rpc.WithFormResolvedPeer()` does the same for form handlers, `rpc.RateLimitConfig.UseResolvedClient` keys RPC rate limits by it, and `grpcws.WithResolvedPeer()` runs the same-host WebSocket Origin check, over HTTP/1.1 and HTTP/2, against the external host and scheme. A request without a validated peer, including one with forged forwarding headers, is judged exactly as before (#106).
+- `css`: `RangeProgressGecko` styles Firefox's filled range track. A new workflow, `browser-css-cross.yml`, checks the range helpers in Chromium, Firefox and WebKit by their painted pixels (#62).
+
+### Changed
+
+- `fw mcp`: `fw_signal_list`, `fw_signal_get`, `fw_signal_set` and `fw_inspect` now redact signal values with a secret name, bearer tokens, JWTs, known API-key prefixes and email addresses.
+- `fw mcp`: `fw_drive`, `fw_profile` with actions, `fw_signal_set`, `fw_navigate` and `fw_reload` no longer schedule a rebuild, which reloaded the page and lost the state just made. They still need the write lease.
+- `fw mcp`: `fw_snapshot` with `includeScreenshot` fails with `FW-MCP-SCREENSHOT-UNSUPPORTED` when no screenshot can be taken, instead of succeeding without one (#124).
+- Docs: Go writes no DWARF for `js/wasm`, so the claims of Go source breakpoints in Chrome are removed; `fw build --fast-no-dwarf` leaves function names in place (#124).
+
+### Fixed
+
+- `fw`: an `fw_drive` click that navigates the page, such as a link, a form or a build-retirement reload, was reported as a failed step because the settle script's page had gone. It now counts as the step's effect.
+- `rpc/grpcws`: with `WithCloseOnDeliveryDenial(true)`, the other streams on a retired socket could end with `Canceled` instead of `Unavailable`. The server cancelled their context before writing the 1008 close, so a handler's Canceled trailer could reach the client first. The close is now written first, and a closed socket rejects every later write (#109).
+- `rpc`: cross-tab cache invalidation never worked, because every tab's source ID was `rpc-tab-1` and each tab dropped the others' invalidations as its own echo. The IDs are now random.
+- `fw mcp`: the page never sent signals, owners, causal events or crashes, so `fw_signal_list`, `fw_signal_get`, `fw_owner_tree`, `fw_trace_causal` and `fw_crash_report` came back empty; `fw_signal_set` reported success without changing an `int` signal; and a page in the back-forward cache kept the agent socket.
+- `devtools`: `__FW_DEVTOOLS__.lastError()` now returns the framework errors the client reports.
+- `fw`: killing `fw dev` no longer leaves the app server running and holding its port on Windows and Linux.
+
+### Known limits
+
+- #140 is partial: there is no `fw test --lane matrix` and no matrix axes in `fw.json`.
+- #144: `fw_stack`, `fw_breaks` and `fw_probes` cover the page only, not workers.
+- Delve does not support `windows/arm64`, so `fw debug` and `fw_debug_*` report `FW-DEBUG-DLV-MISSING` there.
+- macOS has no parent-death signal: a force-killed `fw` leaves the app server running. A `fw` that exits normally stops it.
+- Managed-browser tools fail with `FW-BROWSER-NOT-MANAGED` on a tab a person opened.
+
+---
+
 ## [1.18.0] - 2026-12-21
 
 ### Added

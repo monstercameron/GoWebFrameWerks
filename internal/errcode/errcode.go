@@ -117,10 +117,26 @@ const (
 	MCPAmbiguousTarget Code = "FW-MCP-AMBIGUOUS-TARGET"
 	// MCPASTVerify reports: Generated Go AST edit failed type verification.
 	MCPASTVerify Code = "FW-MCP-AST-VERIFY"
+	// MCPA11y reports: fw_a11y_audit could not finish.
+	MCPA11y Code = "FW-MCP-A11Y"
+	// MCPStyles reports: fw_styles or fw_css_coverage could not finish.
+	MCPStyles Code = "FW-MCP-STYLES"
+	// MCPScreenshotUnsupported reports: fw_snapshot includeScreenshot=true returned no screenshot.
+	MCPScreenshotUnsupported Code = "FW-MCP-SCREENSHOT-UNSUPPORTED"
+	// MCPEmulate reports: fw_emulate or fw_matrix could not apply or measure a browser environment.
+	MCPEmulate Code = "FW-MCP-EMULATE"
 	// VetGlobalSignal reports: Package-level mutable rx.Signal in shared/SSR package.
 	VetGlobalSignal Code = "FW-VET-GLOBAL-SIGNAL"
 	// VetEffectSSR reports: rx.Effect writes component state skipped during SSR initial render.
 	VetEffectSSR Code = "FW-VET-EFFECT-SSR"
+
+	// Dev tools (devtools)
+	// DevtoolsUnavailable reports: a devtools break point or probe was used in a build without -tags fwdev.
+	DevtoolsUnavailable Code = "FW-DEVTOOLS-UNAVAILABLE"
+	// DevtoolsBreakConfig reports: devtools.ConfigureBreak got a bad label, mode or hit limit, or the break table is full.
+	DevtoolsBreakConfig Code = "FW-DEVTOOLS-BREAK-CONFIG"
+	// DevtoolsBreakCondition reports: a devtools break condition is not of the form field op value.
+	DevtoolsBreakCondition Code = "FW-DEVTOOLS-BREAK-CONDITION"
 
 	// Concurrency & Runtime (app, runtime)
 	ConcPanic Code = "FW-CONC-PANIC"
@@ -152,6 +168,75 @@ const (
 	WorkersUnsupported Code = "FW-WORKERS-UNSUPPORTED"
 	WorkersInvalidURL  Code = "FW-WORKERS-INVALID-URL"
 	WorkersError       Code = "FW-WORKERS-ERROR"
+
+	// Chrome DevTools Protocol client (cmd/fw/internal/cdp)
+	CDPConnect Code = "FW-CDP-CONNECT"
+	// CDPTimeout reports: A Chrome DevTools Protocol command received no reply before its deadline.
+	CDPTimeout Code = "FW-CDP-TIMEOUT"
+	// CDPClosed reports: The Chrome DevTools Protocol connection closed while a command was pending or before it was sent.
+	CDPClosed Code = "FW-CDP-CLOSED"
+	// CDPProtocol reports: The browser answered a Chrome DevTools Protocol command with an error.
+	CDPProtocol Code = "FW-CDP-PROTOCOL"
+	// CDPTooLarge reports: A Chrome DevTools Protocol message exceeded the size limit.
+	CDPTooLarge Code = "FW-CDP-TOO-LARGE"
+	// CDPUnsupported reports: The browser does not implement a Chrome DevTools Protocol method the framework tooling needs.
+	CDPUnsupported Code = "FW-CDP-UNSUPPORTED"
+
+	// Managed browsers (cmd/fw dev server)
+	BrowserNotFound Code = "FW-BROWSER-NOT-FOUND"
+	// BrowserLaunch reports: A managed headless browser failed to start or to report its DevTools endpoint.
+	BrowserLaunch Code = "FW-BROWSER-LAUNCH"
+	// BrowserLimit reports: The dev server already owns the maximum number of managed browsers.
+	BrowserLimit Code = "FW-BROWSER-LIMIT"
+	// BrowserConnectTimeout reports: A managed browser opened its page but the page never connected to the agent hub.
+	BrowserConnectTimeout Code = "FW-BROWSER-CONNECT-TIMEOUT"
+	// BrowserUnknown reports: No managed browser has the requested id.
+	BrowserUnknown Code = "FW-BROWSER-UNKNOWN"
+	// BrowserNotManaged reports: The operation needs a browser the dev server started, and the session is a manual tab.
+	BrowserNotManaged Code = "FW-BROWSER-NOT-MANAGED"
+	// BrowserCleanup reports: A stopped managed browser left a process or its profile directory behind.
+	BrowserCleanup Code = "FW-BROWSER-CLEANUP"
+
+	// Live session telemetry (cmd/fw dev server: fw_console, fw_network, fw_wait_for, fw_screenshot)
+	TelemetryWaitTimeout Code = "FW-TELEMETRY-WAIT-TIMEOUT"
+	// TelemetryWaitInvalid reports: fw_wait_for got an unknown condition or lacks a field the condition needs.
+	TelemetryWaitInvalid Code = "FW-TELEMETRY-WAIT-INVALID"
+	// TelemetrySelectorNotFound reports: fw_screenshot selector is invalid or matched no element with a visible area.
+	TelemetrySelectorNotFound Code = "FW-TELEMETRY-SELECTOR-NOT-FOUND"
+
+	// Network fault injection (cmd/fw dev server: fw_net_fault, fw_offline)
+	// NetFaultInvalid reports: fw_net_fault got a rule that matches nothing, does nothing or contradicts itself.
+	NetFaultInvalid Code = "FW-NETFAULT-INVALID"
+	// NetFaultNoSocket reports: fw_net_fault closeSockets matched no open WebSocket.
+	NetFaultNoSocket Code = "FW-NETFAULT-NO-SOCKET"
+	// Performance recording (cmd/fw dev server: fw_trace, fw_cpu_profile, fw_metrics)
+	// PerfRecord reports: A trace, CPU profile or metrics read could not be completed.
+	PerfRecord Code = "FW-PERF-RECORD"
+	// Debugging with Delve (cmd/fw)
+	// DebugDlvMissing reports: The dlv (Delve) debugger is not installed or FW_DLV points to nothing.
+	DebugDlvMissing Code = "FW-DEBUG-DLV-MISSING"
+	// DebugStart reports: dlv failed to start or never reported its API address.
+	DebugStart Code = "FW-DEBUG-START"
+	// DebugTarget reports: A debug target is malformed or could not be prepared.
+	DebugTarget Code = "FW-DEBUG-TARGET"
+	// DebugLimit reports: The maximum number of debug sessions is already running.
+	DebugLimit Code = "FW-DEBUG-LIMIT"
+	// DebugUnknown reports: No debug session has the requested id, or it was stopped.
+	DebugUnknown Code = "FW-DEBUG-UNKNOWN"
+	// DebugBreakpoint reports: dlv refused to set or clear a breakpoint.
+	DebugBreakpoint Code = "FW-DEBUG-BREAKPOINT"
+	// DebugRunning reports: The request needs a stopped program but a command is still running.
+	DebugRunning Code = "FW-DEBUG-RUNNING"
+	// DebugExited reports: The debugged program or dlv has exited.
+	DebugExited Code = "FW-DEBUG-EXITED"
+	// DebugTimeout reports: A debug command did not stop in time and the program was halted.
+	DebugTimeout Code = "FW-DEBUG-TIMEOUT"
+	// DebugRPC reports: dlv answered a request with an error.
+	DebugRPC Code = "FW-DEBUG-RPC"
+	// DebugEvalRefused reports: The expression could call a function or is not a single Go expression.
+	DebugEvalRefused Code = "FW-DEBUG-EVAL-REFUSED"
+	// DebugVSCode reports: launch.json cannot be updated without losing data.
+	DebugVSCode Code = "FW-DEBUG-VSCODE"
 
 	// Replay JSON decoding (replay)
 	ReplayDecode Code = "FW-REPLAY-DECODE"
@@ -236,8 +321,16 @@ var catalog = []Spec{
 	{ExportCollision, "export", "fw export would overwrite a public file with a generated file of the same name", "Rename or remove the public file named in the error; the export owns that path.", true, "always-error"},
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
+	{MCPA11y, "mcp", "fw_a11y_audit could not finish", "Check that the managed browser and its page are still open (fw_browser_list), then run the audit again.", true, "always-error"},
+	{MCPStyles, "mcp", "fw_styles or fw_css_coverage could not finish", "Check that the managed browser and its page are still open (fw_browser_list) and that the element still exists, then run the tool again.", true, "always-error"},
+	{MCPScreenshotUnsupported, "mcp", "fw_snapshot was asked for a screenshot but the runtime returned none", "Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots.", false, "always-error"},
+	{MCPEmulate, "mcp", "fw_emulate or fw_matrix could not apply or measure a browser environment", "Check the message; if the browser stopped answering, close the session with fw_browser_close and open a new one.", true, "always-error"},
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
 	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true, "always-error"},
+
+	{DevtoolsUnavailable, "devtools", "A devtools break point or probe was used in a build without -tags fwdev", "Build the app with -tags fwdev (fw dev does this); a default or production build compiles Break and Probe to nothing.", false, "always-error"},
+	{DevtoolsBreakConfig, "devtools", "devtools.ConfigureBreak got a bad label, mode or hit limit, or the break table is full", "Pass a non-empty label, a mode of off, record or pause, a hit limit of zero or more, and call devtools.ResetBreaks when too many break points exist.", true, "always-error"},
+	{DevtoolsBreakCondition, "devtools", "A devtools break condition is not of the form field op value", "Write the condition as a field name, one of == != < > <= >=, and a number, true, false, a quoted string or a bare word, for example n > 4.", true, "always-error"},
 
 	{ConcPanic, "conc", "Recovered panic inside app.Go or event boundary", "Fix the panic root cause; ErrorBoundary contained the crash.", true, "always-error"},
 	{ConcLeak, "conc", "Leaked reactive Owner, JS listener, worker, or goroutine detected", "Ensure async resources attach to component ctx and release on disposal.", true, "always-error"},
@@ -257,6 +350,37 @@ var catalog = []Spec{
 	{WorkersUnsupported, "workers", "Worker primitive unavailable in the current environment", "Check the environment before creating a worker, or run the work on the main thread.", true, "always-error"},
 	{WorkersInvalidURL, "workers", "Worker script URL is empty or uses a disallowed scheme", "Pass a same-origin http, https or relative script URL; javascript:, vbscript: and data: URLs are refused.", false, "always-error"},
 	{WorkersError, "workers", "Worker reported a runtime error", "Inspect the message reported by the worker; the worker script threw or posted an error.", true, "always-error"},
+	{CDPConnect, "cdp", "Could not connect to the browser's Chrome DevTools Protocol endpoint", "Check that the browser started with a loopback debugging endpoint and was not closed; the CLI connects only to browsers it launched.", true, "always-error"},
+	{CDPTimeout, "cdp", "A Chrome DevTools Protocol command received no reply before its deadline", "Retry with a longer timeout, or check that the page is not blocked in a dialog or a long-running script.", true, "always-error"},
+	{CDPClosed, "cdp", "The Chrome DevTools Protocol connection closed while a command was pending or before it was sent", "The browser exited or was closed; open a new managed browser session.", true, "always-error"},
+	{CDPProtocol, "cdp", "The browser answered a Chrome DevTools Protocol command with an error", "Read the protocol error message and code in the details; the arguments or the page state were rejected by the browser.", true, "always-error"},
+	{CDPTooLarge, "cdp", "A Chrome DevTools Protocol message exceeded the size limit", "Ask for less data (a smaller clip or a lower image quality) or raise the client's message limit.", true, "always-error"},
+	{CDPUnsupported, "cdp", "The browser does not implement a Chrome DevTools Protocol method the framework tooling needs", "Update Chrome or Edge, or set FW_CHROME to a newer browser; the version is reported in the details.", false, "always-error"},
+	{BrowserNotFound, "browser", "No Chrome, Chromium or Edge executable was found", "Install Chrome, Chromium or Edge, or set FW_CHROME to the browser executable path.", false, "always-error"},
+	{BrowserLaunch, "browser", "A managed headless browser failed to start or to report its DevTools endpoint", "Check the browser's stderr tail in the message and that the profile directory is writable.", true, "always-error"},
+	{BrowserLimit, "browser", "The dev server already owns the maximum number of managed browsers", "Close a session with fw_browser_close, or raise dev.maxBrowsers in fw.json.", true, "always-error"},
+	{BrowserConnectTimeout, "browser", "A managed browser opened its page but the page never connected to the agent hub", "Check that the URL is served by this dev server with the dev client injected and that the page loads without errors.", true, "always-error"},
+	{BrowserUnknown, "browser", "No managed browser has the requested id", "List the sessions with fw_browser_list; a closed browser's id is not reused.", true, "always-error"},
+	{TelemetryWaitTimeout, "telemetry", "A fw_wait_for condition did not hold before its timeout", "Read the detail in the message for what the page showed last, check the condition, or raise timeoutMs (at most 100000).", true, "always-error"},
+	{TelemetryWaitInvalid, "telemetry", "fw_wait_for got an unknown condition or lacks a field the condition needs", "Use one of selectorVisible, textPresent, signalEquals, networkIdle or consoleMatch with its field: selector, text, key, or level, contains or source.", false, "always-error"},
+	{TelemetrySelectorNotFound, "telemetry", "fw_screenshot selector is invalid or matched no element with a visible area", "Check the selector with fw_snapshot or fw_wait_for selectorVisible first, or capture the whole page without a selector.", true, "always-error"},
+	{NetFaultInvalid, "netfault", "fw_net_fault got a rule that matches nothing, does nothing or contradicts itself", "Give each rule url or rpc and one of status, abort, hang or delayMs.", false, "always-error"},
+	{NetFaultNoSocket, "netfault", "fw_net_fault closeSockets matched no open WebSocket", "Check the open sockets with fw_network and pass part of one URL, or omit url.", true, "always-error"},
+	{PerfRecord, "perf", "A trace, CPU profile or metrics read could not be completed", "Read the message: keep cpuThrottle between 1 and 100 and durationMs at most 60000, name a known network preset, or reopen the browser with fw_browser_open.", true, "always-error"},
+	{BrowserNotManaged, "browser", "The operation needs a browser the dev server started, and the session is a manual tab", "Open a session with fw_browser_open; screenshots and other protocol features work only in browsers fw dev owns.", true, "always-error"},
+	{BrowserCleanup, "browser", "A stopped managed browser left a process or its profile directory behind", "Close what still holds a file in the profile directory named in the message, then delete the directory.", true, "always-error"},
+	{DebugDlvMissing, "debug", "The dlv (Delve) debugger is not installed or FW_DLV points to nothing", "Install it with go install github.com/go-delve/delve/cmd/dlv@latest, or set FW_DLV to the dlv executable; Delve does not support windows/arm64.", false, "always-error"},
+	{DebugStart, "debug", "dlv failed to start or never reported its API address", "Read the dlv output in the message: a compile error in the test package or a bad package path is the usual cause.", true, "always-error"},
+	{DebugTarget, "debug", "A debug target is malformed or could not be prepared", "Give a test target with pkg (and run) or a replay target with file and appFactory; check the message for the field.", false, "always-error"},
+	{DebugLimit, "debug", "The maximum number of debug sessions is already running", "Stop a session with fw_debug_stop and start again.", true, "always-error"},
+	{DebugUnknown, "debug", "No debug session has the requested id, or it was stopped", "Start a session with fw_debug_start; a stopped session's id is not reused.", true, "always-error"},
+	{DebugBreakpoint, "debug", "dlv refused to set or clear a breakpoint", "Check that the file is part of the debugged package and the line has code; the message carries dlv's reason.", true, "always-error"},
+	{DebugRunning, "debug", "The request needs a stopped program but a command is still running", "Wait for the running fw_debug_continue or fw_debug_step to return, or end the session with fw_debug_stop.", true, "always-error"},
+	{DebugExited, "debug", "The debugged program or dlv has exited", "Read the output tail in the message; start a new session to debug again.", true, "always-error"},
+	{DebugTimeout, "debug", "A debug command did not stop in time and the program was halted", "The session is still open at the halt location; inspect it with fw_debug_state or pass a larger timeoutMs.", true, "always-error"},
+	{DebugRPC, "debug", "dlv answered a request with an error", "Read dlv's message in the error; the arguments or the program state were rejected.", true, "always-error"},
+	{DebugEvalRefused, "debug", "The expression could call a function or is not a single Go expression", "fw_debug_eval is read-only: use variables, fields, indexes and arithmetic; len, cap and conversions to predeclared types are allowed.", false, "always-error"},
+	{DebugVSCode, "debug", "launch.json cannot be updated without losing data", "Add the printed configuration to .vscode/launch.json by hand, or remove the comments from the file.", false, "always-error"},
 }
 
 // All returns a copy of the complete canonical error catalog.

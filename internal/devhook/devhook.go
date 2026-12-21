@@ -180,3 +180,45 @@ func Warn(msg string) {}
 
 // SetWarnHook registers a listener for Warn messages (no-op when !fwdev).
 func SetWarnHook(fn func(string)) {}
+
+// RecordComponent registers ownerID as a component (no-op when !fwdev).
+func RecordComponent(ownerID, parentComponentID uint64, meta ComponentMeta) {}
+
+// RenameComponent renames the component registered for ownerID (always false when !fwdev).
+func RenameComponent(ownerID uint64, name, file string, line int) bool { return false }
+
+// HasComponent reports whether ownerID is a registered component (always false when !fwdev).
+func HasComponent(ownerID uint64) bool { return false }
+
+// ResetComponents clears the component registry (no-op when !fwdev).
+func ResetComponents() {}
+
+// Components returns the registered components in creation order (nil when !fwdev).
+func Components() []ComponentInfo { return nil }
+
+// ComponentByID returns one registered component with its live reactive inputs (always false when !fwdev).
+func ComponentByID(ownerID uint64) (ComponentDetail, bool) { return ComponentDetail{}, false }
+
+// FuncPC returns the code pointer of fn (always 0 when !fwdev).
+func FuncPC(fn any) uintptr { return 0 }
+
+// FuncLocation returns the symbol-table identity of fn (the zero FuncLoc when !fwdev).
+func FuncLocation(fn any) FuncLoc { return FuncLoc{} }
+
+// CallerLocation returns the "pkg/file.go" and line skip frames above its caller (empty when !fwdev).
+func CallerLocation(skip int) (file string, line int) { return "", 0 }
+
+// HasStyle reports whether class is in the dev class map (always false when !fwdev).
+func HasStyle(class string) bool { return false }
+
+// HasStyleParts reports whether class has recorded parts (always false when !fwdev).
+func HasStyleParts(class string) bool { return false }
+
+// RecordStyle discards the style without the fwdev tag.
+func RecordStyle(m StyleMeta) {}
+
+// Styles returns the dev class map (nil when !fwdev).
+func Styles() []StyleMeta { return nil }
+
+// ResetStyles clears the dev class map (no-op when !fwdev).
+func ResetStyles() {}

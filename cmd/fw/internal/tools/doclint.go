@@ -20,12 +20,13 @@ var KnownCLICommands = map[string]bool{
 	"export": true, "test": true, "vet": true, "size": true, "buildreport": true,
 	"reprobuild": true, "doctor": true, "import": true, "doclint": true, "check": true,
 	"symbolicate": true, "fix": true, "workbench": true, "soak": true,
-	"add": true, "deploy": true, "audit": true, "extract-i18n": true, "update": true, "gen-routes": true, "version": true,
+	"add": true, "deploy": true, "audit": true, "extract-i18n": true, "update": true, "gen-routes": true, "version": true, "browser": true, "debug": true,
 }
 
 // KnownCLIFlags lists valid POSIX --long flags accepted by `fw`.
 var KnownCLIFlags = map[string]bool{
-	"--wire": true,
+	"--wire":   true,
+	"--vscode": true, "--app-factory": true, "--import": true, "--break": true, "--run": true,
 	"--json": true, "--watch": true, "--lane": true, "--profile": true,
 	"--out": true, "--target": true, "--fix": true, "--docker": true,
 	"--dry-run": true, "--fast-no-dwarf": true, "--config": true,
@@ -37,6 +38,7 @@ var KnownCLIFlags = map[string]bool{
 	"--url": true, "--script": true, "--timeout": true, "--duration": true,
 	"--actions": true, "--seed": true, "--interval-ms": true,
 	"--template": true, "--table": true, "--dir": true, "--name": true,
+	"--viewport": true, "--color-scheme": true, "--reduced-motion": true,
 	"--perf": true, "--soak": true, "--app": true, "--branch": true, "--package": true,
 	"--format": true, "--locale": true, "--to": true, "--ppr": true,
 	"--islands": true, "--element": true, "--prod-parity": true,

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devcomp"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -24,8 +26,16 @@ func IfElse(when rx.Getter[bool], then, otherwise func(ctx context.Context) Node
 		}
 		return &view.CondNode{
 			When:      func(view.TrackToken) bool { return false },
-			Otherwise: otherwise,
+			Otherwise: devcomp.Branch("else", otherwise, otherwise),
 		}
+	}
+	if devhook.Enabled {
+		c := devcomp.NewCond("if", then, then, otherwise)
+		c.When = func(tok view.TrackToken) bool {
+			c.Wrap()
+			return when(toTrack(tok))
+		}
+		return &c.CondNode
 	}
 	return &view.CondNode{
 		When:      func(tok view.TrackToken) bool { return when(toTrack(tok)) },
@@ -39,8 +49,16 @@ func Unless(when rx.Getter[bool], then func(ctx context.Context) Node) Node {
 	if when == nil {
 		return &view.CondNode{
 			When: func(view.TrackToken) bool { return true },
-			Then: then,
+			Then: devcomp.Branch("unless", then, then),
 		}
+	}
+	if devhook.Enabled {
+		c := devcomp.NewCond("unless", then, then, nil)
+		c.When = func(tok view.TrackToken) bool {
+			c.Wrap()
+			return !when(toTrack(tok))
+		}
+		return &c.CondNode
 	}
 	return &view.CondNode{
 		When: func(tok view.TrackToken) bool { return !when(toTrack(tok)) },
@@ -77,20 +95,27 @@ func Maybe[T any](val rx.Getter[*T], render func(ctx context.Context, v rx.Read[
 		return None()
 	}
 	mr := &maybeRead[T]{val: val}
-	return &view.CondNode{
-		When: func(tok view.TrackToken) bool {
-			p := val(toTrack(tok))
-			if p != nil {
-				cp := *p
-				mr.last.Store(&cp)
-				return true
-			}
-			return false
-		},
-		Then: func(ctx context.Context) Node {
-			return render(ctx, mr)
-		},
+	present := func(tok view.TrackToken) bool {
+		p := val(toTrack(tok))
+		if p != nil {
+			cp := *p
+			mr.last.Store(&cp)
+			return true
+		}
+		return false
 	}
+	branch := func(ctx context.Context) Node {
+		return render(ctx, mr)
+	}
+	if devhook.Enabled {
+		c := devcomp.NewCond("if", render, branch, nil)
+		c.When = func(tok view.TrackToken) bool {
+			c.Wrap()
+			return present(tok)
+		}
+		return &c.CondNode
+	}
+	return &view.CondNode{When: present, Then: branch}
 }
 
 // CaseBranch represents one branch in a Switch control-flow node.
@@ -133,6 +158,9 @@ func Switch[T comparable](target rx.Getter[T], branches ...CaseBranch[T]) Node {
 	}
 	cp := make([]CaseBranch[T], len(branches))
 	copy(cp, branches)
+	for i := range cp {
+		cp[i].render = devcomp.Branch("switch", cp[i].render, cp[i].render)
+	}
 	return &view.SwitchNode{
 		Eval: func(tok view.TrackToken) (int, func(context.Context) Node) {
 			v := target(toTrack(tok))
@@ -264,6 +292,7 @@ type forKeyedCursor[K comparable, T any] struct {
 	snap   []rx.KeyedRow[K, T]
 	render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node
 	keys   *keyInterner[K]
+	dev    *devcomp.Fn // nil outside -tags fwdev
 }
 
 func (c *forKeyedCursor[K, T]) Len() int {
@@ -288,6 +317,10 @@ func (c *forKeyedCursor[K, T]) Key(i int) string {
 
 func (c *forKeyedCursor[K, T]) Render(i int, rowCtx context.Context) Node {
 	r := &c.snap[i]
+	if devhook.Enabled {
+		id := devcomp.Enter(rowCtx, c.dev, c.Key(i), true)
+		return devcomp.Exit(id, c.render(rowCtx, r.Item, r.Index))
+	}
 	return c.render(rowCtx, r.Item, r.Index)
 }
 
@@ -302,6 +335,12 @@ func (c *forKeyedCursor[K, T]) Render(i int, rowCtx context.Context) Node {
 // types with KeyString or String) use that text; any other key, such as a
 // struct, is interned to a stable per-list marker, so no key method is needed.
 func For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
+	return forKeyed(list, render, devcomp.New("for-row", render))
+}
+
+// forKeyed implements For. fi names the function the application wrote, which
+// differs from render when a helper such as ForEach adapts it.
+func forKeyed[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node, fi *devcomp.Fn) Node {
 	if list == nil || render == nil {
 		return None()
 	}
@@ -312,9 +351,14 @@ func For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx conte
 			rows := make([]view.ForRow, len(snap))
 			for i := range snap {
 				r := snap[i]
+				rowKey := keys.keyFor(r.Key)
 				rows[i] = view.ForRow{
-					Key: keys.keyFor(r.Key),
+					Key: rowKey,
 					Render: func(rowCtx context.Context) Node {
+						if devhook.Enabled {
+							id := devcomp.Enter(rowCtx, fi, rowKey, true)
+							return devcomp.Exit(id, render(rowCtx, r.Item, r.Index))
+						}
 						return render(rowCtx, r.Item, r.Index)
 					},
 				}
@@ -337,6 +381,7 @@ func For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx conte
 				snap:   snap,
 				render: render,
 				keys:   keys,
+				dev:    fi,
 			}
 		},
 	}
@@ -366,6 +411,7 @@ func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(
 	if items == nil || key == nil || render == nil {
 		return None()
 	}
+	fi := devcomp.New("for-row", render)
 	var (
 		mu     sync.Mutex
 		rowMap = make(map[K]*sliceRow[T])
@@ -454,7 +500,12 @@ func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(
 					sr.idx.Set(p.srcIdx)
 					sr.val.Set(cur[p.srcIdx])
 				}
+				rowKey := rows[i].Key
 				rows[i].Render = func(rowCtx context.Context) Node {
+					if devhook.Enabled {
+						id := devcomp.Enter(rowCtx, fi, rowKey, true)
+						return devcomp.Exit(id, render(rowCtx, sr.val, sr.idx))
+					}
 					return render(rowCtx, sr.val, sr.idx)
 				}
 			}
@@ -488,6 +539,7 @@ func Await[T any](res *rx.Resource[T], render func(ctx context.Context, v rx.Rea
 	if res == nil || render == nil {
 		return None()
 	}
+	fi := devcomp.New("await", render)
 	return &view.AwaitNode{
 		Poll: func(ctx context.Context, tok view.TrackToken) (bool, error, Node) {
 			t := toTrack(tok)
@@ -497,6 +549,10 @@ func Await[T any](res *rx.Resource[T], render func(ctx context.Context, v rx.Rea
 			val, ok := res.Data(t)
 			if !ok {
 				return false, nil, nil
+			}
+			if devhook.Enabled {
+				id := devcomp.Enter(ctx, fi, "", false)
+				return true, nil, devcomp.Exit(id, render(ctx, awaitRead[T]{res: res, fallback: val}))
 			}
 			return true, nil, render(ctx, awaitRead[T]{res: res, fallback: val})
 		},
@@ -510,7 +566,7 @@ func Suspense(fallback Node, child func(ctx context.Context) Node) Node {
 	}
 	return &view.SuspenseNode{
 		Fallback: fallback,
-		Child:    child,
+		Child:    devcomp.Branch("suspense", child, child),
 	}
 }
 
@@ -519,7 +575,7 @@ func Suspense(fallback Node, child func(ctx context.Context) Node) Node {
 func ErrorBoundary(fallback func(err error, reset func()) Node, child func(ctx context.Context) Node) Node {
 	return &view.ErrorBoundaryNode{
 		Fallback: fallback,
-		Child:    child,
+		Child:    devcomp.Branch("boundary", child, child),
 	}
 }
 
@@ -527,6 +583,6 @@ func ErrorBoundary(fallback func(err error, reset func()) Node, child func(ctx c
 func Portal(targetSelector string, child func(ctx context.Context) Node) Node {
 	return &view.PortalNode{
 		TargetSelector: targetSelector,
-		Child:          child,
+		Child:          devcomp.Branch("portal", child, child),
 	}
 }

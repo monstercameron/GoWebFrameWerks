@@ -47,6 +47,7 @@ type handlerConfig struct {
 	imagePreviews     bool
 	coepMode          COEPMode
 	trustedOrigins    []string
+	resolvedPeer      bool
 	streamTimeout     time.Duration
 	preWasmSwap       bool
 	hasPreWasmSwap    bool
@@ -172,6 +173,15 @@ func WithCrossOriginIsolation(mode ...COEPMode) HandlerOption {
 // same directive.
 func WithImagePreviews() HandlerOption {
 	return handlerOptFn(func(c *handlerConfig) { c.imagePreviews = true })
+}
+
+// WithResolvedPeer makes the RPC handler use the endpoint validated by
+// ResolvePeer for its cross-origin check, Call.ClientAddr and security log
+// records (rpc.WithResolvedPeer). It is off by default and has no effect on a
+// request that ResolvePeer did not resolve, so ResolvePeer must wrap the
+// handler. It does not change the rate limiter; see ResolvedPeerKeyFunc.
+func WithResolvedPeer() HandlerOption {
+	return handlerOptFn(func(c *handlerConfig) { c.resolvedPeer = true })
 }
 
 // WithTrustedOrigins adds trusted cross-origin origins for RPC CSRF checks.

@@ -79,12 +79,13 @@ To find and eliminate mismatches:
 
 ---
 
-## 7. Chrome DevTools Wasm DWARF Debugging Status
+## 7. Chrome DevTools Wasm Debugging Limits
 
-- **Why DWARF is stripped in production:** `fw release` and `-ldflags="-s -w"` + `wasm-opt` strip DWARF sections to save hundreds of kilobytes (see [14 — Chrome DevTools, Replay & Debugging Guide](14-devtools-and-debugging.md)).
-- **Enabling DWARF locally:** Compile without `-s -w` and without `--fast-no-dwarf` (e.g., `GOOS=js GOARCH=wasm go build -tags fwdev -o app.wasm ./client`) and install Chrome's **C/C++ DevTools Support (DWARF)** extension if you need source-level Wasm breakpoints.
-- **Important Go `js/wasm` DWARF caveats:** Chrome's DWARF extension has incomplete support for Go's segmented/relocatable goroutine stacks, interface values, and `syscall/js` trampolines — local variables may show `<optimized out>` or fail to inspect across goroutine switches.
-- **Recommended primary workflow:** Use `fw dev` (`-tags fwdev` + `devtools.Install`), Chrome Performance `GoWebFrameWerks` custom tracks, `window.__FW_DEVTOOLS__`, headless `testkit` + `go test -race`, and `fw symbolicate --sym dist/app.<hash>.sym.json --stack crash.txt` for production panics.
+- **Go source breakpoints and Go locals do not work in Chrome.** Standard Go writes no DWARF for `js/wasm`, so the C/C++ DevTools Support (DWARF) extension has nothing to load. Do not install it expecting `.go` breakpoints. Checked with Go 1.27.3: a dev build (`GOOS=js GOARCH=wasm go build -tags fwdev ./client`) contains only the `go:buildid`, `producers` and `name` custom sections.
+- **What works in Chrome:** Go function names in Wasm frames and stacks (from the `name` section, kept in dev builds), and pausing on Wasm instructions.
+- **`--fast-no-dwarf` does not strip names.** `fw build --fast-no-dwarf` adds `-ldflags=-w`, which on `js/wasm` leaves the `name` section in place. Production `-ldflags="-s -w"` removes it, so production panics show `wasm-function[N]` indices; use `fw symbolicate` on those (see [14 — Chrome DevTools, Replay & Debugging Guide](14-devtools-and-debugging.md)).
+- **Source-level debugging:** reproduce the bug in a `testkit` test or from a `replay` recording, then step through it natively with Delve: `fw debug test ./path/to/pkg -run TestName` (see [the debugging guide](14-devtools-and-debugging.md)).
+- **Recommended primary workflow:** `fw dev` (`-tags fwdev` + `devtools.Install`), Chrome Performance `GoWebFrameWerks` custom tracks, `window.__FW_DEVTOOLS__`, headless `testkit` + `go test -race`, and `fw symbolicate --sym dist/app.<hash>.sym.json --stack crash.txt` for production panics.
 
 ---
 

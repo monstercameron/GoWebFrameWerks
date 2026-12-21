@@ -21,6 +21,11 @@ type RateLimitConfig struct {
 	MaxKeys int
 	// KeyFunc extracts the rate-limit key from an HTTP request (default ClientIPKey).
 	KeyFunc func(*http.Request) string
+	// UseResolvedClient keys Middleware by Call.ClientAddr, the client address
+	// validated by app.ResolvePeer, when the handler was built with
+	// WithResolvedPeer. A call without one keeps keying on Call.RemoteAddr. It
+	// does not affect Wrap. Off by default.
+	UseResolvedClient bool
 	// RetryAfterSec overrides the Retry-After duration in seconds when > 0.
 	// When 0, Retry-After is computed dynamically from the token deficit.
 	RetryAfterSec int
@@ -47,9 +52,10 @@ func TrustedProxyKeyFunc(trustedCIDRs ...string) func(*http.Request) string {
 // RateLimiter implements a thread-safe, bounded per-key token-bucket rate limiter
 // with O(1) LRU eviction to prevent memory exhaustion under key-space DoS.
 type RateLimiter struct {
-	core    *ratelimit.Limiter
-	keyFunc func(*http.Request) string
-	now     func() time.Time
+	core        *ratelimit.Limiter
+	keyFunc     func(*http.Request) string
+	now         func() time.Time
+	useResolved bool
 }
 
 // NewRateLimiter constructs a bounded token-bucket RateLimiter.
@@ -65,8 +71,9 @@ func NewRateLimiter(cfg RateLimitConfig) *RateLimiter {
 			MaxKeys:       cfg.MaxKeys,
 			RetryAfterSec: cfg.RetryAfterSec,
 		}),
-		keyFunc: keyFunc,
-		now:     time.Now,
+		keyFunc:     keyFunc,
+		now:         time.Now,
+		useResolved: cfg.UseResolvedClient,
 	}
 }
 
@@ -131,7 +138,7 @@ func (rl *RateLimiter) Middleware() Middleware {
 					Method:     http.MethodPost,
 					URL:        &url.URL{Path: "/_fw/rpc/" + call.Name},
 					Header:     hdrs,
-					RemoteAddr: call.RemoteAddr,
+					RemoteAddr: rateLimitAddr(rl.useResolved, call),
 				}
 				key = rl.keyFunc(synReq)
 			}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/peerctx"
 )
 
 const defaultWSWriteTimeout = 15 * time.Second
@@ -412,14 +413,34 @@ func isOriginAllowed(origin, reqHost string, isTLS bool, allowed []string, requi
 }
 
 func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin bool, maxFrameBytes int) (wsConn, error) {
+	return acceptWebSocketPeer(w, r, allowedOrigins, requireOrigin, false, maxFrameBytes)
+}
+
+// originView returns the host and TLS state the same-host Origin check compares
+// against: the validated external endpoint when resolved is set and
+// app.ResolvePeer stored one, else r.Host and the connection's TLS state.
+func originView(r *http.Request, resolved bool) (string, bool) {
+	if resolved {
+		if p, ok := peerctx.From(r.Context()); ok {
+			return p.Host, p.Scheme == "https"
+		}
+	}
+	return r.Host, r.TLS != nil
+}
+
+// acceptWebSocketPeer accepts an HTTP/1.1 Upgrade or an RFC 8441 HTTP/2
+// Extended CONNECT. Both paths run the same Origin check, against the
+// validated external endpoint when resolved is set.
+func acceptWebSocketPeer(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin, resolved bool, maxFrameBytes int) (wsConn, error) {
 	if r.ProtoMajor == 2 && r.Method == http.MethodConnect && r.Header.Get(":protocol") == "websocket" {
-		return acceptExtendedWebSocket(w, r, allowedOrigins, requireOrigin, maxFrameBytes)
+		return acceptExtendedWebSocket(w, r, allowedOrigins, requireOrigin, resolved, maxFrameBytes)
 	}
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: websocket upgrade requires GET", nil)
 	}
-	if !isOriginAllowed(r.Header.Get("Origin"), r.Host, r.TLS != nil, allowedOrigins, requireOrigin) {
+	viewHost, viewTLS := originView(r, resolved)
+	if !isOriginAllowed(r.Header.Get("Origin"), viewHost, viewTLS, allowedOrigins, requireOrigin) {
 		http.Error(w, "cross-origin websocket rejected", http.StatusForbidden)
 		return nil, errcode.New(errcode.RPCCSRF, "grpcws: cross-origin websocket rejected", nil)
 	}
@@ -467,8 +488,9 @@ func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []st
 	return newWSFrameConn(conn, rw.Reader, false, maxFrameBytes), nil
 }
 
-func acceptExtendedWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin bool, maxFrameBytes int) (wsConn, error) {
-	if r.Header.Get(":protocol") != "websocket" || !isOriginAllowed(r.Header.Get("Origin"), r.Host, r.TLS != nil, allowedOrigins, requireOrigin) {
+func acceptExtendedWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin, resolved bool, maxFrameBytes int) (wsConn, error) {
+	viewHost, viewTLS := originView(r, resolved)
+	if r.Header.Get(":protocol") != "websocket" || !isOriginAllowed(r.Header.Get("Origin"), viewHost, viewTLS, allowedOrigins, requireOrigin) {
 		http.Error(w, "cross-origin or invalid extended WebSocket", http.StatusForbidden)
 		return nil, errcode.New(errcode.RPCCSRF, "grpcws: invalid extended WebSocket origin", nil)
 	}

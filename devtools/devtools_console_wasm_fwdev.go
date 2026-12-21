@@ -35,6 +35,8 @@ func (s *wasmSession) installConsoleAPI() {
 
 	obj := objCtor.New()
 	obj.Set("version", devtoolsVersion)
+	s.installComponentAPI(obj)
+	s.installStylesAPI(obj)
 
 	obj.Set("signals", s.trackFunc(func(_ js.Value, _ []js.Value) any {
 		sigs := Signals()
@@ -391,9 +393,16 @@ func (s *wasmSession) installConsoleAPI() {
 			"  __FW_DEVTOOLS__.perfTracks(enabled?)              - toggle Chrome Performance tracks\n" +
 			"  __FW_DEVTOOLS__.traceUpdates(enabled?)            - toggle DOM update flashes\n" +
 			"  __FW_DEVTOOLS__.memory()                          - Go heap, GC & Wasm linear memory\n" +
+			"  __FW_DEVTOOLS__.components()                      - component tree (name, source line, key, owner ID)\n" +
+			"  __FW_DEVTOOLS__.component(ownerId)                - one component: signals read, effects\n" +
+			"  __FW_DEVTOOLS__.styleSources()                    - hashed classes and global rules with their Go source\n" +
 			"  __FW_DEVTOOLS__.inspect($0)                       - inspect reactive owner for element\n" +
 			"  __FW_DEVTOOLS__.highlight($0 | null)              - highlight or clear element overlay\n" +
 			"  __FW_DEVTOOLS__.lastError()                       - last structured framework error\n" +
+			"  __FW_DEVTOOLS__.breaks() / breakPoints()          - stored Break snapshots and break point settings\n" +
+			"  __FW_DEVTOOLS__.configureBreak({label,mode,condition,hitLimit}) - set a break point off|record|pause\n" +
+			"  __FW_DEVTOOLS__.probes.enable(\"cart.*\") / disable() / read(label,since) - logpoints\n" +
+			"  __FW_DEVTOOLS__.stack()                           - all goroutine stacks\n" +
 			"  __FW_DEVTOOLS__.traceSpan(track,label,ms,detail)  - emit test perf span\n" +
 			"  __FW_DEVTOOLS__.traceMarker(track,label,clr,det)  - emit test perf marker"
 		if cons := global.Get("console"); isJSObject(cons) {
@@ -405,6 +414,8 @@ func (s *wasmSession) installConsoleAPI() {
 		}
 		return helpText
 	}))
+
+	s.installBreakAPI(obj)
 
 	s.mu.Lock()
 	s.devtoolsObj = obj

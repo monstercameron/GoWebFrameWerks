@@ -11,12 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
 
 // SoakOptions configures `fw soak`.
@@ -115,13 +116,9 @@ func ValidateSoakOptions(opts SoakOptions) (SoakOptions, error) {
 }
 
 // SoakScriptJS returns a self-contained zero-dependency Node.js CDP soak driver
-// using native WebSocket and local Chromium discovery.
+// using native WebSocket against the browser Go started.
 func SoakScriptJS() string {
 	return `// GoWebFrameWerks zero-dependency Node CDP soak driver (fw soak).
-import fs from "node:fs";
-import path from "node:path";
-import os from "node:os";
-import { spawn } from "node:child_process";
 
 function parseArgs(argv) {
   const cfg = {
@@ -157,187 +154,15 @@ function mulberry32(a) {
   };
 }
 
-function scanPlaywrightCache(rootDir) {
-  const found = [];
-  if (!rootDir || !fs.existsSync(rootDir)) return found;
-  let entries = [];
-  try {
-    entries = fs.readdirSync(rootDir, { withFileTypes: true });
-  } catch {
-    return found;
+// debugPort returns the loopback DevTools port of the browser fw started for
+// this run. Go launches, owns and stops the browser (the one launcher is
+// cmd/fw/internal/cdp); this driver only attaches to it.
+function debugPort() {
+  const port = Number(process.env.FW_SOAK_CDP_PORT || 0);
+  if (!Number.isInteger(port) || port <= 0) {
+    throw new Error("FW_SOAK_CDP_PORT is not set: run this driver through fw soak");
   }
-  entries.sort((a, b) => b.name.localeCompare(a.name));
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const base = path.join(rootDir, entry.name);
-    if (entry.name.startsWith("chromium-")) {
-      const subCandidates = [
-        path.join(base, "chrome-win64", "chrome.exe"),
-        path.join(base, "chrome-win", "chrome.exe"),
-        path.join(base, "chrome-linux", "chrome"),
-        path.join(base, "chrome-linux64", "chrome"),
-        path.join(base, "chrome-mac-arm64", "Chromium.app", "Contents", "MacOS", "Chromium"),
-        path.join(base, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium")
-      ];
-      for (const p of subCandidates) {
-        if (fs.existsSync(p)) found.push(p);
-      }
-    } else if (entry.name.startsWith("chromium_headless_shell-")) {
-      const subCandidates = [
-        path.join(base, "chrome-headless-shell-win64", "chrome-headless-shell.exe"),
-        path.join(base, "chrome-headless-shell-linux64", "chrome-headless-shell"),
-        path.join(base, "chrome-headless-shell-mac-arm64", "chrome-headless-shell"),
-        path.join(base, "chrome-headless-shell-mac-x64", "chrome-headless-shell")
-      ];
-      for (const p of subCandidates) {
-        if (fs.existsSync(p)) found.push(p);
-      }
-    }
-  }
-  return found;
-}
-
-function findChromiumBinary() {
-  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-  const pwRoots = [
-    path.join(localAppData, "ms-playwright"),
-    path.join(os.homedir(), ".cache", "ms-playwright"),
-    path.join(os.homedir(), "Library", "Caches", "ms-playwright")
-  ];
-  const candidates = [
-    process.env.CHROME_BIN,
-    ...pwRoots.flatMap(scanPlaywrightCache),
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/usr/bin/google-chrome",
-    "/usr/bin/microsoft-edge"
-  ].filter(Boolean);
-
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
-    } catch {}
-  }
-  throw new Error("Could not find a local Chromium/Chrome/Edge executable (set CHROME_BIN to override).");
-}
-
-// profileRoot is the per-run directory Go creates and removes after the run, so
-// profiles left by a killed Node process are still cleaned up.
-function profileRoot() {
-  return process.env.FW_SOAK_PROFILE_ROOT || os.tmpdir();
-}
-
-function launchChromiumOnce(binaryPath, timeoutMs = 30000) {
-  return new Promise((resolve, reject) => {
-    // A fresh profile per attempt: reusing one races the previous browser's shutdown.
-    // Chromium puts its SingletonSocket inside this directory, and Unix socket paths
-    // are limited to 108 bytes. The prefix is kept short so a long TMPDIR (macOS and CI
-    // runners often have one) still fits: the socket path is then TMPDIR + ~45 bytes.
-    const userDataDir = fs.mkdtempSync(path.join(profileRoot(), "chr-"));
-    const isHeadlessShell = binaryPath.toLowerCase().includes("headless-shell");
-    const args = [
-      ...(isHeadlessShell ? [] : ["--headless=new"]),
-      "--remote-debugging-port=0",
-      "--user-data-dir=" + userDataDir,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-timer-throttling",
-      "--disable-backgrounding-occluded-windows",
-      "--disable-renderer-backgrounding",
-      "--disable-extensions",
-      "--disable-sync",
-      "--mute-audio",
-      "--enable-precise-memory-info",
-      "about:blank"
-    ];
-
-    // Chromium writes its own temp files under TEMP; point it at the run root so
-    // they are removed with the profile instead of accumulating in the system temp.
-    const tempEnv = { ...process.env, TEMP: profileRoot(), TMP: profileRoot(), TMPDIR: profileRoot() };
-    const proc = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"], env: tempEnv });
-    let stderr = "";
-    let settled = false;
-
-    const cleanupFailure = () => {
-      try { proc.kill(); } catch {}
-      try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
-    };
-
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        cleanupFailure();
-        reject(new Error("Timed out after " + timeoutMs + "ms waiting for Chromium DevTools port. stderr:\n" + stderr));
-      }
-    }, timeoutMs);
-
-    proc.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-      const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m && !settled) {
-        settled = true;
-        clearTimeout(timer);
-        const wsUrl = new URL(m[1]);
-        resolve({ proc, port: Number(wsUrl.port), userDataDir });
-      }
-    });
-
-    proc.on("error", (err) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        cleanupFailure();
-        reject(err);
-      }
-    });
-
-    proc.on("exit", (code) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        cleanupFailure();
-        reject(new Error("Chromium exited early with code " + code + ". stderr:\n" + stderr));
-      }
-    });
-  });
-}
-
-// stopChromium kills the browser, waits for it to exit so its files are released,
-// and then removes the profile. Only the browser is killed here; Go kills the
-// whole process tree if this script is cut short.
-async function stopChromium(chrome) {
-  const exited = new Promise((resolve) => {
-    if (chrome.proc.exitCode !== null || chrome.proc.signalCode !== null) {
-      resolve();
-      return;
-    }
-    chrome.proc.once("exit", () => resolve());
-  });
-  try { chrome.proc.kill(); } catch {}
-  await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
-  try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
-}
-
-async function launchChromiumWithRetry(binaryPath, maxAttempts = 2) {
-  let lastErr = null;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await launchChromiumOnce(binaryPath, 30000);
-    } catch (err) {
-      lastErr = err;
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 300));
-      }
-    }
-  }
-  throw lastErr || new Error("Failed to launch Chromium");
+  return port;
 }
 
 class CDPClient {
@@ -682,15 +507,12 @@ async function main() {
     throw new Error("--url is required");
   }
 
-  const binaryPath = findChromiumBinary();
-  let chrome = null;
   let cdp = null;
   const errors = [];
   const startedAt = Date.now();
 
   try {
-    chrome = await launchChromiumWithRetry(binaryPath, 2);
-    cdp = await connectPageCDP(chrome.port);
+    cdp = await connectPageCDP(debugPort());
 
     cdp.on("Runtime.exceptionThrown", (params) => {
       const desc =
@@ -878,9 +700,6 @@ async function main() {
   } finally {
     if (cdp) {
       try { cdp.close(); } catch {}
-    }
-    if (chrome) {
-      await stopChromium(chrome);
     }
   }
 }
@@ -1257,18 +1076,37 @@ func RunSoak(ctx context.Context, opts SoakOptions) (SoakResult, error) {
 		"--seed", strconv.FormatInt(validated.Seed, 10),
 		"--interval-ms", strconv.Itoa(validated.IntervalMs),
 	}
+	// Go owns the browser: it is started by the shared launcher, stopped by PID
+	// on every exit path, and its profile lives under tmpDir. The Node driver
+	// only attaches to its loopback DevTools port.
+	browser, err := cdp.Launch(runCtx, cdp.LaunchOptions{Executable: chromiumBin, ProfileRoot: tmpDir, Mode: cdp.ModePort})
+	if err != nil {
+		msg := compactBrowserOutput(err.Error())
+		return SoakResult{
+			URL:    validated.URL,
+			Seed:   validated.Seed,
+			Errors: []string{msg},
+			OK:     false,
+			Diagnostics: []diag.Diagnostic{{
+				Code:     "FW-SOAK-FAILED",
+				Severity: "error",
+				Message:  msg,
+				Hint:     "Verify Chromium can launch headlessly (set FW_CHROME to the browser executable path).",
+			}},
+		}, err
+	}
+	defer func() { _ = browser.Stop() }()
+
 	cmd := exec.CommandContext(runCtx, nodeBin, args...)
-	// Chromium outlives a killed Node process, so cancellation kills the whole
-	// tree. Profiles live under tmpDir, which the deferred RemoveAll clears on
-	// every exit path.
-	cmd.Cancel = func() error { return killSoakProcessTree(cmd.Process) }
+	// proctree.Run kills the Node driver and its children on cancellation, and
+	// with fw; the browser is stopped by PID by the deferred Stop above.
 	cmd.WaitDelay = 10 * time.Second
-	cmd.Env = append(os.Environ(), "CHROME_BIN="+chromiumBin, "FW_SOAK_PROFILE_ROOT="+tmpDir)
+	cmd.Env = append(os.Environ(), "FW_SOAK_CDP_PORT="+strconv.Itoa(browser.Port()))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	runErr := cmd.Run()
+	runErr := proctree.Run(cmd)
 	if res, parseErr := ParseSoakResult(stdout.Bytes()); parseErr == nil {
 		if !res.OK {
 			if len(res.InvariantFailures) > 0 {
@@ -1347,19 +1185,6 @@ func soakStderrTail(stderr []byte) string {
 		s = s[i+1:]
 	}
 	return s
-}
-
-// killSoakProcessTree stops a soak Node process and the Chromium processes it
-// started. Windows has no process groups here, so taskkill /T walks the tree;
-// elsewhere only the direct process is killed.
-func killSoakProcessTree(p *os.Process) error {
-	if p == nil {
-		return nil
-	}
-	if runtime.GOOS == "windows" {
-		_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(p.Pid)).Run()
-	}
-	return p.Kill()
 }
 
 // removeSoakTempDir deletes a run's temp directory. Windows keeps browser files

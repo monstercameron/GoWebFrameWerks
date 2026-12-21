@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -326,15 +327,55 @@ func TestNewServerDefaultsAndLifecycle(t *testing.T) {
 		t.Errorf("MaxHeaderBytes = %d, want %d", srv.MaxHeaderBytes, 64<<10)
 	}
 
+	// ListenAndServeContext reports no bound address, so reserve two free ports
+	// first and wait until both accept connections before shutting down.
+	addr, debugAddr := freeLocalAddr(t), freeLocalAddr(t)
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- ListenAndServeContext(ctx, "127.0.0.1:0", http.NewServeMux(), WithDebugAddr("127.0.0.1:0"), WithShutdownTimeout(time.Second))
+		errCh <- ListenAndServeContext(ctx, addr, http.NewServeMux(), WithDebugAddr(debugAddr), WithShutdownTimeout(time.Second))
 	}()
-	time.Sleep(25 * time.Millisecond)
+	waitDial(t, addr)
+	waitDial(t, debugAddr)
 	cancel()
 	if err := <-errCh; err != nil {
 		t.Fatalf("ListenAndServeContext returned error on graceful shutdown: %v", err)
+	}
+}
+
+// freeLocalAddr returns a loopback address that was free a moment ago.
+func freeLocalAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve loopback port: %v", err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatalf("release loopback port: %v", err)
+	}
+	return addr
+}
+
+// waitDial polls addr until a TCP connection succeeds or a deadline passes. It
+// waits on a real listening socket, so synctest cannot model it.
+func waitDial(t *testing.T, addr string) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if conn, err := net.Dial("tcp", addr); err == nil {
+			_ = conn.Close()
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("nothing listening on %s after 5s", addr)
+		case <-tick.C:
+		}
 	}
 }
 

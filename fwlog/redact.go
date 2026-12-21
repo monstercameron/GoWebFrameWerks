@@ -354,3 +354,15 @@ func redactString(s string) string {
 	b.WriteString(s[written:])
 	return b.String()
 }
+
+// RedactValue applies the same rules fwlog uses for log attributes to one key and value:
+// a value whose key names a secret (password, token, cookie and the like) becomes
+// "[REDACTED]", and any other value has bearer tokens, known API-key prefixes and
+// sensitive URL query parameters scrubbed. Debug tooling such as devtools.Break uses it
+// so a captured field never carries more than a log line would.
+func RedactValue(key, value string) string {
+	if isSensitiveKey(key) {
+		return redactedValue
+	}
+	return redactString(value)
+}

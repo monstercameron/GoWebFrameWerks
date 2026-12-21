@@ -151,7 +151,7 @@ func (p *UpstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "server draining", http.StatusServiceUnavailable)
 		return
 	}
-	ws, err := acceptWebSocket(w, r, p.cfg.allowedOrigins, p.cfg.requireOrigin, p.cfg.maxMessageBytes+64*1024)
+	ws, err := acceptWebSocketPeer(w, r, p.cfg.allowedOrigins, p.cfg.requireOrigin, p.cfg.resolvedPeer, p.cfg.maxMessageBytes+64*1024)
 	if err != nil {
 		return
 	}

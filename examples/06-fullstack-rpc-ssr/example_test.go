@@ -32,12 +32,12 @@ type recordedCall struct {
 }
 
 type harnessState struct {
-	mu        sync.Mutex
-	posts     []shared.Post
-	calls     []recordedCall
-	feedDelay time.Duration
-	subs      map[chan shared.LiveEvent]struct{}
-	subReady  chan struct{}
+	mu       sync.Mutex
+	posts    []shared.Post
+	calls    []recordedCall
+	feedGate chan struct{}
+	subs     map[chan shared.LiveEvent]struct{}
+	subReady chan struct{}
 }
 
 var (
@@ -73,10 +73,16 @@ func setupHarness() *app.App {
 				return shared.FeedResponse{}, errors.New("missing middleware context")
 			}
 			state.mu.Lock()
-			delay := state.feedDelay
+			gate := state.feedGate
 			state.mu.Unlock()
-			if delay > 0 {
-				time.Sleep(delay)
+			if gate != nil {
+				select {
+				case <-gate:
+				case <-ctx.Done():
+					return shared.FeedResponse{}, ctx.Err()
+				case <-time.After(5 * time.Second):
+					return shared.FeedResponse{}, errors.New("feed gate was never released")
+				}
 			}
 			state.mu.Lock()
 			defer state.mu.Unlock()
@@ -146,7 +152,9 @@ func setupHarness() *app.App {
 	return testApp
 }
 
-func resetState(delay time.Duration) {
+// resetState restores the seed posts. A non-nil gate holds posts.feed until it
+// is closed, so a test decides exactly when the feed resolves.
+func resetState(gate chan struct{}) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.posts = []shared.Post{
@@ -154,13 +162,13 @@ func resetState(delay time.Duration) {
 		{ID: "p-2", Author: "bob", Body: "Zero-codegen typed RPC"},
 	}
 	state.calls = nil
-	state.feedDelay = delay
+	state.feedGate = gate
 	state.subReady = nil
 }
 
 func TestHTTPRPCQueryActionStream(t *testing.T) {
 	a := setupHarness()
-	resetState(0)
+	resetState(nil)
 
 	readyCh := make(chan struct{})
 	state.mu.Lock()
@@ -260,7 +268,7 @@ func TestHTTPRPCQueryActionStream(t *testing.T) {
 
 func TestCSRFRejection(t *testing.T) {
 	a := setupHarness()
-	resetState(0)
+	resetState(nil)
 
 	h := a.Handler()
 
@@ -292,7 +300,7 @@ func TestCSRFRejection(t *testing.T) {
 
 func TestSSRDispatchAndMiddlewareParity(t *testing.T) {
 	a := setupHarness()
-	resetState(0)
+	resetState(nil)
 
 	h := a.Handler()
 
@@ -333,14 +341,34 @@ func TestSSRDispatchAndMiddlewareParity(t *testing.T) {
 	}
 }
 
+// flushSignalRecorder runs onFirstFlush the first time the server flushes.
+type flushSignalRecorder struct {
+	*httptest.ResponseRecorder
+	once         sync.Once
+	onFirstFlush func()
+}
+
+func (r *flushSignalRecorder) Flush() {
+	r.once.Do(r.onFirstFlush)
+	r.ResponseRecorder.Flush()
+}
+
 func TestStreamingSSRSuspenseChunk(t *testing.T) {
 	a := setupHarness()
-	resetState(15 * time.Millisecond)
+	gate := make(chan struct{})
+	resetState(gate)
 
+	// The feed stays unresolved until the server flushes the shell, which is what
+	// makes the suspense fallback and the later chunk both appear in the stream.
 	h := a.Handler(app.WithPreWasmStreamSwap())
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rec := httptest.NewRecorder()
+	rec := &flushSignalRecorder{ResponseRecorder: httptest.NewRecorder(), onFirstFlush: func() { close(gate) }}
 	h.ServeHTTP(rec, req)
+	select {
+	case <-gate:
+	default:
+		t.Fatal("server never flushed the shell, so the feed was never released")
+	}
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got status %d, want %d", rec.Code, http.StatusOK)
@@ -362,7 +390,7 @@ func TestStreamingSSRSuspenseChunk(t *testing.T) {
 
 func BenchmarkSSRStream(b *testing.B) {
 	a := setupHarness()
-	resetState(0)
+	resetState(nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	ctx := context.Background()

@@ -22,7 +22,8 @@ func allDeclaredCodes() []Code {
 		RPCTooLarge, RPCTimeout, RPCBadRequest, RPCInternal, RPCFormBusy,
 		SecUnsafeURL, SecUnsafeAttr, SecCSPViolation, SecRawCSSEscape,
 		CSSClassCollision, CSSBadDecl,
-		BuildType, BuildIslands, BuildTinyGoScheduler, ExportCollision, MCPAmbiguousTarget, MCPASTVerify, VetGlobalSignal, VetEffectSSR,
+		DevtoolsUnavailable, DevtoolsBreakConfig, DevtoolsBreakCondition,
+		BuildType, BuildIslands, BuildTinyGoScheduler, ExportCollision, MCPAmbiguousTarget, MCPASTVerify, MCPA11y, MCPStyles, MCPScreenshotUnsupported, MCPEmulate, VetGlobalSignal, VetEffectSSR,
 		ConcPanic, ConcLeak, RuntimeExit,
 		ReplayDecode,
 		ContentFrontmatter,
@@ -32,6 +33,11 @@ func allDeclaredCodes() []Code {
 		WorkersUnsupported,
 		WorkersInvalidURL,
 		WorkersError,
+		CDPConnect, CDPTimeout, CDPClosed, CDPProtocol, CDPTooLarge, CDPUnsupported,
+		BrowserNotFound, BrowserLaunch, BrowserLimit, BrowserConnectTimeout, BrowserUnknown, BrowserNotManaged, BrowserCleanup,
+		TelemetryWaitTimeout, TelemetryWaitInvalid, TelemetrySelectorNotFound,
+		NetFaultInvalid, NetFaultNoSocket, PerfRecord,
+		DebugDlvMissing, DebugStart, DebugTarget, DebugLimit, DebugUnknown, DebugBreakpoint, DebugRunning, DebugExited, DebugTimeout, DebugRPC, DebugEvalRefused, DebugVSCode,
 	}
 }
 

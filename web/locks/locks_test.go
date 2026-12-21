@@ -187,6 +187,8 @@ func TestSharedConcurrentAndExclusiveBlocks(t *testing.T) {
 
 	// Wait until Query shows the writer pending.
 	deadline := time.Now().Add(2 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		snap, err := locks.Query(ctx)
 		if err != nil {
@@ -198,7 +200,7 @@ func TestSharedConcurrentAndExclusiveBlocks(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("expected %d held + 1 pending exclusive, got held=%+v pending=%+v", readers, snap.Held, snap.Pending)
 		}
-		time.Sleep(5 * time.Millisecond)
+		<-tick.C
 	}
 
 	select {
@@ -412,6 +414,8 @@ func TestWithManagerIsolation(t *testing.T) {
 func waitPending(t *testing.T, ctx context.Context, want int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		snap, err := locks.Query(ctx)
 		if err != nil {
@@ -423,6 +427,6 @@ func waitPending(t *testing.T, ctx context.Context, want int) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %d pending locks, got %+v", want, snap.Pending)
 		}
-		time.Sleep(5 * time.Millisecond)
+		<-tick.C
 	}
 }

@@ -289,9 +289,12 @@ func (c *compNode) releaseDisposed() {
 	}
 	c.runFn = nil
 	c.owner = nil
+	if devhook.Enabled {
+		forgetMemoDev(c.memo)
+	}
 	c.memo = nil
 	c.inlineTrack = Track{}
-	setCompDevKey(c, "")
+	resetCompDev(c)
 }
 
 func markDirtyLocked(rt *Runtime, c *compNode, target compState) {
@@ -835,6 +838,9 @@ func newMemo[T any](ctx context.Context, eq func(a, b T) bool, builtinEq bool, f
 		eq:        eq,
 		builtinEq: builtinEq,
 		fn:        fn,
+	}
+	if devhook.Enabled {
+		setMemoDevPeek(core, func() any { return m.Peek() })
 	}
 	var c *compNode
 	if rt != nil {

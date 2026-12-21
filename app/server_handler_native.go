@@ -14,6 +14,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/flags"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/internal/peerctx"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
 )
@@ -132,6 +133,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		}
 	}
 
+	a.builds.set(cfg.rolling.buildVersion, cfg.rolling.toleratedBuilds)
 	effectiveBuild := cfg.rolling.buildVersion
 	if effectiveBuild == "" {
 		effectiveBuild = assets.buildHash
@@ -146,6 +148,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		}
 		if len(cfg.trustedOrigins) > 0 {
 			rpcOpts = append(rpcOpts, rpc.WithTrustedOrigins(cfg.trustedOrigins...))
+		}
+		if cfg.resolvedPeer {
+			rpcOpts = append(rpcOpts, rpc.WithResolvedPeer())
 		}
 		if cfg.logger != nil {
 			rpcOpts = append(rpcOpts, rpc.WithErrorLogger(func(reqID string, err error) {
@@ -167,6 +172,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 
 	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
+		if cfg.resolvedPeer {
+			r = r.WithContext(peerctx.WithSSRLookup(r.Context()))
+		}
 
 		if cfg.rolling.buildVersion != "" {
 			w.Header().Set(headerFWBuild, cfg.rolling.buildVersion)
@@ -323,6 +331,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if res.shell {
+				w.Header().Set("Cache-Control", "no-store")
+			}
 			w.WriteHeader(res.Status)
 			_, writeErr := w.Write([]byte(res.HTML))
 			if cfg.observer != nil {
@@ -412,8 +423,8 @@ func applySecurityHeaders(h http.Header, nonce string, coi bool, coep COEPMode) 
 
 // writeSSROverload answers an SSR admission rejection with a bounded 503 and
 // Retry-After, and reports whether err was such a rejection. The body is fixed
-// text so limiter details never leak to clients. No data-free shell fallback
-// is offered: the route outcome (guards, loaders) is unknown at rejection time.
+// text so limiter details never leak to clients. A data-free shell fallback is
+// offered only through WithSSRShellFallback, handled before this runs.
 func writeSSROverload(w http.ResponseWriter, err error) bool {
 	var oe *ssrOverloadError
 	if !errors.As(err, &oe) {

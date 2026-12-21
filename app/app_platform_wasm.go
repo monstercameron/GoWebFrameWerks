@@ -25,6 +25,7 @@ type App struct {
 	ssrAdmission  SSRAdmission
 	ssrDeadline   time.Duration
 	ssrObserver   func(SSRAdmissionEvent)
+	ssrShell      *ssrShellFallback
 	parallel      ParallelRunner
 	portalSlots   []string
 	globalCSS     []css.GlobalRule

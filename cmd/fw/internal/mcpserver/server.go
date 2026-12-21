@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/delve"
 )
 
 // Options configures `fw mcp` and the embedded `/_fw/mcp` handler.
@@ -27,6 +28,9 @@ type Options struct {
 	MCPToken   string
 	Runtime    RuntimeHub
 	OnMutate   func()
+	// Debug configures the debug sessions of the fw_debug_* tools. Production
+	// leaves it empty; tests point Dlv at a fake.
+	Debug delve.ManagerOptions
 }
 
 type toolHandler func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError)
@@ -66,6 +70,7 @@ type Server struct {
 	notifyOut   func(method string, params any)
 	subscribers map[string]bool
 	sse         *SSEBroker
+	debug       debugState
 }
 
 // New constructs a configured MCP Server.
@@ -96,6 +101,17 @@ func New(opts Options) *Server {
 	s.registerReplayTools()
 	s.registerHeadlessTools()
 	s.registerAgentObserveTools()
+	s.registerBrowserTools()
+	s.registerEmulationTools()
+	s.registerDebugTools()
+	s.registerAgentDebugTools()
+	s.registerAgentTelemetryTools()
+	s.registerNetFaultTools()
+	s.registerPerfTools()
+	s.registerComponentTools()
+	s.registerA11yTools()
+	s.registerStylesTools()
+	s.registerBrowserStateTools()
 	s.registerAgentDXTools()
 	s.registerSkillTools()
 	return s
@@ -122,6 +138,13 @@ func RunStdio(ctx context.Context, opts Options) error {
 // ServeStdio runs the newline-delimited JSON-RPC 2.0 loop on opts.In / opts.Out.
 // Single-client stdio mode auto-acquires a session write lease and releases it on exit.
 func (s *Server) ServeStdio(ctx context.Context) error {
+	// ctx may already be cancelled when the loop returns, so the sessions are
+	// stopped with a context of their own.
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		s.Close(stopCtx)
+	}()
 	if s.opts.Runtime == nil && s.opts.ProjectDir != "" {
 		s.opts.Runtime = NewRemoteHub(s.opts.ProjectDir)
 	}

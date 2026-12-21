@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/peerctx"
 )
 
 type peerContextKey struct{}
@@ -75,7 +76,9 @@ func ResolvePeer(trustedCIDRs ...string) func(http.Handler) http.Handler {
 				http.Error(w, msg, http.StatusBadRequest)
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), peerContextKey{}, peer)))
+			ctx := context.WithValue(r.Context(), peerContextKey{}, peer)
+			ctx = peerctx.With(ctx, peerctx.Peer{Host: peer.Host, Scheme: peer.Scheme, Client: peer.Client})
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }

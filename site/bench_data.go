@@ -27,91 +27,91 @@ type simdBenchRow struct {
 // benchBuild is the framework build the figures below were measured on.
 // scripts/ci freshness reads it and fails when it is older than the previous
 // minor release, so the benchmarks page cannot quietly go stale.
-const benchBuild = "1.17.0"
+const benchBuild = "1.18.0"
 
 // benchRun describes the recorded run shown on the benchmarks page.
-const benchRun = "GitHub Actions Bench vs React run 50714406071 measured build " + benchBuild + " (6e58023) on Linux on 21 December 2026. Five runs used five warm-ups and 15 measured iterations; all 23 DOM checks matched. Performance targets were not met (allPassed=false)."
+const benchRun = "GitHub Actions run 50722178590 measured build " + benchBuild + " (cf1748b) on Linux on 21 December 2026. Each of five runs used five warm-ups and 15 measured iterations. All 23 DOM checks matched. The run missed performance targets, and its regression check flagged krause-swap-rows at +16% against a 48% spread between runs."
 
 // benchResults holds all 23 scenarios from bench/vs-react/results-compare.json
-// (multi-run.mjs --runs=5, 2026-12-20T23:29Z, commit 97ede8aaef86,
-// fwWasmSha256 08d3ecd3ccaa, 4,863,350 bytes, 23/23 DOM parity, no sanity warnings). Mount
+// (multi-run.mjs --runs=5, 2026-12-21T03:41Z, commit cf1748b58672,
+// fwWasmSha256 1a8203509147, 4,870,399 bytes, 23/23 DOM parity, no sanity warnings). Mount
 // scenarios lead, per AGENTS.md §3.4.
 var benchResults = []benchRow{
 	{
 		ID: "krause-create-1k", Label: "Create 1,000 rows", Category: "krause", IsMountSubset: true,
-		VanillaMs: 41.5, ReactMs: 49.9, FWMs: 47.9, FWP95Ms: 87.4, SpeedupVsR: 1.038, DomNodes: 8002,
+		VanillaMs: 36.1, ReactMs: 42.3, FWMs: 43.0, FWP95Ms: 71.7, SpeedupVsR: 0.976, DomNodes: 8002,
 	},
 	{
 		ID: "krause-replace-1k", Label: "Replace 1,000 rows", Category: "krause", IsMountSubset: true,
-		VanillaMs: 34.2, ReactMs: 49.3, FWMs: 39.3, FWP95Ms: 45.9, SpeedupVsR: 1.245, DomNodes: 8002,
+		VanillaMs: 29.0, ReactMs: 42.4, FWMs: 34.9, FWP95Ms: 50.2, SpeedupVsR: 1.223, DomNodes: 8002,
 	},
 	{
 		ID: "core-list-render", Label: "Render a 200-row list", Category: "mount", IsMountSubset: true,
-		VanillaMs: 3.0, ReactMs: 4.2, FWMs: 4.5, FWP95Ms: 5.9, SpeedupVsR: 0.933, DomNodes: 601,
+		VanillaMs: 2.5, ReactMs: 3.5, FWMs: 3.8, FWP95Ms: 4.6, SpeedupVsR: 0.897, DomNodes: 601,
 	},
 	{
 		ID: "deep-render", Label: "Render a 255-node deep tree", Category: "mount", IsMountSubset: true,
-		VanillaMs: 2.8, ReactMs: 3.8, FWMs: 3.6, FWP95Ms: 3.8, SpeedupVsR: 1.028, DomNodes: 511,
+		VanillaMs: 2.4, ReactMs: 3.4, FWMs: 3.3, FWP95Ms: 3.6, SpeedupVsR: 1.000, DomNodes: 511,
 	},
 	{
 		ID: "content-render", Label: "Render a 60-card grid", Category: "mount", IsMountSubset: true,
-		VanillaMs: 3.9, ReactMs: 5.1, FWMs: 5.1, FWP95Ms: 7.4, SpeedupVsR: 0.981, DomNodes: 601,
+		VanillaMs: 3.3, ReactMs: 4.3, FWMs: 4.4, FWP95Ms: 6.8, SpeedupVsR: 0.956, DomNodes: 601,
 	},
 	{
 		ID: "core-append", Label: "Append 100 rows", Category: "mount", IsMountSubset: true,
-		VanillaMs: 1.4, ReactMs: 2.8, FWMs: 2.3, FWP95Ms: 3.0, SpeedupVsR: 1.217, DomNodes: 901,
+		VanillaMs: 1.2, ReactMs: 2.3, FWMs: 1.9, FWP95Ms: 2.3, SpeedupVsR: 1.158, DomNodes: 901,
 	},
 	{
 		ID: "primitive-append", Label: "Append 50 rows, primitive", Category: "primitive", IsMountSubset: true,
-		VanillaMs: 0.8, ReactMs: 2.2, FWMs: 1.7, FWP95Ms: 2.7, SpeedupVsR: 1.176, DomNodes: 751,
+		VanillaMs: 0.7, ReactMs: 1.7, FWMs: 1.5, FWP95Ms: 2.2, SpeedupVsR: 1.067, DomNodes: 751,
 	},
 	{
 		ID: "krause-swap-rows", Label: "Swap 2 rows in 1,000", Category: "krause",
-		VanillaMs: 2.7, ReactMs: 40.5, FWMs: 3.0, FWP95Ms: 3.2, SpeedupVsR: 13.500, DomNodes: 8002,
+		VanillaMs: 2.2, ReactMs: 35.8, FWMs: 2.8, FWP95Ms: 3.3, SpeedupVsR: 12.448, DomNodes: 8002,
 	},
 	{
 		ID: "krause-clear-1k", Label: "Clear 1,000 rows", Category: "krause",
-		VanillaMs: 2.9, ReactMs: 11.9, FWMs: 3.6, FWP95Ms: 6.4, SpeedupVsR: 3.333, DomNodes: 2,
+		VanillaMs: 2.4, ReactMs: 11.3, FWMs: 3.1, FWP95Ms: 6.3, SpeedupVsR: 3.710, DomNodes: 2,
 	},
 	{
 		ID: "krause-remove-row", Label: "Remove 1 row from 1,000", Category: "krause",
-		VanillaMs: 2.5, ReactMs: 6.8, FWMs: 2.9, FWP95Ms: 3.1, SpeedupVsR: 2.258, DomNodes: 7994,
+		VanillaMs: 2.1, ReactMs: 6.8, FWMs: 2.9, FWP95Ms: 3.4, SpeedupVsR: 2.345, DomNodes: 7994,
 	},
 	{
 		ID: "krause-update-10th", Label: "Update every 10th row in 1,000", Category: "krause",
-		VanillaMs: 12.6, ReactMs: 20.9, FWMs: 11.4, FWP95Ms: 15.6, SpeedupVsR: 1.833, DomNodes: 8002,
+		VanillaMs: 11.3, ReactMs: 21.7, FWMs: 12.5, FWP95Ms: 15.1, SpeedupVsR: 1.740, DomNodes: 8002,
 	},
 	{
 		ID: "krause-select-row", Label: "Select a row in 1,000", Category: "krause",
-		VanillaMs: 12.0, ReactMs: 20.4, FWMs: 11.5, FWP95Ms: 13.0, SpeedupVsR: 1.754, DomNodes: 8002,
+		VanillaMs: 11.5, ReactMs: 20.8, FWMs: 12.3, FWP95Ms: 14.4, SpeedupVsR: 1.691, DomNodes: 8002,
 	},
 	{
 		ID: "deep-update", Label: "Update one leaf of a deep tree", Category: "update",
-		VanillaMs: 0.1, ReactMs: 1.0, FWMs: 0.1, FWP95Ms: 0.3, SpeedupVsR: 9.000, DomNodes: 511,
+		VanillaMs: 0.0, ReactMs: 0.7, FWMs: 0.1, FWP95Ms: 0.3, SpeedupVsR: 7.000, DomNodes: 511,
 	},
 	{
 		ID: "enterprise-subtree-update", Label: "Update one metric in a subtree", Category: "update",
-		VanillaMs: 0.1, ReactMs: 0.8, FWMs: 0.2, FWP95Ms: 0.2, SpeedupVsR: 4.000, DomNodes: 497,
+		VanillaMs: 0.1, ReactMs: 0.6, FWMs: 0.2, FWP95Ms: 0.2, SpeedupVsR: 3.000, DomNodes: 497,
 	},
 	{
 		ID: "deep-refresh", Label: "Refresh a deep tree, no changes", Category: "update",
-		VanillaMs: 0.0, ReactMs: 0.5, FWMs: 0.1, FWP95Ms: 0.2, SpeedupVsR: 5.000, DomNodes: 511,
+		VanillaMs: 0.0, ReactMs: 0.4, FWMs: 0.1, FWP95Ms: 0.2, SpeedupVsR: 4.000, DomNodes: 511,
 	},
 	{
 		ID: "core-filter", Label: "Filter 200 rows to 66", Category: "update",
-		VanillaMs: 0.2, ReactMs: 2.2, FWMs: 0.6, FWP95Ms: 0.7, SpeedupVsR: 3.667, DomNodes: 199,
+		VanillaMs: 0.2, ReactMs: 1.7, FWMs: 0.5, FWP95Ms: 0.6, SpeedupVsR: 4.000, DomNodes: 199,
 	},
 	{
 		ID: "content-update", Label: "Update 60 card statuses", Category: "update",
-		VanillaMs: 1.1, ReactMs: 3.9, FWMs: 1.3, FWP95Ms: 1.6, SpeedupVsR: 3.000, DomNodes: 601,
+		VanillaMs: 0.9, ReactMs: 3.2, FWMs: 1.1, FWP95Ms: 1.3, SpeedupVsR: 2.909, DomNodes: 601,
 	},
 	{
 		ID: "core-update", Label: "Update 50 of 200 rows", Category: "update",
-		VanillaMs: 0.6, ReactMs: 2.1, FWMs: 0.8, FWP95Ms: 1.0, SpeedupVsR: 2.625, DomNodes: 601,
+		VanillaMs: 0.5, ReactMs: 1.6, FWMs: 0.7, FWP95Ms: 0.8, SpeedupVsR: 2.429, DomNodes: 601,
 	},
 	{
 		ID: "core-stress-update", Label: "Update 100 of 200 rows", Category: "update",
-		VanillaMs: 1.1, ReactMs: 3.0, FWMs: 1.4, FWP95Ms: 1.7, SpeedupVsR: 2.143, DomNodes: 601,
+		VanillaMs: 0.9, ReactMs: 2.3, FWMs: 1.2, FWP95Ms: 1.6, SpeedupVsR: 2.000, DomNodes: 601,
 	},
 	{
 		ID: "core-refresh", Label: "Refresh a list, no changes", Category: "update",
@@ -119,15 +119,15 @@ var benchResults = []benchRow{
 	},
 	{
 		ID: "primitive-remove", Label: "Remove 50 rows, primitive", Category: "primitive",
-		VanillaMs: 0.2, ReactMs: 1.3, FWMs: 0.4, FWP95Ms: 0.5, SpeedupVsR: 3.250, DomNodes: 451,
+		VanillaMs: 0.2, ReactMs: 1.0, FWMs: 0.3, FWP95Ms: 0.4, SpeedupVsR: 3.333, DomNodes: 451,
 	},
 	{
 		ID: "primitive-attribute-update", Label: "Update 100 attributes", Category: "primitive",
-		VanillaMs: 0.4, ReactMs: 2.0, FWMs: 0.7, FWP95Ms: 1.1, SpeedupVsR: 3.000, DomNodes: 601,
+		VanillaMs: 0.3, ReactMs: 1.6, FWMs: 0.6, FWP95Ms: 0.8, SpeedupVsR: 2.667, DomNodes: 601,
 	},
 	{
 		ID: "primitive-text-update", Label: "Update 200 text nodes", Category: "primitive",
-		VanillaMs: 1.3, ReactMs: 3.1, FWMs: 1.4, FWP95Ms: 2.2, SpeedupVsR: 2.214, DomNodes: 601,
+		VanillaMs: 1.3, ReactMs: 2.8, FWMs: 1.2, FWP95Ms: 1.6, SpeedupVsR: 2.333, DomNodes: 601,
 	},
 }
 

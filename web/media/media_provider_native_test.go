@@ -117,10 +117,8 @@ func (r *mockRecorderBackend) Stop() error {
 		}
 	}
 	if async {
-		go func() {
-			time.Sleep(15 * time.Millisecond)
-			finish()
-		}()
+		// Model the browser reporting the stop after a short real delay.
+		time.AfterFunc(15*time.Millisecond, finish)
 	} else {
 		finish()
 	}
@@ -321,14 +319,20 @@ func (p *mockProvider) SetPlaybackState(state media.MediaPlaybackState) {
 
 func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, msg string) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		if cond() {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-deadline.C:
+			t.Fatal(msg)
+		case <-tick.C:
+		}
 	}
-	t.Fatal(msg)
 }
 
 // --- Deliverable 1: UserMedia Tests ---

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.18.0",
+  "currentVersion": "1.19.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -4122,6 +4122,469 @@
       "version": "1.17.1",
       "date": "2026-12-20",
       "summary": "stream tests that no longer race under the Linux race detector, so the fw binaries publish again",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.18.0",
+      "date": "2026-12-20",
+      "summary": "debugging and testing that agents can drive through fw dev and fw mcp, and working cross-tab cache invalidation in rpc",
+      "added": [
+        {
+          "package": "devtools",
+          "symbol": "Break",
+          "kind": "func",
+          "summary": "Record a pause snapshot at a point in Go code."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Probe",
+          "kind": "func",
+          "summary": "Record a logpoint without pausing."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Str",
+          "kind": "func",
+          "summary": "Capture a string field."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Int",
+          "kind": "func",
+          "summary": "Capture an int field."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Float",
+          "kind": "func",
+          "summary": "Capture a float64 field."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Bool",
+          "kind": "func",
+          "summary": "Capture a bool field."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Any",
+          "kind": "func",
+          "summary": "Capture any other field value."
+        },
+        {
+          "package": "devtools",
+          "symbol": "ConfigureBreak",
+          "kind": "func",
+          "summary": "Switch one break label between off, record and pause."
+        },
+        {
+          "package": "devtools",
+          "symbol": "BreakPoints",
+          "kind": "func",
+          "summary": "List break labels with their modes and hit counts."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Breaks",
+          "kind": "func",
+          "summary": "List recorded pause snapshots."
+        },
+        {
+          "package": "devtools",
+          "symbol": "ResetBreaks",
+          "kind": "func",
+          "summary": "Clear snapshots and break settings."
+        },
+        {
+          "package": "devtools",
+          "symbol": "EnableProbes",
+          "kind": "func",
+          "summary": "Turn on the probes that match a pattern."
+        },
+        {
+          "package": "devtools",
+          "symbol": "DisableProbes",
+          "kind": "func",
+          "summary": "Turn off a probe pattern."
+        },
+        {
+          "package": "devtools",
+          "symbol": "ProbePatterns",
+          "kind": "func",
+          "summary": "List the enabled probe patterns."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Probes",
+          "kind": "func",
+          "summary": "Read probe records."
+        },
+        {
+          "package": "devtools",
+          "symbol": "ResetProbes",
+          "kind": "func",
+          "summary": "Clear probe patterns and records."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Stacks",
+          "kind": "func",
+          "summary": "Dump the goroutine stacks."
+        },
+        {
+          "package": "devtools",
+          "symbol": "BreakConfig",
+          "kind": "type",
+          "summary": "Settings of one break label."
+        },
+        {
+          "package": "devtools",
+          "symbol": "BreakMode",
+          "kind": "type",
+          "summary": "Off, record or pause."
+        },
+        {
+          "package": "devtools",
+          "symbol": "BreakPoint",
+          "kind": "type",
+          "summary": "A break label with its mode and hit count."
+        },
+        {
+          "package": "devtools",
+          "symbol": "BreakSnapshot",
+          "kind": "type",
+          "summary": "What one Break call recorded."
+        },
+        {
+          "package": "devtools",
+          "symbol": "Field",
+          "kind": "type",
+          "summary": "A named value captured by Break or Probe."
+        },
+        {
+          "package": "devtools",
+          "symbol": "FieldValue",
+          "kind": "type",
+          "summary": "A formatted, redacted field."
+        },
+        {
+          "package": "devtools",
+          "symbol": "GoroutineStack",
+          "kind": "type",
+          "summary": "The frames of one goroutine."
+        },
+        {
+          "package": "devtools",
+          "symbol": "OwnerRef",
+          "kind": "type",
+          "summary": "One owner in a snapshot's owner chain."
+        },
+        {
+          "package": "devtools",
+          "symbol": "ProbeRecord",
+          "kind": "type",
+          "summary": "What one Probe call recorded."
+        },
+        {
+          "package": "devtools",
+          "symbol": "StackDump",
+          "kind": "type",
+          "summary": "Goroutine stacks as text and frames."
+        },
+        {
+          "package": "devtools",
+          "symbol": "StackFrame",
+          "kind": "type",
+          "summary": "One frame with its function, file and line."
+        },
+        {
+          "package": "fwlog",
+          "symbol": "RedactValue",
+          "kind": "func",
+          "summary": "Apply the log redaction rules to one key and value."
+        },
+        {
+          "package": "rx",
+          "symbol": "DevName",
+          "kind": "func",
+          "summary": "Name a component for the debugging tools."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw browser",
+          "kind": "command",
+          "summary": "Open, close and list managed headless browsers."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw dev --browser",
+          "kind": "command",
+          "summary": "Open a managed browser when the dev server starts."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw debug test",
+          "kind": "command",
+          "summary": "Step through a test with Delve."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw debug replay",
+          "kind": "command",
+          "summary": "Step through a recorded session with Delve."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_browser_open",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_browser_close",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_browser_list",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_console",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_network",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_wait_for",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_screenshot",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_breaks",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_break_config",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_probes",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_stack",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_debug_start",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_debug_break",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_debug_clear",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_debug_continue",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_debug_step",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_debug_state",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_debug_eval",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_debug_stop",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_debug_list",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_component_tree",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_component",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_highlight",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_a11y_audit",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_emulate",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_matrix",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_styles",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_css_coverage",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_trace",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_cpu_profile",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_metrics",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_net_fault",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_offline",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_targets",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_storage",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_permissions",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw_webauthn",
+          "kind": "command",
+          "summary": "New fw mcp tool."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "cmd/fw",
+          "topic": "Signal redaction",
+          "hint": "Signal values returned by fw mcp are redacted."
+        },
+        {
+          "package": "cmd/fw",
+          "topic": "No rebuild after driving",
+          "hint": "fw_drive, fw_signal_set, fw_navigate and fw_reload no longer rebuild the app afterwards."
+        },
+        {
+          "package": "rpc",
+          "topic": "Cross-tab invalidation",
+          "hint": "Invalidations now reach other tabs; remove manual workarounds."
+        }
+      ]
+    },
+    {
+      "version": "1.19.0",
+      "date": "2026-12-20",
+      "summary": "debugging and testing that agents drive through fw dev and fw mcp, build retirement from the app's version, an SSR shell fallback, resolved-peer checks behind trusted proxies, and range sliders checked in three engines",
       "added": [],
       "deprecated": [],
       "renamed": [],

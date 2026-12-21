@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,13 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
 
 // ErrMissingDependency indicates a required external runtime dependency (such as
@@ -516,81 +518,11 @@ export default {
 `
 }
 
-// FindChromiumBinary locates a local Chromium, Chrome, or Edge executable.
-// Returns an empty string if none is found.
+// FindChromiumBinary locates a local Chromium, Chrome, or Edge executable and
+// returns an empty string if none is found. Discovery is shared with the
+// managed browsers (cdp.FindBrowser); FW_CHROME and CHROME_BIN override it.
 func FindChromiumBinary() string {
-	if envBin := strings.TrimSpace(os.Getenv("CHROME_BIN")); envBin != "" {
-		if info, err := os.Stat(envBin); err == nil && !info.IsDir() {
-			return envBin
-		}
-	}
-
-	for _, name := range []string{"chromium", "chromium-browser", "google-chrome", "chrome", "msedge"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p
-		}
-	}
-
-	// Playwright browser cache directories across Windows/Linux/macOS.
-	var roots []string
-	if la := os.Getenv("LOCALAPPDATA"); la != "" {
-		roots = append(roots, filepath.Join(la, "ms-playwright"))
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		roots = append(
-			roots,
-			filepath.Join(home, ".cache", "ms-playwright"),
-			filepath.Join(home, "Library", "Caches", "ms-playwright"),
-		)
-	}
-	playwrightGlobs := []string{
-		filepath.Join("chromium-*", "chrome-*", "chrome.exe"),
-		filepath.Join("chromium-*", "chrome-*", "chrome"),
-		filepath.Join("chromium-*", "chrome-mac*", "Chromium.app", "Contents", "MacOS", "Chromium"),
-		filepath.Join("chromium_headless_shell-*", "chrome-headless-shell-*", "chrome-headless-shell.exe"),
-		filepath.Join("chromium_headless_shell-*", "chrome-headless-shell-*", "chrome-headless-shell"),
-	}
-	for _, root := range roots {
-		for _, pattern := range playwrightGlobs {
-			matches, _ := filepath.Glob(filepath.Join(root, pattern))
-			sort.Sort(sort.Reverse(sort.StringSlice(matches)))
-			for _, m := range matches {
-				if info, err := os.Stat(m); err == nil && !info.IsDir() {
-					return m
-				}
-			}
-		}
-	}
-
-	var osCandidates []string
-	switch runtime.GOOS {
-	case "windows":
-		osCandidates = []string{
-			`C:\Program Files\Google\Chrome\Application\chrome.exe`,
-			`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`,
-			`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
-			`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
-		}
-	case "darwin":
-		osCandidates = []string{
-			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-			"/Applications/Chromium.app/Contents/MacOS/Chromium",
-			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-		}
-	default:
-		osCandidates = []string{
-			"/usr/bin/chromium",
-			"/usr/bin/chromium-browser",
-			"/usr/bin/google-chrome",
-			"/usr/bin/microsoft-edge",
-		}
-	}
-	for _, p := range osCandidates {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return p
-		}
-	}
-	return ""
+	return cdp.FindBrowser()
 }
 
 // RunBrowserTests executes user `.mjs` browser test scripts (defaulting to
@@ -716,7 +648,16 @@ if (typeof globalThis.collectMetrics === "undefined") globalThis.collectMetrics 
 		cmd := exec.CommandContext(runCtx, nodeBin, "--import", preloadURL, script)
 		cmd.Dir = projectDir
 		cmd.Env = baseEnv
-		out, runErr := cmd.CombinedOutput()
+		var output bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &output, &output
+		// A process the script leaves behind must not keep the output open;
+		// proctree.Run kills it.
+		cmd.WaitDelay = browserScriptWaitDelay
+		runErr := proctree.Run(cmd)
+		if errors.Is(runErr, exec.ErrWaitDelay) {
+			runErr = nil // the script itself succeeded
+		}
+		out := output.Bytes()
 		timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 		cancel()
 
@@ -761,6 +702,10 @@ if (typeof globalThis.collectMetrics === "undefined") globalThis.collectMetrics 
 		Diagnostics: diags,
 	}
 }
+
+// browserScriptWaitDelay is how long the output of a finished browser test
+// script may stay open.
+const browserScriptWaitDelay = 10 * time.Second
 
 func discoverBrowserTestScripts(projectDir, explicitScript string) (scripts []string, skipNote string, err error) {
 	if strings.TrimSpace(explicitScript) != "" {

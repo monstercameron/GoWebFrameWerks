@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +56,15 @@ type Options struct {
 	// Preview pages are plain HTTP on a LAN address, so browsers treat them as
 	// insecure contexts: service workers and crypto.subtle are unavailable.
 	PreviewAddr string
+
+	// OpenBrowser starts one managed headless browser on the app once the
+	// server is listening (fw dev --browser). A failure is reported as a
+	// "browser-error" event and does not stop the server.
+	OpenBrowser bool
+	// BrowserExecutable overrides browser discovery; empty means FW_CHROME or the usual locations.
+	BrowserExecutable string
+	// BrowserProfileRoot holds managed browsers' temporary profiles; empty means <temp dir>/fw-browsers.
+	BrowserProfileRoot string
 }
 
 // Server is the in-process GoWebFrameWerks dev server.
@@ -65,6 +75,7 @@ type Server struct {
 	hub          *AgentHub
 	mcpSrv       *mcpserver.Server
 	watcher      *watchCoordinator
+	browsers     *BrowserManager
 	upstream     *upstreamManager
 	mux          *http.ServeMux
 
@@ -141,9 +152,31 @@ func New(opts Options) (*Server, error) {
 		},
 	})
 
+	s.browsers = NewBrowserManager(BrowserManagerOptions{
+		Hub:         hub,
+		BaseURL:     s.baseURL,
+		Max:         opts.Config.Dev.MaxBrowsers,
+		Executable:  opts.BrowserExecutable,
+		ProfileRoot: opts.BrowserProfileRoot,
+		ArtifactDir: filepath.Join(opts.ProjectDir, ".fw", "matrix"),
+		OnEvent:     s.emitEvent,
+	})
+	hub.browsers = s.browsers
+	hub.projectDir = opts.ProjectDir
+
 	s.registerRoutes()
 	return s, nil
 }
+
+// baseURL returns the dev server's origin as listening (or configured, before Start).
+func (s *Server) baseURL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return "http://" + s.addr
+}
+
+// Browsers returns the manager of the headless browsers this server owns.
+func (s *Server) Browsers() *BrowserManager { return s.browsers }
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/_fw/dev/client.js", func(w http.ResponseWriter, r *http.Request) {
@@ -423,8 +456,10 @@ func (s *Server) Start(ctx context.Context) error {
 	port := s.port
 	if tcpAddr != nil {
 		port = tcpAddr.Port
+		s.mu.Lock()
 		s.addr = ln.Addr().String()
 		s.port = port
+		s.mu.Unlock()
 	}
 	s.hub.mu.Lock()
 	s.hub.addr = s.addr
@@ -435,6 +470,13 @@ func (s *Server) Start(ctx context.Context) error {
 	if err != nil {
 		_ = ln.Close()
 		return err
+	}
+
+	s.browsers.reopen()
+	// A crashed earlier run may have left a browser or its profile behind; only
+	// profiles whose lock names a dead owner are touched.
+	if n := s.browsers.CleanStale(); n > 0 {
+		s.emitEvent(Event{Type: "browser-cleanup", Message: fmt.Sprintf("removed %d stale browser profile(s)", n)})
 	}
 
 	if err := writeDevJSON(s.opts.ProjectDir, DevRuntimeInfo{
@@ -507,23 +549,52 @@ func (s *Server) Start(ctx context.Context) error {
 		srvErr <- err
 	}()
 
+	var openWG sync.WaitGroup
+	if s.opts.OpenBrowser {
+		openWG.Add(1)
+		go func() {
+			defer openWG.Done()
+			info, err := s.browsers.Open(ctx, mcpserver.BrowserOpenRequest{})
+			if err != nil {
+				s.emitEvent(Event{Type: "browser-error", Message: err.Error()})
+				return
+			}
+			s.emitEvent(Event{Type: "browser-ready", Message: info.SessionID})
+		}()
+	}
+
 	select {
 	case <-ctx.Done():
 		cancelWatch()
 		_ = s.Close()
+		openWG.Wait()
 		<-watchDone
 		return <-srvErr
 	case err := <-srvErr:
 		cancelWatch()
 		_ = s.Close()
+		openWG.Wait()
 		<-watchDone
 		return err
 	}
 }
 
-// Close shuts down the HTTP server, cancels any active builds, stops any
-// supervised upstream server, and unlinks .fw/dev.json and .fw/dev.lock.
+// Close stops the managed browsers, shuts down the HTTP server, cancels any
+// active builds, stops any supervised upstream server, and unlinks .fw/dev.json and .fw/dev.lock.
 func (s *Server) Close() error {
+	// Browsers first: their pages hold agent sockets that the HTTP shutdown waits on.
+	if s.browsers != nil {
+		// The rest of the shutdown goes on; what a browser left behind is reported.
+		if err := s.browsers.CloseAll(); err != nil {
+			s.emitEvent(Event{Type: "browser-error", Message: err.Error()})
+		}
+	}
+	// Debug sessions (fw_debug_*) are dlv processes this server owns.
+	if s.mcpSrv != nil {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		s.mcpSrv.Close(stopCtx)
+		cancel()
+	}
 	s.CancelBuild()
 	if s.watcher != nil {
 		s.watcher.Wait()

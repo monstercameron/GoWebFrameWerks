@@ -1,0 +1,57 @@
+name: Browser CSS (Chromium, Firefox, WebKit)
+
+# Issue #62: checks that the css range pseudo-element helpers (RangeThumbWebKit,
+# RangeTrackWebKit, RangeThumbGecko, RangeTrackGecko, RangeProgressGecko) style
+# an <input type=range> in each engine. Start it by hand with:
+#   gh workflow run browser-css-cross.yml --ref <branch>
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "css/**"
+      - "tests/css-range/**"
+      - ".github/workflows/browser-css-cross.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  range-pseudo:
+    name: Range pseudo-elements (${{ matrix.browser }})
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install Playwright and ${{ matrix.browser }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@latest
+          npx playwright install --with-deps ${{ matrix.browser }}
+          echo "PLAYWRIGHT_DIR=$RUNNER_TEMP/pw" >> "$GITHUB_ENV"
+
+      - name: Check range pseudo-elements in ${{ matrix.browser }}
+        run: node tests/css-range/range.mjs --browser=${{ matrix.browser }}

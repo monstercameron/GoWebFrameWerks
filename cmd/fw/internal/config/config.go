@@ -56,6 +56,9 @@ type DevConfig struct {
 	HotReload     bool   `json:"hotReload"`
 	MCP           bool   `json:"mcp"`
 	StateSnapshot bool   `json:"stateSnapshot"`
+	// MaxBrowsers caps the headless browsers the dev server owns at once
+	// (fw_browser_open); 0 means the default of 4.
+	MaxBrowsers int `json:"maxBrowsers,omitempty"`
 }
 
 // BuildConfig configures Wasm compilation, optimization, and precompression.
@@ -456,6 +459,9 @@ func Validate(cfg Config) error {
 	}
 	if cfg.Dev.DebounceMs < 0 {
 		return fmt.Errorf("dev.debounceMs must be >= 0 (got %d)", cfg.Dev.DebounceMs)
+	}
+	if cfg.Dev.MaxBrowsers < 0 {
+		return fmt.Errorf("dev.maxBrowsers must be >= 0 (got %d)", cfg.Dev.MaxBrowsers)
 	}
 	if cfg.Security.MaxRPCBodyBytes < 0 {
 		return fmt.Errorf("security.maxRPCBodyBytes must be >= 0 (got %d)", cfg.Security.MaxRPCBodyBytes)

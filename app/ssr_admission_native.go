@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 )
 
@@ -27,7 +28,9 @@ type ssrRun struct {
 // beginSSRRoute applies the route deadline, waits for admission and returns the
 // context loaders must use. start is when the SSR render began, so queue time
 // counts against the deadline. On error the run is already finished.
-func (a *App) beginSSRRoute(ctx context.Context, pattern string, start time.Time, streamed bool) (context.Context, *ssrRun, error) {
+// A rejection is returned as *ssrOverloadError; its shell field says the
+// request may be answered with the data-free document shell.
+func (a *App) beginSSRRoute(ctx context.Context, r *http.Request, pattern string, start time.Time, streamed bool) (context.Context, *ssrRun, error) {
 	if a.ssrAdmission == nil && a.ssrDeadline <= 0 && a.ssrObserver == nil {
 		return ctx, nil, nil
 	}
@@ -54,12 +57,30 @@ func (a *App) beginSSRRoute(ctx context.Context, pattern string, start time.Time
 			if errors.Is(ctx.Err(), context.Canceled) {
 				run.outcome = SSRCancelled
 			}
+			shell := run.outcome == SSRRejected && a.ssrShellEligible(r, pattern)
+			if shell {
+				run.outcome = SSRShell
+			}
 			run.end()
-			return ctx, nil, err
+			return ctx, nil, &ssrOverloadError{cause: err, shell: shell}
 		}
 		run.release = release
 	}
 	return ctx, run, nil
+}
+
+// ssrShellEligible reports whether a rejected request may get the data-free
+// shell: the option is on, the method is a safe read and the route has not
+// opted out. Guards already ran, so redirects and denials never reach here.
+func (a *App) ssrShellEligible(r *http.Request, pattern string) bool {
+	if a.ssrShell == nil || r == nil {
+		return false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	_, skipped := a.ssrShell.skip[pattern]
+	return !skipped
 }
 
 // loaded records the loader and view duration measured from since.

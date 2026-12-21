@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/builder"
@@ -49,7 +48,7 @@ type Envelope struct {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
@@ -130,6 +129,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	switch cmdName {
 	case "serve", "migrate", "status":
 		return runWireCommand(ctx, cmdName, cmdArgs, jsonOut, configPath, stdout, stderr, emit)
+	case "debug":
+		return runDebugCommand(ctx, wd, cmdArgs, jsonOut, stdin, stdout, stderr, emit)
 	case "version":
 		if len(cmdArgs) != 0 {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "version takes no arguments"}}, nil)
@@ -168,6 +169,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 				status := "missing"
 				if d.Found {
 					status = d.Path
+				} else if d.Note != "" {
+					status = "missing (" + d.Note + ")"
 				}
 				fmt.Fprintf(stderr, "%-12s required=%-5v %s\n", d.Name, d.Required, status)
 			}
@@ -213,6 +216,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			return code
 		}
 		return emit(code, rep, rep.Diagnostics, nil)
+
+	case "browser":
+		return runBrowserCommand(ctx, wd, cmdArgs, jsonOut, stderr, emit)
 
 	case "soak":
 		opts, errMsg := parseSoakFlags(cmdArgs)
@@ -668,7 +674,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if errMsg != "" {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
-		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut, ProdParity: devOpts.prodParity, PreviewAddr: devOpts.previewAddr})
+		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut, ProdParity: devOpts.prodParity, PreviewAddr: devOpts.previewAddr, OpenBrowser: devOpts.browser})
 		if errors.Is(err, devserver.ErrPortOrLockConflict) {
 			return emit(exitConflict, nil, []diag.Diagnostic{{Code: "FW-DEV-CONFLICT", Severity: "error", Message: err.Error()}}, nil)
 		}
@@ -906,6 +912,7 @@ func parseWorkbenchFlags(args []string, wd string) (addr string, listOnly bool, 
 type devFlags struct {
 	prodParity  bool
 	previewAddr string
+	browser     bool
 }
 
 // parseDevFlags parses `fw dev` arguments: --prod-parity, and --preview <addr>
@@ -919,6 +926,8 @@ func parseDevFlags(args []string) (devFlags, string) {
 		switch {
 		case a == "--prod-parity":
 			f.prodParity = true
+		case a == "--browser":
+			f.browser = true
 		case a == "--preview":
 			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
 				return devFlags{}, "--preview needs an address, for example --preview 0.0.0.0:3001"
@@ -1655,7 +1664,7 @@ Usage:
 Commands:
   new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud|feed [--table=<name>] [--experimental] | new crud --table <name>)
   add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
-  build               Build client Wasm bundle (--profile release|dev|tinygo [--simd] [--experimental] [--islands] [--element <tag>])
+  build               Build client Wasm bundle (--profile release|dev|tinygo [--fast-no-dwarf] [--simd] [--experimental] [--islands] [--element <tag>]; --fast-no-dwarf adds -ldflags=-w to dev builds, which does not strip the Wasm name section)
   release             Build production Wasm + static server binary (--docker [--force] [--dual-simd] [--experimental])
   export              Export static/CDN bundle (--out <dir> --target <host> [--ppr])
   deploy              Deploy to fly, cloudflare, github-pages, k8s, or systemd (--target <host> [--app <name>] [--dry-run])
@@ -1680,7 +1689,9 @@ Commands:
   serve               Validate Wire settings and start an app (--wire <file> --app <absolute executable>)
   status              Read protected Wire status (--url <https-url> --app <application-id>)
   migrate             Plan or apply a reviewed Wire SQL history (plan|apply <file>)
-  dev                 Start in-process dev server ([--prod-parity] [--preview <addr>] for an opt-in LAN preview of app pages)
+  dev                 Start in-process dev server ([--prod-parity] [--preview <addr>] for an opt-in LAN preview of app pages, [--browser] to open a managed headless browser)
+  browser             Open, close or list the dev server's managed headless browsers (open [--url <path>] [--viewport <W>x<H>] | close <sessionId> | list)
+  debug               Step through a Go test or a .fwreplay.json recording in Delve (test <pkg> [-run <re>] | replay <file> --app-factory <expr>; [--break file:line] [--vscode] [--dry-run]; needs dlv)
   mcp                 Start stdio MCP server (hook)`)
 }
 

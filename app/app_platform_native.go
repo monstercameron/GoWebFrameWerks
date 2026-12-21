@@ -22,6 +22,7 @@ type App struct {
 	ssrAdmission  SSRAdmission
 	ssrDeadline   time.Duration
 	ssrObserver   func(SSRAdmissionEvent)
+	ssrShell      *ssrShellFallback
 	parallel      ParallelRunner
 	docFn         DocumentFunc
 	portalSlots   []string
@@ -39,6 +40,7 @@ type App struct {
 	setupFn       func(context.Context) context.Context
 	buildHash     string
 	telemetry     *telemetryConfig
+	builds        buildVersions
 }
 
 func (a *App) setDocFn(fn DocumentFunc) {

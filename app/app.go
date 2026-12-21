@@ -260,6 +260,10 @@ const (
 	// SSRRejected means admission failed and the request got a 503. A route
 	// deadline that expired while waiting is also reported as rejected.
 	SSRRejected SSRAdmissionOutcome = "rejected"
+	// SSRShell means admission failed (or the route deadline expired while
+	// queued) and WithSSRShellFallback answered with the data-free document
+	// shell instead of a 503.
+	SSRShell SSRAdmissionOutcome = "shell"
 	// SSRCancelled means the request context was cancelled while it waited.
 	SSRCancelled SSRAdmissionOutcome = "cancelled"
 )
@@ -290,6 +294,33 @@ type SSRAdmissionEvent struct {
 // deadline keeps it. Zero or negative d (the default) adds no deadline.
 func WithSSRDeadline(d time.Duration) Option {
 	return optionFunc(func(a *App) { a.ssrDeadline = d })
+}
+
+// ssrShellFallback is the WithSSRShellFallback configuration.
+type ssrShellFallback struct {
+	skip map[string]struct{}
+}
+
+// WithSSRShellFallback makes an SSR admission rejection (or a route deadline
+// that expires while the request is queued) for a GET or HEAD answer 200 with
+// the document shell instead of a 503. The shell is the client-render document
+// (assets, nonce, head defaults and a boot payload with no route data): the
+// framework runs no loader for it, and the client app boots, resolves the
+// route and loads its data itself. The response carries Cache-Control: no-store
+// so a degraded page is never cached, and WithSSRObserver reports SSRShell.
+//
+// Admission runs after route guards, so redirects, denied routes and 404s keep
+// their outcome. Other methods always get the 503. skipPatterns lists route
+// patterns (as given to router.Mux.Handle) that opt out and keep the 503. The
+// option is off by default.
+func WithSSRShellFallback(skipPatterns ...string) Option {
+	return optionFunc(func(a *App) {
+		cfg := &ssrShellFallback{skip: make(map[string]struct{}, len(skipPatterns))}
+		for _, p := range skipPatterns {
+			cfg.skip[p] = struct{}{}
+		}
+		a.ssrShell = cfg
+	})
 }
 
 // WithSSRObserver reports queue time, loader duration, first-byte time and the

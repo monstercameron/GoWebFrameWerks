@@ -72,3 +72,15 @@ func TestLinkWithActiveOptions(t *testing.T) {
 		})
 	}
 }
+
+// TestLinkAlwaysRenders pins that a link's condition is always true, so the
+// anchor renders regardless of tracking state.
+func TestLinkAlwaysRenders(t *testing.T) {
+	cond, ok := router.Link("/a", h.T("A")).(*view.CondNode)
+	if !ok {
+		t.Fatal("Link did not return *view.CondNode")
+	}
+	if !cond.When(nil) {
+		t.Error("Link When(nil) = false, want true")
+	}
+}

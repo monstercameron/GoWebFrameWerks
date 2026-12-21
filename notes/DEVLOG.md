@@ -4,6 +4,20 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.19.0 — The First Real Browser (`2026-12-20`)
+
+- The live-session MCP tools had never run against a real page. The first contract test found that the page never sent signals, owners, causal events or crashes, so five tools had always answered with empty lists, and that `fw_signal_set` reported success without changing an `int` signal. A golden `tools/list` file and a check that every tool is classified as live or offline now keep a new tool from going untested.
+- Cross-tab cache invalidation in `rpc` had never worked either. Source IDs came from a per-process counter, so the first cache of every tab was `rpc-tab-1` and each tab treated the others' messages as its own echo. A single-process test cannot see this; a second tab in the same browser context did.
+- Go writes no DWARF for `js/wasm`, so Chrome cannot show Go lines or locals. Debugging is therefore split in three: a bridge into the live page, Delve on a native reproduction, and recordings that move a bug between the two. A test parses the Wasm custom sections and fails if Go ever starts writing `.debug_*`.
+- Edge on a loaded `windows/arm64` machine took up to 13 s to quit, and up to 25 s when killed mid-quit. A 3 s then 10 s limit killed healthy browsers and reported leftover profiles; the limits are now 30 s and 60 s, and browsers stop together.
+- Tagging component roots under `-tags fwdev` changed SSR markup, node identity and allocation counts in 36 tests across 8 packages. A server now does it only when `fw dev` sets `FW_DEV_COMPONENTS=1`; a page built with the tag always does.
+- A force-killed `fw dev` left its server holding the port. The server now runs in a `KILL_ON_JOB_CLOSE` job on Windows and with `Pdeathsig` on Linux. macOS has neither, and that case stays open.
+- The benchmark figures on the site come from CI run 50717200009 on the v1.17.1 commit. The home page still quoted an older run than the benchmarks table beside it; both now state the same one.
+- The resolved-peer work (#106) and Extended CONNECT (#94) met in one function: the WebSocket accept path. The merge routes both the HTTP/1.1 Upgrade and the HTTP/2 CONNECT through one origin view, so `grpcws.WithResolvedPeer()` covers both. The CSRF check reuses `http.CrossOriginProtection` on a copy of the request whose Host is the validated external host, so every other rule stays the standard library's.
+- The first cross-browser run of the range-slider check failed before any test ran: Playwright 1.52 does not support Ubuntu 26.04, which `ubuntu-latest` had become. In Firefox the progress fill measured 135 px left of the thumb and the track 134 px right of it; Chromium and WebKit ignored the Gecko rule, as they must.
+
+---
+
 ## v1.18.0 — One SSR Admission Path (`2026-12-21`)
 
 - v1.17.0 had already introduced render deadlines and per-route timing, while the SSR loader change arrived as a separate optional admission-context extension. Keeping two admission lifecycles would have duplicated deadline and timing behavior. The release composes `AcquireContext` inside the existing SSR run: its returned context reaches loaders, the existing release path owns cleanup, and `WithSSRDeadline`/`WithSSRObserver` remain the sole deadline and observation APIs.

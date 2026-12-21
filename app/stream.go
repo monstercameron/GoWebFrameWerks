@@ -150,9 +150,21 @@ func (a *App) renderToStreamWithOpts(
 	var run *ssrRun
 	if !matchRes.Denied && !matchRes.NotFound {
 		var admitErr error
-		reqCtx, run, admitErr = a.beginSSRRoute(reqCtx, matchRes.Location.Pattern, renderStart, true)
+		preAdmit := reqCtx
+		reqCtx, run, admitErr = a.beginSSRRoute(reqCtx, r, matchRes.Location.Pattern, renderStart, true)
 		if admitErr != nil {
-			return http.StatusServiceUnavailable, &ssrOverloadError{cause: admitErr}
+			var oe *ssrOverloadError
+			if errors.As(admitErr, &oe) && oe.shell {
+				// No loader runs and no route data is written: the client boots
+				// from this shell and loads the route itself.
+				hdrBuf.FlushTo(w.Header())
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusOK)
+				_, writeErr := w.Write([]byte(a.renderCSRShell(preAdmit, r, nonce, assets)))
+				return http.StatusOK, writeErr
+			}
+			return http.StatusServiceUnavailable, admitErr
 		}
 		defer run.end()
 	}

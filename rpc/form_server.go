@@ -16,6 +16,7 @@ import (
 )
 
 type formHandlerConfig struct {
+	resolvedPeer   bool
 	trustedOrigins []string
 	redirectURL    string
 	errorLogger    func(requestID string, err error)
@@ -242,9 +243,9 @@ func newFormHandler[In, Out any](
 			_ = cop.AddTrustedOrigin(origin)
 		}
 	}
-	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	deny := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if cfg.logger != nil {
-			cfg.logger.WarnContext(req.Context(), "rpc form security rejection",
+			securityLogger(cfg.logger, cfg.resolvedPeer, req).WarnContext(req.Context(), "rpc form security rejection",
 				"event", "csrf_rejected",
 				"code", string(errcode.RPCCSRF),
 				"procedure", proc.Name,
@@ -262,7 +263,8 @@ func newFormHandler[In, Out any](
 			return
 		}
 		http.Error(w, "cross-origin request blocked", http.StatusForbidden)
-	}))
+	})
+	cop.SetDenyHandler(deny)
 
 	maxBody := proc.maxBodyBytes
 	if maxBody <= 0 {
@@ -413,6 +415,7 @@ func newFormHandler[In, Out any](
 			RequestID:  reqID,
 			Headers:    req.Header.Clone(),
 			RemoteAddr: req.RemoteAddr,
+			ClientAddr: resolvedClientAddr(cfg.resolvedPeer, req),
 		}
 
 		hdrBuf := NewSSRHeaderBuffer()
@@ -477,12 +480,15 @@ func newFormHandler[In, Out any](
 			}
 		} else if safe, ok := sanitizeRedirectPath(cfg.redirectURL); ok {
 			target = safe
-		} else if safe, ok := sameOriginRefererPath(req.Referer(), req.Host); ok {
+		} else if safe, ok := sameOriginRefererPath(req.Referer(), requestHost(cfg.resolvedPeer, req)); ok {
 			target = safe
 		}
 		http.Redirect(w, req, target, http.StatusSeeOther)
 	})
 
+	if cfg.resolvedPeer {
+		return resolvedPeerCSRF(cop, core, deny)
+	}
 	return cop.Handler(core)
 }
 

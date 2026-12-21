@@ -57,6 +57,8 @@ type RenderResult struct {
 	HTML     string
 	CSS      string
 	BootJSON []byte
+	// shell marks the data-free fallback of WithSSRShellFallback.
+	shell bool
 }
 
 // Observer receives SSR lifecycle callbacks for tracing and metrics.
@@ -1432,9 +1434,23 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	var run *ssrRun
 	if !matchRes.Denied && !matchRes.NotFound {
 		var admitErr error
-		reqCtx, run, admitErr = a.beginSSRRoute(reqCtx, matchRes.Location.Pattern, renderStart, false)
+		preAdmit := reqCtx
+		reqCtx, run, admitErr = a.beginSSRRoute(reqCtx, r, matchRes.Location.Pattern, renderStart, false)
 		if admitErr != nil {
-			return RenderResult{}, &ssrOverloadError{cause: admitErr}
+			var oe *ssrOverloadError
+			if errors.As(admitErr, &oe) && oe.shell {
+				// The deadline-bound context may already be expired: render the
+				// shell from the request context, and never run a loader.
+				hdrs := make(http.Header)
+				hdrs.Set("Cache-Control", "no-store")
+				return RenderResult{
+					Status:  http.StatusOK,
+					Headers: hdrs,
+					HTML:    a.renderCSRShell(preAdmit, r, nonce, assets),
+					shell:   true,
+				}, nil
+			}
+			return RenderResult{}, admitErr
 		}
 		defer run.end()
 	}
@@ -1731,7 +1747,11 @@ func (a *App) portalSlotNodes() h.Node {
 // ssrOverloadError marks an SSR admission rejection so the HTTP handler can
 // answer with a bounded 503 instead of a generic 500. The cause is kept for
 // logs and the Observer but never reaches the response body.
-type ssrOverloadError struct{ cause error }
+type ssrOverloadError struct {
+	cause error
+	// shell reports that WithSSRShellFallback allows the data-free shell.
+	shell bool
+}
 
 func (e *ssrOverloadError) Error() string { return "ssr admission rejected: " + e.cause.Error() }
 

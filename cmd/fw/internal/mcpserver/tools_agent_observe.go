@@ -25,18 +25,19 @@ func (s *Server) registerAgentObserveTools() {
 			sid, _ := args["sessionId"].(string)
 			snap, err := hub.Inspect(ctx, sid)
 			if err != nil {
-				return toolErr("FW-MCP-INSPECT", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-INSPECT", err, ""), nil
 			}
+			snap.Signals = redactSignals(snap.Signals)
 			return toolOK("", snap), nil
 		},
 	})
 
 	s.registerTool(toolDef{
 		Name:        "fw_snapshot",
-		Description: "Capture a compact accessibility tree with stable ref IDs (stored in window.__FW_REFS__) for subsequent fw_why and fw_drive calls",
+		Description: "Capture a compact accessibility tree with stable ref IDs (stored in window.__FW_REFS__) for subsequent fw_why and fw_drive calls. In a managed browser it is Chrome's accessibility tree (source chrome), with computed names, descriptions and states; in a tab a person opened the page builds it from tags and attributes (source page)",
 		InputSchema: objSchema(map[string]any{
 			"sessionId":         strProp("Browser session ID (optional if 1 active)"),
-			"includeScreenshot": boolProp("Include screenshot data when supported by the runtime"),
+			"includeScreenshot": boolProp("Ask for screenshot data; fails with FW-MCP-SCREENSHOT-UNSUPPORTED when the runtime returns none"),
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
 			if s.opts.Runtime == nil {
@@ -50,7 +51,11 @@ func (s *Server) registerAgentObserveTools() {
 			includeScreenshot, _ := args["includeScreenshot"].(bool)
 			snap, err := hub.Snapshot(ctx, sid, includeScreenshot)
 			if err != nil {
-				return toolErr("FW-MCP-SNAPSHOT", err.Error(), "", false, nil), nil
+				// A coded error such as FW-BROWSER-NOT-MANAGED keeps its own code.
+				return browserToolErr("FW-MCP-SNAPSHOT", err), nil
+			}
+			if includeScreenshot && snap.Screenshot == "" {
+				return toolErr("FW-MCP-SCREENSHOT-UNSUPPORTED", "fw_snapshot was asked for includeScreenshot=true but the runtime returned no screenshot", "Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots.", false, nil), nil
 			}
 			return toolOK("", snap), nil
 		},
@@ -84,7 +89,7 @@ func (s *Server) registerAgentObserveTools() {
 			}
 			exp, err := hub.Why(ctx, sid, target)
 			if err != nil {
-				return toolErr("FW-MCP-WHY", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-WHY", err, ""), nil
 			}
 			return toolOK("", exp), nil
 		},
@@ -92,20 +97,25 @@ func (s *Server) registerAgentObserveTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_drive",
-		Description: "Execute an ordered sequence of browser actions and assertions (click, type, clear, key, navigate, scroll, assertText, assertVisible, assertNoErrors) against ref IDs or CSS selectors",
-		Mutates:     true,
+		Description: "Execute an ordered sequence of browser actions and assertions against ref IDs or CSS selectors. In a managed browser (fw_browser_open) input goes through the DevTools protocol: events are trusted (isTrusted true), pointer actions are hit tested (a covered target is reported and not sent), and each step reports the element hit, the focus change, console errors and causal events. Actions: click, doubleClick, hover, drag, tap, swipe, wheel, focus, type, clear, key, pressChord, paste, navigate, scroll, assertText, assertVisible, assertNoErrors, waitFor. waitFor blocks until a fw_wait_for condition holds (selectorVisible, textPresent, signalEquals, networkIdle or consoleMatch) and fails the step with FW-TELEMETRY-WAIT-TIMEOUT after timeoutMs (default 5000); put it after an action that updates the page later. A tab a person opened keeps the in-page driver (result trusted:false), which supports click, type, clear, key, navigate, scroll, the asserts and waitFor. Driving the page is not a source change: it needs the write lease but does not rebuild the app",
+		// Not Mutates: that flag schedules a source rebuild and hot swap after the call
+		// (OnMutate), which reloads the page and loses the state the action just made.
+		// The handler requires the write lease itself, like fw_browser_open.
 		InputSchema: objSchema(map[string]any{
 			"leaseId":   strProp("Active write leaseId"),
 			"sessionId": strProp("Browser session ID (optional if 1 active)"),
 			"actions": map[string]any{
 				"type":        "array",
-				"description": "Ordered list of drive actions to execute",
+				"description": "Ordered list of drive actions to execute. Fields: type, ref or selector (target), text or value (type, paste, assertText), key (key, pressChord such as Control+K), url (navigate), x and y (viewport point or scroll position), toRef, toSelector, toX, toY or dx and dy (drag end, swipe and wheel distance), steps (drag and swipe path points), perKey (type one key at a time), ime (type through IME composition), append (type without replacing), button (left, right, middle), force (send even if the target is covered). waitFor takes condition plus selector (selectorVisible), text (textPresent), signalKey and value as JSON text (signalEquals), quietMs (networkIdle), level and contains (consoleMatch), and timeoutMs (at most 100000)",
 				"items": map[string]any{
 					"type": "object",
 				},
 			},
 		}, "actions"),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
+			if rpcErr := s.requireWriteLease(args); rpcErr != nil {
+				return mcpToolCallResult{}, rpcErr
+			}
 			if s.opts.Runtime == nil {
 				return s.forwardRuntimeTool(ctx, "fw_drive", args)
 			}
@@ -123,7 +133,7 @@ func (s *Server) registerAgentObserveTools() {
 			sid, _ := args["sessionId"].(string)
 			res, err := hub.Drive(ctx, sid, actions)
 			if err != nil {
-				return toolErr("FW-MCP-DRIVE", err.Error(), "", false, nil), nil
+				return browserToolErr("FW-MCP-DRIVE", err), nil
 			}
 			return toolOK("", res), nil
 		},
@@ -178,7 +188,7 @@ func (s *Server) registerAgentObserveTools() {
 				TopN:    topN,
 			})
 			if err != nil {
-				return toolErr("FW-MCP-PROFILE", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-PROFILE", err, ""), nil
 			}
 			if rep.TopWatchers == nil {
 				rep.TopWatchers = []RecomputeStat{}
@@ -193,9 +203,6 @@ func (s *Server) registerAgentObserveTools() {
 			}
 			if strings.TrimSpace(rep.Summary) == "" {
 				rep.Summary = formatProfileSummary(rep)
-			}
-			if len(actions) > 0 && s.opts.OnMutate != nil {
-				s.opts.OnMutate()
 			}
 			res := toolOK("", rep)
 			res.Content = append(res.Content, mcpTextContent{

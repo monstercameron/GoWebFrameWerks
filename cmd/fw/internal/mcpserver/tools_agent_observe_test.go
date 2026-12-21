@@ -400,3 +400,46 @@ func TestAgentObserveToolsUnsupportedHubAndOfflineForward(t *testing.T) {
 		t.Fatalf("expected CodeDevServerOffline when Runtime==nil, got %+v", resp.Error)
 	}
 }
+
+// TestDrivingThePageNeverSchedulesRebuild pins that fw_drive and fw_profile with
+// actions do not run OnMutate. The dev server answers OnMutate with a rebuild and a
+// hot swap, so the page would reload right after the agent's click and lose the state
+// the click made. Both tools still need the write lease.
+func TestDrivingThePageNeverSchedulesRebuild(t *testing.T) {
+	mutated := 0
+	hub := &mockObserveHub{}
+	srv := New(Options{
+		ProjectDir: t.TempDir(),
+		Config:     config.Default(),
+		MCPToken:   "obs-test-token",
+		Runtime:    hub,
+		OnMutate:   func() { mutated++ },
+	})
+	srv.registerAgentObserveTools()
+	h := srv.HTTPHandler()
+	actions := []map[string]any{{"type": "click", "ref": "e1"}, {"type": "hover", "selector": "#menu"}}
+
+	for i, tool := range []string{"fw_drive", "fw_profile"} {
+		_, _, env := callObserveTool(t, h, 50+i, tool, map[string]any{"sessionId": "tab-1", "actions": actions})
+		if resp, _, _ := callObserveTool(t, h, 60+i, tool, map[string]any{"sessionId": "tab-1", "actions": actions}); resp.Error == nil || resp.Error.Code != CodeLeaseRequired {
+			t.Errorf("%s without a lease: error = %+v, want CodeLeaseRequired (env %+v)", tool, resp.Error, env)
+		}
+	}
+	if mutated != 0 {
+		t.Fatalf("OnMutate ran %d times for calls that had no lease, want 0", mutated)
+	}
+
+	lease := acquireObserveTestLease(t, h)
+	for i, tool := range []string{"fw_drive", "fw_profile"} {
+		_, _, env := callObserveTool(t, h, 70+i, tool, map[string]any{"leaseId": lease, "sessionId": "tab-1", "actions": actions})
+		if env["ok"] != true {
+			t.Fatalf("%s with a lease failed: %+v", tool, env)
+		}
+	}
+	if len(hub.lastDriveActs) != 2 || hub.lastDriveActs[1].Type != "hover" {
+		t.Errorf("fw_drive delivered %+v, want both actions", hub.lastDriveActs)
+	}
+	if mutated != 0 {
+		t.Errorf("OnMutate ran %d times, want 0: driving the page is not a source change", mutated)
+	}
+}

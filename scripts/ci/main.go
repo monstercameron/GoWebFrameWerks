@@ -161,6 +161,8 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 	switch sub {
 	case "hygiene":
 		return cmdHygiene(rest, stdout)
+	case "no-sleep":
+		return cmdNoSleep(rest, stdout)
 	case "wasm-deps":
 		return cmdWasmDeps(rest, stdout)
 	case "wasm-test":
@@ -209,11 +211,12 @@ func printUsage(w io.Writer) {
 
 Subcommands:
   hygiene        Check gofmt, VERSION SemVer, llms.txt version sync, zero-dep root go.mod, and stray root files
+  no-sleep       Fail on time.Sleep in _test.go files that do not use testing/synctest unless marked fw:realtime with a reason
   wasm-deps      Verify GOOS=js GOARCH=wasm dependency purity across core/web/rpc packages
   wasm-test      Build tools/gowasmexec and run portable Wasm unit tests
   simd-test      Run GOEXPERIMENT=simd host differential tests, 3-arch builds, Node Wasm simd128 tests, and wasm-deps purity
   wasm-examples  Build all examples/*/client for js/wasm and report their sizes
-  coverage       Parse a Go coverprofile and enforce minimum statement coverage
+  coverage       Parse a Go coverprofile and enforce minimum statement coverage (--ratchet=<file> also holds each package to its recorded baseline; --also-covered counts other builds)
   verify-tag          Verify a release tag matches v<VERSION> and strict SemVer 2.0.0
   verify-bench-commit Verify bench/vs-react/results-compare.json gitCommit is an ancestor of HEAD with no code drift
   sbom                Generate a CycloneDX 1.5 JSON SBOM via go list -m -json all (zero external tools)
@@ -1116,22 +1119,44 @@ func (c pkgCoverage) Pct() float64 {
 func cmdCoverage(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("coverage", flag.ContinueOnError)
 	profilePath := fsFlags.String("profile", "", "path to go test -coverprofile output")
+	alsoCovered := fsFlags.String("also-covered", "", "comma-separated coverprofiles of other builds (such as -tags fwdev): a statement block of --profile that any of them ran counts as covered")
 	minPct := fsFlags.Float64("min", 80.0, "minimum required total statement coverage percentage")
 	coreMin := fsFlags.Float64("core-min", 0, "per-package minimum for the coreFloorPkgs list (0: not enforced)")
 	securityMin := fsFlags.Float64("security-min", 0, "per-package minimum for the securityFloorPkgs list (0: not enforced)")
 	excludeFlag := fsFlags.String("exclude", "", "comma-separated relative package path prefixes to exclude from the coverage gate (e.g. examples/,site,scale-demo)")
+	ratchetPath := fsFlags.String("ratchet", "", "baseline JSON file (package -> percent): fail when a package drops below it or below its floor once the baseline had reached it")
+	ratchetTolerance := fsFlags.Float64("ratchet-tolerance", 0.5, "percentage points a package may drop below its baseline before --ratchet fails")
+	updateBaseline := fsFlags.Bool("update-baseline", false, "rewrite the --ratchet baseline file from this profile instead of checking it")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*profilePath) == "" {
 		return errors.New("--profile is required")
 	}
+	if *updateBaseline && strings.TrimSpace(*ratchetPath) == "" {
+		return errors.New("--update-baseline requires --ratchet=<baseline file>")
+	}
 
 	raw, err := os.ReadFile(*profilePath)
 	if err != nil {
 		return fmt.Errorf("read coverage profile: %w", err)
 	}
-	allRows, _, err := parseCoverProfile(string(raw))
+	profile := string(raw)
+	for _, part := range strings.Split(*alsoCovered, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		extra, err := os.ReadFile(p)
+		if err != nil {
+			return fmt.Errorf("read --also-covered profile: %w", err)
+		}
+		profile, err = creditCoverage(profile, string(extra))
+		if err != nil {
+			return fmt.Errorf("--also-covered %s: %w", p, err)
+		}
+	}
+	allRows, _, err := parseCoverProfile(profile)
 	if err != nil {
 		return err
 	}
@@ -1176,6 +1201,10 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	}
 	var floorFailures []string
 	for _, r := range rows {
+		if *ratchetPath != "" {
+			// The ratchet applies each floor once the baseline has reached it.
+			break
+		}
 		floor := packageCoverageFloor(r.Pkg, *coreMin, *securityMin)
 		if floor > 0 && r.Pct() < floor {
 			floorFailures = append(floorFailures, fmt.Sprintf("%s %.1f%% < %.1f%%", r.Pkg, r.Pct(), floor))
@@ -1186,8 +1215,26 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	fmt.Fprintf(&md, "| **TOTAL** | **%d** | **%d** | **%.1f%%** |\n\n", total.Stmts, total.Covered, total.Pct())
 	appendStepSummary(md.String())
 
+	if *updateBaseline {
+		b := newCoverageBaseline(rows)
+		if err := writeCoverageBaseline(*ratchetPath, b); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "coverage: wrote %d package baselines to %s\n", len(b), *ratchetPath)
+		return nil
+	}
 	if total.Pct() < *minPct {
 		return fmt.Errorf("total statement coverage %.2f%% is below minimum %.2f%%", total.Pct(), *minPct)
+	}
+	if *ratchetPath != "" {
+		baseline, err := loadCoverageBaseline(*ratchetPath)
+		if err != nil {
+			return err
+		}
+		res := checkCoverageRatchet(rows, baseline, *ratchetTolerance, *coreMin, *securityMin)
+		if err := reportCoverageRatchet(stdout, res, *ratchetPath); err != nil {
+			return err
+		}
 	}
 	if len(floorFailures) > 0 {
 		return fmt.Errorf("per-package coverage below floor: %s", strings.Join(floorFailures, "; "))
