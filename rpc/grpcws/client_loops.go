@@ -143,8 +143,9 @@ func (c *Client) reconnectLoop() bool {
 		}
 
 		conn, err := dialWS(dialCtx, c.wsURL, dialOptions{
-			origin:        c.cfg.origin,
-			maxFrameBytes: c.cfg.maxMessageBytes + 64*1024,
+			origin:          c.cfg.origin,
+			maxFrameBytes:   c.cfg.maxMessageBytes + 64*1024,
+			extendedConnect: c.cfg.extendedConnect,
 		})
 		if err != nil {
 			delay *= 2

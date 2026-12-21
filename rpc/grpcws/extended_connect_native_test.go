@@ -12,9 +12,68 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestExtendedConnectNativeClientRoundTrip(t *testing.T) {
+	protocol := make(chan string, 1)
+	srv := NewServer()
+	RegisterUnary(srv, "/test.Extended/Echo", StringCodec{}, StringCodec{}, func(_ context.Context, value string) (string, error) {
+		return "response:" + value, nil
+	})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		protocol <- r.Proto + " " + r.Method + " " + r.Header.Get(":protocol")
+		srv.ServeHTTP(w, r)
+	})
+	ts := httptest.NewUnstartedServer(handler)
+	ts.EnableHTTP2 = true
+	enableExtendedConnect(t, ts.Config)
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(ts.Certificate())
+	wsURL := "wss" + strings.TrimPrefix(ts.URL, "https") + "/_fw/grpc-ws"
+	client := dialExtendedTestClient(t, wsURL, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, WithExtendedConnect(true))
+	defer client.Close()
+	got, err := Unary(t.Context(), client, "/test.Extended/Echo", "request", StringCodec{}, StringCodec{})
+	if err != nil || got != "response:request" {
+		t.Fatalf("Unary = (%q, %v), want response:request", got, err)
+	}
+	if got := <-protocol; got != "HTTP/2.0 CONNECT websocket" {
+		t.Fatalf("server handshake = %q, want HTTP/2.0 CONNECT websocket", got)
+	}
+}
+
+func dialExtendedTestClient(t *testing.T, wsURL string, tlsConfig *tls.Config, opts ...ClientOption) *Client {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cfg := clientConfig{maxMessageBytes: DefaultMaxMessageBytes}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	conn, err := dialWS(ctx, wsURL, dialOptions{
+		maxFrameBytes:   DefaultMaxMessageBytes + 64*1024,
+		extendedConnect: cfg.extendedConnect,
+		tlsClientConfig: tlsConfig,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{})
+	close(ready)
+	c := &Client{wsURL: wsURL, cfg: cfg, conn: conn, connReadyCh: ready, streams: make(map[uint32]*clientStream), closeCh: make(chan struct{})}
+	if c.cfg.maxMessageBytes == 0 {
+		c.cfg.maxMessageBytes = DefaultMaxMessageBytes
+	}
+	c.wg.Add(1)
+	go c.readLoop()
+	return c
+}
 
 func TestExtendedConnectServerRoundTrip(t *testing.T) {
 	srv := NewServer()
