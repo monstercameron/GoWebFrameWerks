@@ -3,8 +3,11 @@ package devserver
 // ClientJS is the strict-CSP-compliant external dev client script served at
 // /_fw/dev/client.js. It uses zero inline scripts/styles, connects to SSE +
 // AgentHub WS, performs 3-step .wasm hot swap, and renders accessible
-// role="alertdialog" compile error overlays.
-const ClientJS = `(() => {
+// role="alertdialog" compile error overlays. The telemetry module runs first
+// so it sees what the page logs while it loads.
+const ClientJS = telemetryClientJS + clientCoreJS
+
+const clientCoreJS = `(() => {
   "use strict";
   const meta = (name) => {
     const el = document.querySelector('meta[name="' + name + '"]');
@@ -889,6 +892,25 @@ const ClientJS = `(() => {
             }
             break;
           }
+          case "waitFor": {
+            const tel = window.__FW_DEV_TELEMETRY__;
+            if (!tel || typeof tel.waitFor !== "function") throw new Error("the dev client has no telemetry module; reload the page");
+            let want = act.value;
+            if (typeof want === "string") {
+              try { want = JSON.parse(want); } catch (_) {}
+            }
+            const limit = Number(act.timeoutMs) > 0 ? Number(act.timeoutMs) : 5000;
+            const res = await tel.waitFor({
+              condition: typeof act.condition === "string" ? act.condition : "",
+              selector: selector, text: act.text, key: act.signalKey, value: want,
+              quietMs: act.quietMs, level: act.level, contains: act.contains, timeoutMs: limit
+            });
+            if (!res.matched) {
+              throw new Error("[FW-TELEMETRY-WAIT-TIMEOUT] " + act.condition + " did not hold within " + limit + "ms (" + res.detail + ")");
+            }
+            detail = res.detail;
+            break;
+          }
           default:
             throw new Error("unsupported drive action: " + type);
         }
@@ -1098,6 +1120,14 @@ const ClientJS = `(() => {
     };
   }
 
+  function telemetryRPC(method, params) {
+    const tel = window.__FW_DEV_TELEMETRY__;
+    if (!tel || typeof tel[method] !== "function") {
+      throw new Error("the dev client has no telemetry module; reload the page");
+    }
+    return tel[method](params);
+  }
+
   async function dispatchRPC(method, params) {
     switch (method) {
       case "inspect": return handleInspectRPC();
@@ -1109,6 +1139,9 @@ const ClientJS = `(() => {
       case "breakConfig": return handleBreakConfigRPC(params || {});
       case "probes": return handleProbesRPC(params || {});
       case "stack": return handleStackRPC();
+      case "console":
+      case "network":
+      case "waitFor": return telemetryRPC(method, params || {});
       default: throw new Error("unknown RPC method: " + method);
     }
   }
@@ -1198,6 +1231,11 @@ const ClientJS = `(() => {
       }
     });
     agentWS = ws;
+    if (window.__FW_DEV_TELEMETRY__) {
+      window.__FW_DEV_TELEMETRY__.sink = (alert) => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "telemetry:alert", alert: alert }));
+      };
+    }
   }
 
   // activeGo is the Go instance this page last hot-swapped in. The loader's

@@ -96,7 +96,7 @@ func (s *Server) registerAgentObserveTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_drive",
-		Description: "Execute an ordered sequence of browser actions and assertions (click, type, clear, key, navigate, scroll, assertText, assertVisible, assertNoErrors) against ref IDs or CSS selectors",
+		Description: "Execute an ordered sequence of browser actions and assertions (click, type, clear, key, navigate, scroll, assertText, assertVisible, assertNoErrors, and waitFor with the fw_wait_for conditions) against ref IDs or CSS selectors",
 		Mutates:     true,
 		InputSchema: objSchema(map[string]any{
 			"leaseId":   strProp("Active write leaseId"),

@@ -864,8 +864,16 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 				Owners  *mcpserver.OwnerNode       `json:"owners"`
 				Causal  []mcpserver.CausalEvent    `json:"causal"`
 				Crash   *mcpserver.CrashReport     `json:"crash"`
+				Alert   *struct {
+					Name    string         `json:"name"`
+					Payload map[string]any `json:"payload"`
+				} `json:"alert"`
 			}
 			if json.Unmarshal(data, &msg) == nil {
+				if msg.Type == "telemetry:alert" && msg.Alert != nil {
+					h.pageAlert(sid, msg.Alert.Name, msg.Alert.Payload)
+					continue
+				}
 				if msg.Type == "rpc:response" && msg.ID != "" {
 					h.mu.Lock()
 					ch := st.pending[msg.ID]

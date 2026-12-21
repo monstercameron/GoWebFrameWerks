@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/telemetry"
 )
 
 // DefaultMaxBrowsers is how many managed browsers one dev server runs at once
@@ -57,6 +59,18 @@ type ManagedBrowser struct {
 	info      mcpserver.BrowserInfo
 	browser   *cdp.Browser
 	page      *cdp.Session
+	// store and collector hold the console and network rings filled from the
+	// DevTools protocol, from before the first navigation.
+	store     *telemetry.Store
+	collector *telemetry.Collector
+}
+
+// stopTelemetry ends protocol collection. It is safe to call after the browser
+// has stopped and more than once.
+func (m *ManagedBrowser) stopTelemetry() {
+	if m.collector != nil {
+		m.collector.Stop()
+	}
 }
 
 // CDP returns the flattened protocol session attached to the browser's page.
@@ -191,6 +205,7 @@ func (m *BrowserManager) Open(ctx context.Context, req mcpserver.BrowserOpenRequ
 	if m.closed {
 		m.mu.Unlock()
 		_ = b.Stop()
+		mb.stopTelemetry()
 		return mcpserver.BrowserInfo{}, newBrowserError(codeBrowserLaunch, "the dev server is shutting down", nil)
 	}
 	m.browsers[mb.id] = mb
@@ -219,21 +234,34 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, target stri
 	if err := page.Focus(setupCtx); err != nil {
 		return nil, err
 	}
-	nav, err := page.Navigate(setupCtx, target)
-	if err != nil {
-		return nil, err
-	}
-	if nav.ErrorText != "" {
-		return nil, newBrowserError(codeBrowserLaunch, "the browser could not load "+target+": "+nav.ErrorText, nil)
-	}
-	sid, err := m.waitForHubSession(setupCtx, b, page)
-	if err != nil {
-		return nil, err
-	}
 	id, err := randomID()
 	if err != nil {
 		return nil, newBrowserError(codeBrowserLaunch, "generate browser id", err)
 	}
+	// Collection starts before the first navigation so nothing the page logs or
+	// requests while loading is missed.
+	store := telemetry.NewStore()
+	var sidForAlerts atomic.Pointer[string]
+	store.SetAlertHandler(func(a telemetry.Alert) { m.broadcastAlert(a, id, sidForAlerts.Load()) })
+	collector, err := telemetry.Start(setupCtx, page, store)
+	if err != nil {
+		return nil, err
+	}
+	nav, err := page.Navigate(setupCtx, target)
+	if err != nil {
+		collector.Stop()
+		return nil, err
+	}
+	if nav.ErrorText != "" {
+		collector.Stop()
+		return nil, newBrowserError(codeBrowserLaunch, "the browser could not load "+target+": "+nav.ErrorText, nil)
+	}
+	sid, err := m.waitForHubSession(setupCtx, b, page)
+	if err != nil {
+		collector.Stop()
+		return nil, err
+	}
+	sidForAlerts.Store(&sid)
 	info := mcpserver.BrowserInfo{
 		SessionID: sid,
 		BrowserID: id,
@@ -244,7 +272,7 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, target stri
 		StartedAt: time.Now().UTC().Format(time.RFC3339),
 		Viewport:  req.Viewport,
 	}
-	return &ManagedBrowser{id: id, sessionID: sid, info: info, browser: b, page: page}, nil
+	return &ManagedBrowser{id: id, sessionID: sid, info: info, browser: b, page: page, store: store, collector: collector}, nil
 }
 
 // waitForHubSession returns the agent-hub session ID of the page. The dev
@@ -289,6 +317,7 @@ func (m *BrowserManager) watch(mb *ManagedBrowser) {
 	_, owned := m.browsers[mb.id]
 	delete(m.browsers, mb.id)
 	m.mu.Unlock()
+	mb.stopTelemetry()
 	if owned {
 		_ = mb.browser.Stop() // removes the profile of a browser that died by itself
 		m.emit(Event{Type: "browser-exit", Message: mb.sessionID})
@@ -312,6 +341,7 @@ func (m *BrowserManager) Close(ctx context.Context, id string) error {
 		return newBrowserError(codeBrowserUnknown, "no managed browser has session "+strconv.Quote(id)+"; list them with fw_browser_list", nil)
 	}
 	err := mb.browser.Stop()
+	mb.stopTelemetry()
 	m.waitHubSessionGone(ctx, mb.sessionID)
 	m.emit(Event{Type: "browser-close", Message: mb.sessionID})
 	return err
@@ -351,6 +381,7 @@ func (m *BrowserManager) CloseAll() error {
 		if err := mb.browser.Stop(); err != nil && first == nil {
 			first = err
 		}
+		mb.stopTelemetry()
 	}
 	return first
 }

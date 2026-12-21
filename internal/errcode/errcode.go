@@ -189,6 +189,13 @@ const (
 	// BrowserNotManaged reports: The operation needs a browser the dev server started, and the session is a manual tab.
 	BrowserNotManaged Code = "FW-BROWSER-NOT-MANAGED"
 
+	// Live session telemetry (cmd/fw dev server: fw_console, fw_network, fw_wait_for, fw_screenshot)
+	TelemetryWaitTimeout Code = "FW-TELEMETRY-WAIT-TIMEOUT"
+	// TelemetryWaitInvalid reports: fw_wait_for got an unknown condition or lacks a field the condition needs.
+	TelemetryWaitInvalid Code = "FW-TELEMETRY-WAIT-INVALID"
+	// TelemetrySelectorNotFound reports: fw_screenshot selector is invalid or matched no element with a visible area.
+	TelemetrySelectorNotFound Code = "FW-TELEMETRY-SELECTOR-NOT-FOUND"
+
 	// Replay JSON decoding (replay)
 	ReplayDecode Code = "FW-REPLAY-DECODE"
 
@@ -309,6 +316,9 @@ var catalog = []Spec{
 	{BrowserLimit, "browser", "The dev server already owns the maximum number of managed browsers", "Close a session with fw_browser_close, or raise dev.maxBrowsers in fw.json.", true, "always-error"},
 	{BrowserConnectTimeout, "browser", "A managed browser opened its page but the page never connected to the agent hub", "Check that the URL is served by this dev server with the dev client injected and that the page loads without errors.", true, "always-error"},
 	{BrowserUnknown, "browser", "No managed browser has the requested id", "List the sessions with fw_browser_list; a closed browser's id is not reused.", true, "always-error"},
+	{TelemetryWaitTimeout, "telemetry", "A fw_wait_for condition did not hold before its timeout", "Read the detail in the message for what the page showed last, check the condition, or raise timeoutMs (at most 100000).", true, "always-error"},
+	{TelemetryWaitInvalid, "telemetry", "fw_wait_for got an unknown condition or lacks a field the condition needs", "Use one of selectorVisible, textPresent, signalEquals, networkIdle or consoleMatch with its field: selector, text, key, or level, contains or source.", false, "always-error"},
+	{TelemetrySelectorNotFound, "telemetry", "fw_screenshot selector is invalid or matched no element with a visible area", "Check the selector with fw_snapshot or fw_wait_for selectorVisible first, or capture the whole page without a selector.", true, "always-error"},
 	{BrowserNotManaged, "browser", "The operation needs a browser the dev server started, and the session is a manual tab", "Open a session with fw_browser_open; screenshots and other protocol features work only in browsers fw dev owns.", true, "always-error"},
 }
 

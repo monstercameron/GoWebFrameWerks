@@ -98,6 +98,7 @@ func New(opts Options) *Server {
 	s.registerAgentObserveTools()
 	s.registerBrowserTools()
 	s.registerAgentDebugTools()
+	s.registerAgentTelemetryTools()
 	s.registerAgentDXTools()
 	s.registerSkillTools()
 	return s
