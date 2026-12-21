@@ -214,46 +214,6 @@ func (s *Session) Evaluate(ctx context.Context, expression string, awaitPromise 
 	return res, nil
 }
 
-// EmulationOptions describes the environment to emulate in a page.
-type EmulationOptions struct {
-	// Width and Height set the viewport in CSS pixels; both must be positive to apply.
-	Width, Height int
-	// Locale is a BCP 47 tag such as "de-DE".
-	Locale string
-	// ColorScheme is "light" or "dark".
-	ColorScheme string
-	// ReducedMotion turns on prefers-reduced-motion: reduce.
-	ReducedMotion bool
-}
-
-// Emulate applies the viewport, locale and media-feature overrides in opts.
-func (s *Session) Emulate(ctx context.Context, opts EmulationOptions) error {
-	if opts.Width > 0 && opts.Height > 0 {
-		err := s.Call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{
-			"width": opts.Width, "height": opts.Height, "deviceScaleFactor": 1, "mobile": false,
-		}, nil)
-		if err != nil {
-			return err
-		}
-	}
-	if opts.Locale != "" {
-		if err := s.Call(ctx, "Emulation.setLocaleOverride", map[string]any{"locale": opts.Locale}, nil); err != nil {
-			return err
-		}
-	}
-	var features []map[string]string
-	if opts.ColorScheme != "" {
-		features = append(features, map[string]string{"name": "prefers-color-scheme", "value": opts.ColorScheme})
-	}
-	if opts.ReducedMotion {
-		features = append(features, map[string]string{"name": "prefers-reduced-motion", "value": "reduce"})
-	}
-	if len(features) > 0 {
-		return s.Call(ctx, "Emulation.setEmulatedMedia", map[string]any{"features": features}, nil)
-	}
-	return nil
-}
-
 // Focus brings the page to the front and makes it behave as focused. A
 // headless page that nobody focused can stall Page.captureScreenshot until it
 // next produces a frame, so managed browsers call this before they are used.

@@ -72,11 +72,12 @@ func TestSessionWrappersSendTheRightCommands(t *testing.T) {
 	if err != nil || string(ev.Value) != "2" || ev.Type != "number" || ev.Exception != "" {
 		t.Fatalf("Evaluate got %+v, %v", ev, err)
 	}
-	if err := s.Emulate(ctx, EmulationOptions{Width: 800, Height: 600, Locale: "de-DE", ColorScheme: "dark", ReducedMotion: true}); err != nil {
-		t.Fatalf("Emulate: %v", err)
+	env := Environment{Width: 800, Height: 600, DeviceScaleFactor: 1, Locale: "de-DE", ColorScheme: "dark", ReducedMotion: true}
+	if err := s.ApplyEnvironment(ctx, Environment{}, env); err != nil {
+		t.Fatalf("ApplyEnvironment: %v", err)
 	}
-	if err := s.Emulate(ctx, EmulationOptions{}); err != nil {
-		t.Fatalf("Emulate(empty): %v", err)
+	if err := s.ApplyEnvironment(ctx, env, env); err != nil {
+		t.Fatalf("ApplyEnvironment(unchanged): %v", err)
 	}
 	if err := s.DispatchMouse(ctx, MouseEvent{Type: "mousePressed", X: 1, Y: 2, Button: "left", ClickCount: 1}); err != nil {
 		t.Fatalf("DispatchMouse: %v", err)
@@ -101,8 +102,9 @@ func TestSessionWrappersSendTheRightCommands(t *testing.T) {
 		{"Page.captureScreenshot", "S1", `"captureBeyondViewport":true`},
 		{"Runtime.evaluate", "S1", `"awaitPromise":true`},
 		{"Emulation.setDeviceMetricsOverride", "S1", `"width":800`},
-		{"Emulation.setLocaleOverride", "S1", `"locale":"de-DE"`},
 		{"Emulation.setEmulatedMedia", "S1", `"prefers-reduced-motion"`},
+		{"Emulation.setLocaleOverride", "S1", `"locale":"de-DE"`},
+		{"Emulation.setUserAgentOverride", "S1", `"acceptLanguage":"de-DE"`},
 		{"Input.dispatchMouseEvent", "S1", `"type":"mousePressed"`},
 		{"Input.dispatchKeyEvent", "S1", `"key":"a"`},
 		{"Accessibility.getFullAXTree", "S1", ""},
@@ -184,9 +186,9 @@ func TestWrappersSurfaceCallErrors(t *testing.T) {
 	if _, err := s.FullAXTree(ctx); err == nil {
 		t.Errorf("FullAXTree succeeded, want an error")
 	}
-	for _, o := range []EmulationOptions{{Width: 1, Height: 1}, {Locale: "en"}, {ColorScheme: "dark"}} {
-		if err := s.Emulate(ctx, o); err == nil {
-			t.Errorf("Emulate(%+v) succeeded, want an error", o)
+	for _, o := range []Environment{{Width: 1, Height: 1}, {Locale: "en"}, {ColorScheme: "dark"}, {Network: "dial-up"}} {
+		if err := s.ApplyEnvironment(ctx, Environment{}, o); err == nil {
+			t.Errorf("ApplyEnvironment(%+v) succeeded, want an error", o)
 		}
 	}
 }

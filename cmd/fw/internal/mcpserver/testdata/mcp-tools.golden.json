@@ -808,6 +808,110 @@
     }
   },
   {
+    "name": "fw_emulate",
+    "inputSchema": {
+      "properties": {
+        "colorScheme": {
+          "description": "prefers-color-scheme",
+          "enum": [
+            "light",
+            "dark",
+            "none"
+          ],
+          "type": "string"
+        },
+        "contrast": {
+          "description": "prefers-contrast",
+          "enum": [
+            "more",
+            "less",
+            "no-preference",
+            "none"
+          ],
+          "type": "string"
+        },
+        "cpuThrottle": {
+          "description": "CPU slowdown factor, 1 to 100",
+          "type": "number"
+        },
+        "deviceScaleFactor": {
+          "description": "Device pixel ratio",
+          "type": "number"
+        },
+        "forcedColors": {
+          "description": "forced-colors: active",
+          "type": "boolean"
+        },
+        "height": {
+          "description": "Viewport height in CSS pixels (chosen from the width when omitted)",
+          "type": "integer"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "locale": {
+          "description": "BCP 47 locale such as ar-EG: Intl, navigator.language and Accept-Language",
+          "type": "string"
+        },
+        "mobile": {
+          "description": "Lay out as a mobile device, honouring the viewport meta tag",
+          "type": "boolean"
+        },
+        "network": {
+          "description": "Network conditions; offline also makes navigator.onLine false",
+          "enum": [
+            "online",
+            "offline",
+            "slow-3g",
+            "fast-3g",
+            "slow-4g",
+            "fast-4g"
+          ],
+          "type": "string"
+        },
+        "reducedMotion": {
+          "description": "prefers-reduced-motion: reduce",
+          "type": "boolean"
+        },
+        "reset": {
+          "description": "First restore the environment the browser was opened with",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        },
+        "timezone": {
+          "description": "IANA timezone such as Asia/Tokyo",
+          "type": "string"
+        },
+        "touch": {
+          "description": "Emulate a touch screen",
+          "type": "boolean"
+        },
+        "visionDeficiency": {
+          "description": "Simulated vision deficiency",
+          "enum": [
+            "achromatopsia",
+            "blurredVision",
+            "deuteranopia",
+            "protanopia",
+            "reducedContrast",
+            "tritanopia",
+            "none"
+          ],
+          "type": "string"
+        },
+        "width": {
+          "description": "Viewport width in CSS pixels",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_error_code_lookup",
     "inputSchema": {
       "properties": {
@@ -1238,6 +1342,56 @@
     "name": "fw_lease_status",
     "inputSchema": {
       "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_matrix",
+    "inputSchema": {
+      "properties": {
+        "axes": {
+          "description": "Value lists per axis: theme (light, dark, contrast, forced), colorScheme, contrast, forcedColors, reducedMotion, locale, timezone, width, network, cpuThrottle, visionDeficiency. Only the axes given vary",
+          "type": "object"
+        },
+        "checks": {
+          "description": "Default screenshot, overflow, console",
+          "items": {
+            "enum": [
+              "screenshot",
+              "overflow",
+              "console",
+              "text",
+              "layoutShift"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fullPage": {
+          "description": "Screenshot the whole scrollable page",
+          "type": "boolean"
+        },
+        "leaseId": {
+          "description": "Active write leaseId",
+          "type": "string"
+        },
+        "reload": {
+          "description": "Reload the page in every cell (default true)",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open",
+          "type": "string"
+        },
+        "timeoutMs": {
+          "description": "Time budget for the whole run (default 90000, maximum 100000)",
+          "type": "integer"
+        },
+        "url": {
+          "description": "Path on the dev server to check (default /, or the session's current page)",
+          "type": "string"
+        }
+      },
       "type": "object"
     }
   },
