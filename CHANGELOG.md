@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.17.1] - 2026-12-21
+
+### Added
+
+- `rpc/grpcws`: `Server` and `UpstreamProxy` accept HTTP/2 Extended CONNECT (RFC 8441, `:protocol=websocket`) for grpc-ws.v1 when the host enables `http.HTTP2Config.EnableConnectProtocol` (Go 1.28+). Origin and subprotocol checks still apply, and graceful drain covers these connections. HTTP/1.1 Upgrade is unchanged, and the native `Dial` still uses it. Real TLS HTTP/2 tests cover `Server` and the routed proxy; they skip on Go versions without the option (#94).
+
 ## [1.17.0] - 2026-12-20
 
 ### Added

@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.17.1 — One More Hop (`2026-12-21`)
+
+- grpc-ws.v1 now rides HTTP/2 Extended CONNECT on the server side. Go 1.27.5 has no `EnableConnectProtocol`, so the two real TLS tests skip with a reason there and pass on Go 1.28rc1; each hop of a production ingress must turn the setting on by itself.
+
+---
+
 ## v1.17.0 — Callbacks After Cancel (`2026-12-20`)
 
 - The fleet for this release started on GPT-6 Luna through `codex exec`. Every run stopped after five to twelve commands, and two runs that claimed FIXED had tests that set the hook by hand or called the same method twice. Sonnet subagents took the same briefs, with the earlier diffs and a written review, and each fix came back with a test that fails without it.
