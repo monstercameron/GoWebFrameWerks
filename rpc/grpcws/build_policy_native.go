@@ -43,6 +43,23 @@ func WithBuildPolicy(p BuildPolicy) ServerOption {
 	return func(c *serverConfig) { c.buildPolicy = p }
 }
 
+// WithServerBuildVersion opts a Server or UpstreamProxy into build retirement
+// using the same values passed to app.WithBuildVersion (current) and
+// app.WithToleratedBuildVersions (tolerated), so the application states its
+// builds once. It is the same as WithBuildPolicy(NewBuildPolicy(current,
+// tolerated...)): a call from the current build, a tolerated build or a legacy
+// client that sends no fw-build is accepted, and any other build is ended with
+// the terminal reload-required status. An explicit WithBuildPolicy always wins,
+// whichever option comes first, and when this option is given more than once
+// the first one applies. Without either option nothing is retired.
+func WithServerBuildVersion(current string, tolerated ...string) ServerOption {
+	return func(c *serverConfig) {
+		if c.buildPolicy == nil {
+			c.buildPolicy = NewBuildPolicy(current, tolerated...)
+		}
+	}
+}
+
 // retireTrailers returns the terminal payload for a retired OPEN, or false
 // when the call may proceed.
 func (c *serverConfig) retireTrailers(ctx context.Context, open OpenPayload) (TrailersPayload, bool) {

@@ -50,17 +50,18 @@ func sanitizedStatusMessage(code Code) string {
 }
 
 type serverConfig struct {
-	allowedOrigins       []string
-	requireOrigin        bool
-	maxMessageBytes      int
-	maxConcurrentStreams int
-	maxStreamQueueBytes  int
-	maxSocketQueueBytes  int
-	queueBudget          *QueueBudget
-	delivery             deliveryConfig
-	compress             bool
-	errorLogger          func(method string, err error)
-	buildPolicy          BuildPolicy
+	allowedOrigins        []string
+	requireOrigin         bool
+	maxMessageBytes       int
+	maxConcurrentStreams  int
+	maxStreamQueueBytes   int
+	maxSocketQueueBytes   int
+	queueBudget           *QueueBudget
+	delivery              deliveryConfig
+	closeOnDeliveryDenial bool
+	compress              bool
+	errorLogger           func(method string, err error)
+	buildPolicy           BuildPolicy
 }
 
 // ServerOption configures a Server or UpstreamProxy.
@@ -96,6 +97,17 @@ func WithServerCompression(enabled bool) ServerOption {
 	return func(c *serverConfig) {
 		c.compress = enabled
 	}
+}
+
+// WithCloseOnDeliveryDenial closes a Server or UpstreamProxy WebSocket when a delivery check
+// denies any stream. Applications can use this stricter, opt-in policy to
+// retire a socket after its authenticated session rotates; clients must then
+// handshake again. The default keeps other streams on the connection active.
+// The WebSocket closes once, with code 1008, and every other stream on it ends
+// with Unavailable. It also applies to UpstreamProxy and to a routed proxy
+// configured through WithProxyServerOptions.
+func WithCloseOnDeliveryDenial(enabled bool) ServerOption {
+	return func(c *serverConfig) { c.closeOnDeliveryDenial = enabled }
 }
 
 // WithMaxConcurrentStreams sets the per-connection cap on simultaneous open
@@ -428,6 +440,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	connCtx, connCancel := context.WithCancel(r.Context())
 	defer connCancel()
+	retire := retireOnDenial(s.cfg.closeOnDeliveryDenial, connCancel, ws)
 
 	var (
 		writeMu   sync.Mutex
@@ -529,19 +542,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			streamCtx, trailerH := withTrailerHolder(streamCtx)
 
 			ss := &serverStream{
-				id:              frame.StreamID,
-				ctx:             streamCtx,
-				cancel:          cancel,
-				trailers:        trailerH,
-				maxMessageBytes: s.cfg.maxMessageBytes,
-				maxQueueBytes:   s.cfg.maxStreamQueueBytes,
-				budget:          s.cfg.queueBudget,
-				socketBudget:    socketBudget,
-				allowMultiple:   mh.info.IsClientStream,
-				delivery:        s.cfg.delivery.guard(mh.info),
-				compress:        s.cfg.compress,
-				sendFrame:       sendFrame,
-				notifyCh:        make(chan struct{}, 1),
+				id:               frame.StreamID,
+				ctx:              streamCtx,
+				cancel:           cancel,
+				trailers:         trailerH,
+				maxMessageBytes:  s.cfg.maxMessageBytes,
+				maxQueueBytes:    s.cfg.maxStreamQueueBytes,
+				budget:           s.cfg.queueBudget,
+				socketBudget:     socketBudget,
+				allowMultiple:    mh.info.IsClientStream,
+				delivery:         s.cfg.delivery.guard(mh.info),
+				onDeliveryDenied: retire,
+				compress:         s.cfg.compress,
+				sendFrame:        sendFrame,
+				notifyCh:         make(chan struct{}, 1),
 			}
 
 			streamsMu.Lock()
@@ -691,20 +705,21 @@ func sendTrailersFrame(sendFn func(Frame) error, streamID uint32, tp TrailersPay
 }
 
 type serverStream struct {
-	id              uint32
-	ctx             context.Context
-	cancel          context.CancelFunc
-	trailers        *trailerHolder
-	maxMessageBytes int
-	maxQueueBytes   int
-	socketLimit     int
-	budget          *QueueBudget
-	socketBudget    *QueueBudget
-	allowMultiple   bool
-	delivery        *deliveryGuard
-	compress        bool
-	sendFrame       func(Frame) error
-	resetByPeer     atomic.Bool
+	id               uint32
+	ctx              context.Context
+	cancel           context.CancelFunc
+	trailers         *trailerHolder
+	maxMessageBytes  int
+	maxQueueBytes    int
+	socketLimit      int
+	budget           *QueueBudget
+	socketBudget     *QueueBudget
+	allowMultiple    bool
+	delivery         *deliveryGuard
+	onDeliveryDenied func()
+	compress         bool
+	sendFrame        func(Frame) error
+	resetByPeer      atomic.Bool
 
 	mu            sync.Mutex
 	queue         [][]byte

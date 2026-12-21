@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.17.0 — Callbacks After Cancel (`2026-12-20`)
+
+- The fleet for this release started on GPT-6 Luna through `codex exec`. Every run stopped after five to twelve commands, and two runs that claimed FIXED had tests that set the hook by hand or called the same method twice. Sonnet subagents took the same briefs, with the earlier diffs and a written review, and each fix came back with a test that fails without it.
+- The stream fix came from a test that cancels inside its own message callback and then receives more events: the messages were `[1 2 3]`, not `[1]`. `context.AfterFunc` runs the cancel on another goroutine, so callbacks raced past it. A callback now enters under the stream's mutex only while the context is live, and the terminal result waits for the last one to exit; nothing waits under the lock.
+- Merging the fixes together made the grpc-go interop deadline tests flaky, about one run in eight. grpc-go enforces the forwarded `grpc-timeout` on its own clock and sometimes resets the stream just before the proxy's timer, and the proxy called that `Unavailable`. A reset within 50 ms of the deadline is now `DeadlineExceeded`; the interop module passed 50 runs after the fix.
+- Portaled overlays under `body { zoom: 1.25 }` landed 33 by 141 px away. With no ancestor forming a containing block there was nothing to scale by; the zoom now comes from the first sized ancestor's rect width over its offset width.
+
+---
+
 ## v1.16.0 — A URL Nobody Typed (`2026-12-20`)
 
 - Previews of dropped images were blocked because `sanitize.URL` rejects `blob:` strings, and it should keep doing so: a string can come from anywhere. The answer was a URL that is never a string to the caller. `PreviewURL` has one unexported field, only the framework fills it, and only from an object that is an instance of the browser's `Blob`; the owner that created it revokes it. The strict CSP still blocks `blob:` images, so the opt-in is explicit in `app.WithImagePreviews()`.

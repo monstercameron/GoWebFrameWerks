@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,40 @@ import (
 	"testing/synctest"
 	"time"
 )
+
+func TestResolvedPeerKeyFunc(t *testing.T) {
+	keyFunc := ResolvedPeerKeyFunc()
+
+	for _, tc := range []struct {
+		name string
+		peer string
+		want string
+	}{
+		{name: "resolved client", peer: "203.0.113.9", want: "203.0.113.9"},
+		{name: "resolved ipv6 client", peer: "2001:db8:1:2::9", want: "2001:db8:1:2::/64"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = "192.0.2.1:443"
+			a, err := netip.ParseAddr(tc.peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = r.WithContext(context.WithValue(r.Context(), peerContextKey{}, Peer{Client: a}))
+			if got := keyFunc(r); got != tc.want {
+				t.Fatalf("keyFunc(r) = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("falls back without resolved peer", func(t *testing.T) {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "198.51.100.11:443"
+		if got, want := keyFunc(r), ClientIPKey(r); got != want {
+			t.Fatalf("keyFunc(r) = %q, want %q", got, want)
+		}
+	})
+}
 
 func TestConcurrencyGate_AllowsQueuesAndSheds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

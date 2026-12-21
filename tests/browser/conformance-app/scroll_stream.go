@@ -101,6 +101,8 @@ var streamDefs = map[string]*rpc.StreamDef[struct{}, streamMsg]{
 	"slow":  rpc.Stream[struct{}, streamMsg](streamReg, "stream.slow"),
 	"hold":  rpc.Stream[struct{}, streamMsg](streamReg, "stream.hold"),
 	"eof":   rpc.Stream[struct{}, streamMsg](streamReg, "stream.eof"),
+	"dup":   rpc.Stream[struct{}, streamMsg](streamReg, "stream.dup"),
+	"flood": rpc.Stream[struct{}, streamMsg](streamReg, "stream.flood"),
 }
 
 // logStream appends one record to window.__streamLog so a test can observe
@@ -119,6 +121,7 @@ func logStream(kind, detail string) {
 func streamSection(_ context.Context) h.Node {
 	active := rx.New(false)
 	mode := rx.New("")
+	var cancelSub func()
 	start := func(m string) func() {
 		return func() {
 			mode.Set(m)
@@ -131,19 +134,43 @@ func streamSection(_ context.Context) h.Node {
 		h.Button(h.TestID("stream-slow"), h.T("Slow"), h.Click(start("slow"))),
 		h.Button(h.TestID("stream-hold"), h.T("Hold"), h.Click(start("hold"))),
 		h.Button(h.TestID("stream-eof"), h.T("EOF"), h.Click(start("eof"))),
+		h.Button(h.TestID("stream-dup"), h.T("Dup"), h.Click(start("dup"))),
+		h.Button(h.TestID("stream-dup-plain"), h.T("Dup plain"), h.Click(start("dupplain"))),
+		h.Button(h.TestID("stream-flood"), h.T("Flood"), h.Click(start("flood"))),
+		h.Button(h.TestID("stream-flood-cb"), h.T("Flood cb"), h.Click(start("floodcb"))),
+		h.Button(h.TestID("stream-cancel"), h.T("Cancel"), h.Click(func() {
+			if cancelSub != nil {
+				cancelSub()
+			}
+		})),
 		h.Button(h.TestID("stream-dispose"), h.T("Dispose"), h.Click(func() { active.Set(false) })),
 		h.If(active.Get, func(cctx context.Context) h.Node {
 			m := mode.Peek()
 			slow := m == "slow"
-			streamDefs[m].SubscribeWith(cctx, struct{}{},
+			def := streamDefs[m]
+			var opts []rpc.SubscribeOption
+			switch m {
+			case "dup":
+				// Wasm never reconnects, so this only drops repeated ids.
+				opts = append(opts, rpc.ResumeFromCursor())
+			case "dupplain":
+				def = streamDefs["dup"]
+			case "floodcb":
+				def = streamDefs["flood"]
+			}
+			opts = append(opts, rpc.OnDone(func(r rpc.StreamResult) { logStream("done", r.Outcome.String()) }))
+			cancelSub = def.SubscribeWith(cctx, struct{}{},
 				func(v streamMsg) {
 					if slow {
 						time.Sleep(15 * time.Millisecond)
 					}
 					logStream("msg", strconv.Itoa(v.Seq)+":"+v.Text)
+					if m == "floodcb" && v.Seq == 3 {
+						cancelSub()
+					}
 				},
 				func(err error) { logStream("err", err.Error()) },
-				rpc.OnDone(func(r rpc.StreamResult) { logStream("done", r.Outcome.String()) }),
+				opts...,
 			)
 			return h.Span(h.TestID("stream-mounted"), h.T("subscribed "+m))
 		}),

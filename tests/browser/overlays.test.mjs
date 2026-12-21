@@ -290,7 +290,7 @@ function startStaticServer() {
 </head>
 <body style="margin:0">
   <div id="app"></div>
-  <div id="portal-root"></div>
+  <div id="portal-root" data-fw-a11y-overlay-root></div>
   <script src="/wasm_exec.js"></script>
   <script src="/boot.js"></script>
 </body>
@@ -634,6 +634,239 @@ describe("GoWebFrameWerks overlay placement, motion and pointer capture in Chrom
     });
   }
 
+  // Exact geometry for a bottom-start overlay with offset 8: dx is the distance
+  // between the panel's and the anchor's start edges (left in left-to-right
+  // layouts, right in right-to-left ones), dy the gap beyond the anchor's
+  // bottom edge less the offset. Both are 0 when the overlay is on its anchor.
+  const alignExpr = (anchorId, panelId, rtl) => `(() => {
+    const A = window.__rect(${JSON.stringify(anchorId)});
+    const P = window.__rect(${JSON.stringify(panelId)});
+    if (!A || !P) return null;
+    const dx = ${rtl ? "true" : "false"} ? (P.left + P.width) - (A.left + A.width) : P.left - A.left;
+    return { dx, dy: P.top - (A.top + A.height + 8), a: A, p: P };
+  })()`;
+
+  async function waitAligned(anchorId, panelId, rtl = false, ms = 2500) {
+    const deadline = Date.now() + ms;
+    let m = null;
+    while (Date.now() < deadline) {
+      m = await ev(alignExpr(anchorId, panelId, rtl));
+      if (m && Math.abs(m.dx) <= PLACEMENT_TOLERANCE_PX && Math.abs(m.dy) <= PLACEMENT_TOLERANCE_PX) return m;
+      await sleep(40);
+    }
+    throw new Error(`${panelId} not aligned with ${anchorId} (rtl=${rtl}): ${JSON.stringify(m)}`);
+  }
+
+  // hitsPanel reports whether the topmost element at (x, y) is inside the panel.
+  const hitsPanel = (panelId, x, y) => ev(`(() => { const e = document.elementFromPoint(${x}, ${y}); return !!e && !!e.closest('[data-testid="${panelId}"]'); })()`);
+  // expectHit fails with the element that is on top at (x, y) instead.
+  async function expectHit(panelId, x, y) {
+    if (await hitsPanel(panelId, x, y)) return;
+    const top = await ev(`(() => { const e = document.elementFromPoint(${x}, ${y}); return e ? e.tagName + ' ' + (e.closest('[data-testid]')?.getAttribute('data-testid') || '') + ' inert=' + !!e.closest('[inert]') : 'none'; })()`);
+    throw new Error(`${panelId} is not on top at (${x}, ${y}): ${top}`);
+  }
+
+  // pressKey sends a real key press through the browser's input pipeline.
+  async function pressKey(key, code, vk) {
+    const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+  }
+
+  const OPEN_BY_INPUT = (id) => `(() => { const el = window.__q('${id}'); el.focus(); el.value = 'a'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`;
+
+  // addStickyHeader puts a tall sticky header above the app with a z-index
+  // higher than an unstyled overlay's.
+  const addStickyHeader = () => ev(`(() => {
+    const header = document.createElement('div');
+    header.setAttribute('data-testid', 'sticky-header');
+    header.style.cssText = 'position:sticky;top:0;height:48px;background:#fcd34d;z-index:10';
+    document.body.prepend(header);
+    document.body.style.paddingBottom = '700px';
+  })()`);
+
+  // Under a sticky header every overlay follows its anchor. A container with a
+  // transform is its own stacking layer, so only an overlay outside it (the
+  // portal one) can be raised above the header; in a plain container all can.
+  for (const [scenario, raised] of [["overlays-plain", ["menu", "combobox", "portal"]], ["transformed-translate", ["portal"]]]) {
+  guarded(`#56 overlays follow their anchors under a sticky header in ${scenario}, and ${raised.join(", ")} stay above it`, async () => {
+    await load(scenario);
+    await addStickyHeader();
+    const opens = {
+      menu: `window.__click('menu-anchor')`,
+      combobox: OPEN_BY_INPUT("combobox-anchor"),
+      portal: OPEN_BY_INPUT("portal-anchor")
+    };
+    for (const name of ["menu", "combobox", "portal"]) {
+      await ev(`window.scrollTo(0, 0)`);
+      await ev(opens[name]);
+      await cdp.waitFor(`!!window.__q('${name}-panel')`, 3000);
+      await waitAligned(`${name}-anchor`, `${name}-panel`);
+      // Scroll the page until the panel's top edge is under the 48px header.
+      const top0 = (await ev(`window.__rect('${name}-panel')`)).top;
+      for (const y of [top0 - 110, top0 - 60, top0 - 30]) {
+        await ev(`window.scrollTo(0, ${y})`);
+        const m = await waitAligned(`${name}-anchor`, `${name}-panel`);
+        if (raised.includes(name) && m.p.top + 4 < 48 && m.p.top + 4 > 0) {
+          // The header is later in paint order than an unstyled fixed popup and
+          // has z-index 10: only a stacking fix keeps this point on the panel.
+          await expectHit(`${name}-panel`, m.p.left + 4, m.p.top + 4);
+        }
+      }
+      const covered = await ev(`(() => { const r = window.__rect('${name}-panel'); return r.top + 4 < 48 && r.top + 4 > 0; })()`);
+      if (raised.includes(name) && !covered) throw new Error(`${name} panel never reached the header: ${JSON.stringify(await ev(`window.__rect('${name}-panel')`))}`);
+      await ev(`window.scrollTo(0, 0)`);
+      await ev(`(() => { const el = window.__q('${name}-anchor'); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); })()`);
+      await cdp.waitFor(`!window.__q('${name}-panel')`, 3000);
+    }
+  });
+  }
+
+  guarded("#56 logical placement mirrors in a right-to-left layout and stays on the anchor", async () => {
+    await load("transformed-translate");
+    await ev(`document.documentElement.dir = 'rtl'`);
+    for (const [name, open] of [["menu", `window.__click('menu-anchor')`], ["combobox", OPEN_BY_INPUT("combobox-anchor")], ["portal", OPEN_BY_INPUT("portal-anchor")]]) {
+      await ev(open);
+      await cdp.waitFor(`!!window.__q('${name}-panel')`, 3000);
+      // Right-to-left: the popup's start edge is its right edge, on the anchor's.
+      const m = await waitAligned(`${name}-anchor`, `${name}-panel`, true);
+      expect(m.p.width > m.a.width).toBe(true);
+      await ev(`window.scrollTo(0, 40)`);
+      await waitAligned(`${name}-anchor`, `${name}-panel`, true);
+      await resize(700, 560);
+      await waitAligned(`${name}-anchor`, `${name}-panel`, true);
+      await resize(800, 600);
+      await ev(`window.scrollTo(0, 0)`);
+      await ev(`window.__q('${name}-anchor').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await cdp.waitFor(`!window.__q('${name}-panel')`, 3000);
+    }
+  });
+
+  guarded("#56 overlays stay on their anchors under browser zoom and CSS zoom", async () => {
+    await load("transformed-translate");
+    // Browser zoom: 150% means fewer CSS pixels per device pixel.
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 534, height: 400, deviceScaleFactor: 1.5, mobile: false });
+    for (const [name, open] of [["menu", `window.__click('menu-anchor')`], ["combobox", OPEN_BY_INPUT("combobox-anchor")]]) {
+      await ev(open);
+      await cdp.waitFor(`!!window.__q('${name}-panel')`, 3000);
+      await waitAligned(`${name}-anchor`, `${name}-panel`);
+      await ev(`window.scrollTo(0, 50)`);
+      await waitAligned(`${name}-anchor`, `${name}-panel`);
+      await ev(`window.scrollTo(0, 0)`);
+      await ev(`window.__q('${name}-anchor').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await cdp.waitFor(`!window.__q('${name}-panel')`, 3000);
+    }
+    // CSS zoom on an ancestor scales both the anchor and the popup's offsets.
+    await load("transformed-translate");
+    await ev(`document.body.style.zoom = '1.25'`);
+    for (const [name, open] of [["menu", `window.__click('menu-anchor')`], ["combobox", OPEN_BY_INPUT("combobox-anchor")], ["portal", OPEN_BY_INPUT("portal-anchor")]]) {
+      await ev(open);
+      await cdp.waitFor(`!!window.__q('${name}-panel')`, 3000);
+      const m = await waitAligned(`${name}-anchor`, `${name}-panel`, false, 3000).catch((e) => { throw new Error(`css zoom 1.25: ${e.message}`); });
+      await ev(`window.scrollTo(0, 50)`);
+      await waitAligned(`${name}-anchor`, `${name}-panel`);
+      expect(m.p.height > 0).toBe(true);
+      await ev(`window.scrollTo(0, 0)`);
+      await ev(`window.__q('${name}-anchor').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+      await cdp.waitFor(`!window.__q('${name}-panel')`, 3000);
+    }
+  });
+
+  guarded("#56 portal overlay escapes overflow clipping that cuts off an in-place overlay", async () => {
+    await load("transformed-translate");
+    // Cut the transformed container off just below the field rows so a listbox
+    // beside its field would be clipped, while the portaled one is not.
+    await ev(`(() => { const t = window.__q('transformed'); t.style.overflow = 'hidden'; t.style.height = '370px'; })()`);
+    await ev(OPEN_BY_INPUT("combobox-anchor"));
+    await ev(OPEN_BY_INPUT("portal-anchor"));
+    await cdp.waitFor(`!!window.__q('portal-panel') && !!window.__q('combobox-panel')`, 3000);
+    const portal = await waitAligned("portal-anchor", "portal-panel");
+    const container = await ev(`window.__rect('transformed')`);
+    // The portaled panel extends past the clipping container...
+    expect(portal.p.top + portal.p.height > container.top + container.height).toBe(true);
+    // ...and its lowest visible pixel is still hit-testable.
+    await expectHit("portal-panel", portal.p.left + 10, portal.p.top + portal.p.height - 6);
+    // The in-place listbox of a field inside the container is clipped there.
+    const inPlace = await waitAligned("combobox-anchor", "combobox-panel");
+    const clippedAt = Math.min(container.top + container.height, inPlace.p.top + inPlace.p.height) - 6;
+    await expectHit("combobox-panel", inPlace.p.left + 10, clippedAt);
+    expect(await hitsPanel("combobox-panel", inPlace.p.left + 10, container.top + container.height + 6)).toBe(false);
+  });
+
+  guarded("#56 keyboard alone opens, repositions and dismisses overlays and returns focus", async () => {
+    await load("transformed-translate");
+    // Menu: ArrowDown on the trigger opens it, Escape closes it and returns focus.
+    await ev(`window.__q('menu-anchor').focus()`);
+    await pressKey("ArrowDown", "ArrowDown", 40);
+    await cdp.waitFor(`!!window.__q('menu-panel')`, 3000);
+    await waitAligned("menu-anchor", "menu-panel");
+    await ev(`window.scrollTo(0, 40)`);
+    await waitAligned("menu-anchor", "menu-panel");
+    await resize(640, 480);
+    await waitAligned("menu-anchor", "menu-panel");
+    await resize(800, 600);
+    await pressKey("ArrowDown", "ArrowDown", 40);
+    expect(await ev(`!!document.activeElement && !!document.activeElement.closest('[data-testid="menu-panel"]')`)).toBe(true);
+    await pressKey("Escape", "Escape", 27);
+    await cdp.waitFor(`!window.__q('menu-panel')`, 3000);
+    await cdp.waitFor(`document.activeElement?.getAttribute('data-testid') === 'menu-anchor'`, 3000);
+
+    // Combobox: typing opens the list, arrows and Enter choose, Escape closes.
+    for (const id of ["combobox", "portal"]) {
+      await ev(`window.scrollTo(0, 0)`);
+      await ev(`window.__q('${id}-anchor').focus()`);
+      await cdp.send("Input.insertText", { text: "a" });
+      await cdp.waitFor(`!!window.__q('${id}-panel')`, 3000);
+      await waitAligned(`${id}-anchor`, `${id}-panel`);
+      await ev(`window.scrollTo(0, 30)`);
+      await waitAligned(`${id}-anchor`, `${id}-panel`);
+      await pressKey("ArrowDown", "ArrowDown", 40);
+      await pressKey("Enter", "Enter", 13);
+      await cdp.waitFor(`!window.__q('${id}-panel')`, 3000);
+      expect(await ev(`window.__q('${id}-anchor').value`)).toBe("Beta");
+      expect(await ev(`document.activeElement?.getAttribute('data-testid')`)).toBe(`${id}-anchor`);
+      await pressKey("ArrowDown", "ArrowDown", 40);
+      await cdp.waitFor(`!!window.__q('${id}-panel')`, 3000);
+      await waitAligned(`${id}-anchor`, `${id}-panel`);
+      await pressKey("Escape", "Escape", 27);
+      await cdp.waitFor(`!window.__q('${id}-panel')`, 3000);
+      expect(await ev(`document.activeElement?.getAttribute('data-testid')`)).toBe(`${id}-anchor`);
+    }
+  });
+
+  guarded("#56 overlays inside a modal dialog align, receive pointer input and dismiss one layer at a time", async () => {
+    await load("modal-overlays");
+    await ev(`window.__q('dialog-trigger').focus()`);
+    await ev(`window.__click('dialog-trigger')`);
+    await cdp.waitFor(`!!window.__q('dialog') && !!window.__q('local-anchor')`, 3000);
+    for (const id of ["local", "portal"]) {
+      await ev(`window.__q('${id}-anchor').focus()`);
+      await cdp.send("Input.insertText", { text: "a" });
+      await cdp.waitFor(`!!window.__q('${id}-panel')`, 3000);
+      const m = await waitAligned(`${id}-anchor`, `${id}-panel`);
+      // The listbox is above the backdrop and receives a real pointer click,
+      // even when it lives in #portal-root outside the dialog.
+      await expectHit(`${id}-panel`, m.p.left + 10, m.p.top + 10);
+      const option = await ev(`(() => { const o = window.__q('${id}-panel').querySelector('[role="option"]'); const r = o.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: option.x, y: option.y, button: "left", clickCount: 1 });
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: option.x, y: option.y, button: "left", clickCount: 1 });
+      await cdp.waitFor(`!window.__q('${id}-panel')`, 3000);
+      expect(await ev(`window.__q('${id}-anchor').value`)).toBe("Alpha");
+      // Escape with the list open closes the list only; the dialog stays.
+      await ev(`window.__q('${id}-anchor').focus()`);
+      await pressKey("ArrowDown", "ArrowDown", 40);
+      await cdp.waitFor(`!!window.__q('${id}-panel')`, 3000);
+      await pressKey("Escape", "Escape", 27);
+      await cdp.waitFor(`!window.__q('${id}-panel')`, 3000);
+      expect(await ev(`!!window.__q('dialog')`)).toBe(true);
+    }
+    // A second Escape closes the dialog and focus returns to its trigger.
+    await ev(`window.__q('local-anchor').focus()`);
+    await pressKey("Escape", "Escape", 27);
+    await cdp.waitFor(`!window.__q('dialog')`, 3000);
+    await cdp.waitFor(`document.activeElement?.getAttribute('data-testid') === 'dialog-trigger'`, 3000);
+  });
+
   guarded("#62 ElRef pointer capture routes real mouse events to the element and releases", async () => {
     await load("pointer");
     const text = (id) => ev(`window.__q('${id}').textContent`);
@@ -664,6 +897,77 @@ describe("GoWebFrameWerks overlay placement, motion and pointer capture in Chrom
     // A pointer id that is not active is refused.
     await ev(`window.__click('bogus-btn')`);
     await cdp.waitFor(`window.__q('cap-bogus').textContent === 'false'`, 3000);
+  });
+
+  guarded("#62 ElRef pointer capture captures and releases a touch pointer", async () => {
+    await load("pointer");
+    const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: points.map(([x, y, id]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 }))
+    });
+    await touch("touchStart", [[100, 100, 7]]);
+    await cdp.waitFor(`window.__q('cap-granted').textContent === 'true'`, 3000);
+    expect(await ev(`window.__q('cap-has').textContent`)).toBe("true");
+    await touch("touchMove", [[600, 500, 7]]);
+    await cdp.waitFor(`parseInt(window.__q('cap-moves').textContent) > 0`, 3000);
+    await touch("touchEnd", []);
+    await cdp.waitFor(`window.__q('cap-released').textContent === 'false'`, 3000);
+    await cdp.waitFor(`window.__q('cap-lost').textContent === '1'`, 3000);
+  });
+
+  guarded("#62 ElRef keeps two captured pointers independent", async () => {
+    await load("pointer");
+    const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: points.map(([x, y, id]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 }))
+    });
+    const box = `document.querySelector('[data-testid="capture-box"]')`;
+    await ev(`window.__got = new Set(); ${box}.addEventListener('pointerdown', (e) => window.__got.add(e.pointerId));`);
+    await touch("touchStart", [[100, 100, 1]]);
+    await cdp.waitFor(`window.__got.size === 1`, 3000);
+    await touch("touchStart", [[100, 100, 1], [120, 120, 2]]);
+    await cdp.waitFor(`window.__got.size === 2`, 3000);
+    const [idA, idB] = JSON.parse(await ev(`JSON.stringify([...window.__got])`));
+    expect(idA).not.toBe(idB);
+    await cdp.waitFor(`${box}.hasPointerCapture(${idA}) && ${box}.hasPointerCapture(${idB})`, 3000);
+
+    // Lifting the second finger releases only its capture; the first still routes
+    // moves far outside the box to it.
+    await touch("touchEnd", [[120, 120, 2]]);
+    await cdp.waitFor(`!${box}.hasPointerCapture(${idB})`, 3000);
+    expect(await ev(`${box}.hasPointerCapture(${idA})`)).toBe(true);
+    const before = parseInt(await ev(`window.__q('cap-moves').textContent`));
+    await touch("touchMove", [[600, 500, 1]]);
+    await cdp.waitFor(`parseInt(window.__q('cap-moves').textContent) > ${before}`, 3000);
+    await touch("touchEnd", []);
+    await cdp.waitFor(`!${box}.hasPointerCapture(${idA})`, 3000);
+  });
+
+  guarded("#62 ElRef releases pointer capture when the element unmounts mid-drag", async () => {
+    await load("pointer");
+    const mouse = (type, x, y, extra = {}) => cdp.send("Input.dispatchMouseEvent", {
+      type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...extra
+    });
+    await mouse("mouseMoved", 100, 100, { button: "none", buttons: 0 });
+    await mouse("mousePressed", 100, 100);
+    await cdp.waitFor(`window.__q('cap-has').textContent === 'true'`, 3000);
+    await mouse("mouseMoved", 300, 300);
+    await cdp.waitFor(`parseInt(window.__q('cap-moves').textContent) >= 1`, 3000);
+
+    // Unmount the captured element while the button is still down.
+    await ev(`window.__click('unmount-btn')`);
+    await cdp.waitFor(`document.querySelector('[data-testid="capture-box"]') === null`, 3000);
+    const moves = await ev(`window.__q('cap-moves').textContent`);
+    const lost = await ev(`window.__q('cap-lost').textContent`);
+    await mouse("mouseMoved", 400, 400);
+    await mouse("mouseMoved", 450, 420);
+    await mouse("mouseReleased", 450, 420);
+    await sleep(150);
+    expect(await ev(`window.__q('cap-moves').textContent`)).toBe(moves);
+    expect(await ev(`window.__q('cap-lost').textContent`)).toBe(lost);
+    // The unbound ElRef reports no capture for either pointer.
+    await ev(`window.__click('probe-btn')`);
+    await cdp.waitFor(`window.__q('cap-probe').textContent === 'false'`, 3000);
   });
 
   guarded("#62 css.RangeThumbWebKit and RangeTrackWebKit style an <input type=range> in Chromium", async () => {

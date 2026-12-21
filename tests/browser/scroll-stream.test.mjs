@@ -697,6 +697,60 @@ describe("rpc stream reader in real Chromium (#86)", () => {
     expect(log[log.length - 1]).toBe("done|canceled");
   });
 
+  guarded("repeated event IDs are delivered once under ResumeFromCursor, event without an ID always, then one completion", async () => {
+    await reload();
+    await tl.fireEvent.click("stream-dup");
+    await tl.waitFor(`(window.__streamLog || []).some((l) => l.startsWith("done|"))`);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await streamLog()).toEqual(["msg|1:dup", "msg|2:dup", "msg|7:dup", "msg|7:dup", "done|completed"]);
+  });
+
+  guarded("without ResumeFromCursor every repeated event ID is delivered", async () => {
+    await reload();
+    await tl.fireEvent.click("stream-dup-plain");
+    await tl.waitFor(`(window.__streamLog || []).some((l) => l.startsWith("done|"))`);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await streamLog()).toEqual(["msg|1:dup", "msg|2:dup", "msg|1:dup", "msg|7:dup", "msg|2:dup", "msg|7:dup", "done|completed"]);
+  });
+
+  // cancelDuringSend starts the flood stream through button, waits for events,
+  // cancels through cancelButton and checks the cancel is the only terminal
+  // outcome, nothing is delivered afterwards and the server saw the connection
+  // close while it was still sending.
+  const cancelDuringSend = async (button, cancelButton) => {
+    await reload();
+    const before = await serverState();
+    await tl.fireEvent.click(button);
+    await tl.waitFor(`(window.__streamLog || []).filter((l) => l.startsWith("msg|")).length >= 3`);
+    if (cancelButton) await tl.fireEvent.click(cancelButton);
+    await tl.waitFor(`(window.__streamLog || []).some((l) => l.startsWith("done|"))`);
+    const deadline = Date.now() + 10000;
+    let state = await serverState();
+    while ((state.closed.flood || 0) < (before.closed.flood || 0) + 1 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+      state = await serverState();
+    }
+    expect(state.opened.flood).toBe((before.opened.flood || 0) + 1);
+    expect(state.closed.flood).toBe((before.closed.flood || 0) + 1);
+    const settled = await streamLog();
+    await new Promise((r) => setTimeout(r, 300));
+    const log = await streamLog();
+    expect(log).toEqual(settled);
+    expect(log.filter((l) => l.startsWith("done|"))).toEqual(["done|canceled"]);
+    expect(log.filter((l) => l.startsWith("err|"))).toEqual([]);
+    expect(log[log.length - 1]).toBe("done|canceled");
+    return log;
+  };
+
+  guarded("canceling while the server is sending runs no callback afterwards and closes the server connection", async () => {
+    await cancelDuringSend("stream-flood", "stream-cancel");
+  });
+
+  guarded("a callback that cancels its own subscription gets no further callback", async () => {
+    const log = await cancelDuringSend("stream-flood-cb", null);
+    expect(log.filter((l) => l.startsWith("msg|"))).toEqual(["msg|1:flood", "msg|2:flood", "msg|3:flood"]);
+  });
+
   guarded("Zero uncaught page exceptions or console errors (stream)", async () => {
     expect(pageErrors).toHaveLength(0);
   });

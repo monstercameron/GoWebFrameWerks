@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 // Command stream-server serves the conformance app and hand-written SSE
 // endpoints that exercise the Wasm rpc stream reader: events split across
 // several TCP writes, a burst for a slow consumer, a stream held open until the
@@ -7,6 +9,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -15,11 +18,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/rpc/grpcws"
 )
 
 const indexHTML = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>stream</title></head>
+<html lang="en"><head><meta charset="utf-8"><title>stream</title><meta name="fw-build" content="b1"></head>
 <body><div id="app"></div><div id="portal-root"></div>
 <script src="/wasm_exec.js"></script><script src="/boot.js"></script></body></html>`
 
@@ -35,6 +41,9 @@ type counters struct {
 	mu     sync.Mutex
 	Opened map[string]int `json:"opened"`
 	Closed map[string]int `json:"closed"`
+	// Writes counts executions of the grpcws Write handler; a retired call
+	// must never reach it.
+	Writes int `json:"writes"`
 }
 
 func (c *counters) add(m map[string]int, name string) {
@@ -103,10 +112,39 @@ func main() {
 		case "hold":
 			write("event: data\ndata: {\"seq\":1,\"text\":\"held\"}\n\n")
 			<-r.Context().Done()
+		case "dup":
+			// Ids 1 and 2 are repeated, as a server that replays after a drop does.
+			// The id-less event repeats too and must always be delivered.
+			ev := func(id string, seq int) string {
+				line := fmt.Sprintf("event: data\ndata: {\"seq\":%d,\"text\":\"dup\"}\n\n", seq)
+				if id != "" {
+					line = "id: " + id + "\n" + line
+				}
+				return line
+			}
+			write(ev("1", 1) + ev("2", 2))
+			write(ev("1", 1) + ev("", 7))
+			write("id:")
+			write(" 2\n" + ev("", 2)[len("event: data\n"):] + ev("", 7))
+			write("event: end\ndata: {}\n\n")
+		case "flood":
+			// Sends until the client goes away, so a cancel always lands mid-send.
+			// The first events leave in one write, so one chunk holds several.
+			for i := 1; r.Context().Err() == nil; i++ {
+				if _, err := fmt.Fprintf(w, "event: data\ndata: {\"seq\":%d,\"text\":\"flood\"}\n\n", i); err != nil {
+					return
+				}
+				if i < 5 {
+					continue
+				}
+				fl.Flush()
+				time.Sleep(5 * time.Millisecond)
+			}
 		case "eof":
 			write("event: data\ndata: {\"seq\":1,\"text\":\"partial\"}\n\n")
 		}
 	})
+	registerGRPCWS(mux, c)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -114,4 +152,34 @@ func main() {
 	}
 	fmt.Printf("LISTENING http://%s\n", ln.Addr())
 	_ = http.Serve(ln, mux)
+}
+
+// registerGRPCWS serves a grpcws endpoint whose build policy is changed at run
+// time by POST /_retire?build=<current>&tolerate=<build>, so a test can retire
+// the build of a page that already holds an open socket.
+func registerGRPCWS(mux *http.ServeMux, c *counters) {
+	var policy atomic.Pointer[grpcws.BuildPolicy]
+	set := func(current string, tolerated ...string) {
+		p := grpcws.NewBuildPolicy(current, tolerated...)
+		policy.Store(&p)
+	}
+	set("b1")
+	srv := grpcws.NewServer(grpcws.WithBuildPolicy(func(ctx context.Context, build string) (string, bool) {
+		return (*policy.Load())(ctx, build)
+	}))
+	grpcws.RegisterUnary(srv, "/t.S/Write", grpcws.StringCodec{}, grpcws.StringCodec{}, func(_ context.Context, req string) (string, error) {
+		c.mu.Lock()
+		c.Writes++
+		c.mu.Unlock()
+		return "ok:" + req, nil
+	})
+	grpcws.RegisterUnary(srv, "/t.S/Fail", grpcws.StringCodec{}, grpcws.StringCodec{}, func(context.Context, string) (string, error) {
+		return "", grpcws.NewStatus(grpcws.FailedPrecondition, "not ready")
+	})
+	mux.Handle("/_fw/grpc-ws", srv)
+	mux.HandleFunc("POST /_retire", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		set(q.Get("build"), q["tolerate"]...)
+		w.WriteHeader(http.StatusNoContent)
+	})
 }

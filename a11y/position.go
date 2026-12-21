@@ -83,6 +83,55 @@ type PositionOptions struct {
 	Padding   float64
 	Flip      bool
 	Shift     bool
+	// Logical makes Placement follow the popup's text direction: in a
+	// right-to-left context the start and end placements trade sides, so
+	// BottomStart aligns the popup with the anchor's right edge and Left and
+	// Right swap. The default (false) keeps the physical placements.
+	Logical bool
+	// ZIndex, when positive, is applied to the popup as its z-index so a
+	// sticky header or another stacking layer cannot cover it. The default
+	// (0) leaves the stacking order to the page.
+	ZIndex int
+}
+
+// MirrorPlacement returns the placement on the opposite side of the
+// horizontal axis: start and end swap for top and bottom placements, and left
+// and right swap for side placements. It is how a Logical placement resolves
+// in a right-to-left context.
+func MirrorPlacement(p Placement) Placement {
+	switch p {
+	case BottomStart:
+		return BottomEnd
+	case BottomEnd:
+		return BottomStart
+	case TopStart:
+		return TopEnd
+	case TopEnd:
+		return TopStart
+	case RightStart:
+		return LeftStart
+	case Right:
+		return Left
+	case RightEnd:
+		return LeftEnd
+	case LeftStart:
+		return RightStart
+	case Left:
+		return Right
+	case LeftEnd:
+		return RightEnd
+	default:
+		return p
+	}
+}
+
+// resolvePlacement applies MirrorPlacement to opts when it is Logical and the
+// popup's direction is right-to-left.
+func resolvePlacement(opts PositionOptions, rtl bool) PositionOptions {
+	if opts.Logical && rtl {
+		opts.Placement = MirrorPlacement(normalizePlacement(opts.Placement))
+	}
+	return opts
 }
 
 // DefaultPositionOptions returns the recommended defaults for overlay positioning
@@ -391,9 +440,13 @@ func (o *PositionedOverlay) Style() h.Item {
 	if o == nil {
 		return nil
 	}
-	return h.Items(
-		overlayBaseStyle,
+	items := []h.Item{overlayBaseStyle}
+	if o.opts.ZIndex > 0 {
+		items = append(items, css.Style(css.ZIndex(o.opts.ZIndex)))
+	}
+	items = append(items,
 		css.BindPx("--fw-ov-x", o.x.Get),
 		css.BindPx("--fw-ov-y", o.y.Get),
 	)
+	return h.Items(items...)
 }

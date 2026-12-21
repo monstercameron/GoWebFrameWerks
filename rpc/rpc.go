@@ -827,9 +827,10 @@ func (s *StreamDef[In, Out]) SubscribeWith(ctx context.Context, in In, onMsg fun
 	}
 	context.AfterFunc(subCtx, func() { st.finish(subCtx, StreamCanceled, subCtx.Err()) })
 	onRaw := func(raw []byte) {
-		if st.finished() {
+		if !st.enter(subCtx) {
 			return
 		}
+		defer st.exit()
 		var out Out
 		if err := s.m.codec.Unmarshal(raw, &out); err != nil {
 			if onErr != nil {
@@ -842,9 +843,11 @@ func (s *StreamDef[In, Out]) SubscribeWith(ctx context.Context, in In, onMsg fun
 		}
 	}
 	onError := func(err error) {
-		if onErr != nil && !st.finished() {
-			onErr(err)
+		if onErr == nil || !st.enter(subCtx) {
+			return
 		}
+		defer st.exit()
+		onErr(err)
 	}
 	if fn, ok := transportFromContext(subCtx); ok {
 		// Why: a test transport serves the stream, so no connection is opened.

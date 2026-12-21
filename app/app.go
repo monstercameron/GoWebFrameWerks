@@ -8,6 +8,7 @@ import (
 	"html"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/flags"
@@ -228,6 +229,56 @@ func WithRPC(reg RPCProvider) Option {
 // and before route loaders run. A nil admission leaves the existing behavior.
 func WithSSRAdmission(admission SSRAdmission) Option {
 	return optionFunc(func(a *App) { a.ssrAdmission = admission })
+}
+
+// SSRAdmissionOutcome says how SSR admission ended for one request.
+type SSRAdmissionOutcome string
+
+// SSRAdmissionOutcome values.
+const (
+	// SSRAdmitted means the render was admitted (or needed no admission) and ran.
+	SSRAdmitted SSRAdmissionOutcome = "admitted"
+	// SSRRejected means admission failed and the request got a 503. A route
+	// deadline that expired while waiting is also reported as rejected.
+	SSRRejected SSRAdmissionOutcome = "rejected"
+	// SSRCancelled means the request context was cancelled while it waited.
+	SSRCancelled SSRAdmissionOutcome = "cancelled"
+)
+
+// SSRAdmissionEvent describes one SSR route render for WithSSRObserver. It is
+// delivered once per rendered route (never for redirects, denied routes or
+// 404s), after the render ends and any admission capacity is released.
+type SSRAdmissionEvent struct {
+	// Pattern is the resolved route pattern.
+	Pattern string
+	// Outcome is the admission outcome.
+	Outcome SSRAdmissionOutcome
+	// Streamed reports whether the streamed render path served the request.
+	Streamed bool
+	// Queue is the time spent waiting inside SSRAdmission.Acquire.
+	Queue time.Duration
+	// Loader is the time spent running the route loaders and view function.
+	Loader time.Duration
+	// FirstByte is the time from the start of the render to the moment the
+	// response head was ready to commit (streamed) or the buffered document was
+	// complete (buffered).
+	FirstByte time.Duration
+}
+
+// WithSSRDeadline gives every rendered route a deadline of d, counted from the
+// start of the SSR render, so time spent waiting in SSRAdmission comes out of
+// the budget the loaders see. A request context that already has an earlier
+// deadline keeps it. Zero or negative d (the default) adds no deadline.
+func WithSSRDeadline(d time.Duration) Option {
+	return optionFunc(func(a *App) { a.ssrDeadline = d })
+}
+
+// WithSSRObserver reports queue time, loader duration, first-byte time and the
+// admission outcome for every rendered route. fn runs on the request goroutine
+// after the render ends, never while the framework holds a lock; it must not
+// block. A nil fn leaves observation off.
+func WithSSRObserver(fn func(SSRAdmissionEvent)) Option {
+	return optionFunc(func(a *App) { a.ssrObserver = fn })
 }
 
 // WithParallel attaches a ParallelRunner (e.g. parallel.NewPool(reg)) to the application.
