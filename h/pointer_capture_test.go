@@ -1,9 +1,11 @@
 package h
 
 import (
+	"context"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 // captureFake is a mounted element handle that records pointer capture per pointer ID.
@@ -90,4 +92,41 @@ func TestElRefPointerCaptureWithoutPlatformSupport(t *testing.T) {
 		t.Fatal("got capture held, want false without PointerCaptureHandle")
 	}
 	ref.ReleasePointerCapture(1)
+}
+
+func TestElRefPointerCaptureMultiplePointersAndUnmount(t *testing.T) {
+	fake := &captureFake{fakeDOMNode: newFakeDOMNode("div", nil), connected: true, captured: map[int]bool{}}
+	ref := &ElRef{}
+	ref.Bind(fake)
+	for _, id := range []int{4, 9} {
+		if !ref.SetPointerCapture(id) {
+			t.Fatalf("SetPointerCapture(%d) got false, want true", id)
+		}
+	}
+	if !ref.HasPointerCapture(4) || !ref.HasPointerCapture(9) {
+		t.Fatal("got one or more pointers uncaptured, want both captured")
+	}
+	ref.Bind(nil)
+	if len(fake.captured) != 0 {
+		t.Fatalf("got %v captured pointers after unmount, want none", fake.captured)
+	}
+}
+
+func TestOnMountReleasesPointerCaptureOnOwnerDisposal(t *testing.T) {
+	fake := &captureFake{fakeDOMNode: newFakeDOMNode("div", nil), connected: true, captured: map[int]bool{}}
+	ctx, owner := rx.NewRootContext(context.Background())
+	var ref *ElRef
+	OnMount(func(_ context.Context, el *ElRef) {
+		ref = el
+	}).(view.MountHook).Fn(ctx, fake)
+	if !ref.SetPointerCapture(3) || !fake.captured[3] {
+		t.Fatal("got capture not held after SetPointerCapture, want held")
+	}
+	owner.Dispose()
+	if len(fake.captured) != 0 {
+		t.Fatalf("got %v captured pointers after owner disposal, want none", fake.captured)
+	}
+	if ref.HasPointerCapture(3) {
+		t.Fatal("got HasPointerCapture true after owner disposal, want false")
+	}
 }

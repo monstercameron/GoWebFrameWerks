@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.16.0",
+  "currentVersion": "1.17.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -4085,6 +4085,16 @@
       "version": "1.16.0",
       "date": "2026-12-20",
       "summary": "safe previews of dropped and pasted images, beforeinput text and type on h.Event, portable clipboard writes, and server options on the routed gRPC-WebSocket proxy",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.17.0",
+      "date": "2026-12-20",
+      "summary": "overlays that follow right-to-left text, zoom, sticky headers and modals, rpc streams that stop calling back once cancelled, SSR admission deadlines and timing, gRPC-WebSocket socket retirement and build options, and grpc-go interop tests",
       "added": [],
       "deprecated": [],
       "renamed": [],

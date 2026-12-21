@@ -4,6 +4,7 @@ package grpcws
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -104,6 +105,27 @@ func (s *serverStream) checkDelivery() error {
 	s.mu.Unlock()
 	s.releaseQueue()
 	s.cancel()
+	if s.onDeliveryDenied != nil {
+		s.onDeliveryDenied()
+	}
 	s.notify()
 	return st
+}
+
+// retireOnDenial returns the callback a stream runs after a delivery denial, or
+// nil when the option is off. The callback cancels the connection and closes
+// the WebSocket with 1008 exactly once however many streams are denied. It is
+// called with no stream or connection lock held; closing may wait for an
+// in-flight write, which the socket's write timeout bounds.
+func retireOnDenial(enabled bool, cancel context.CancelFunc, ws *wsFrameConn) func() {
+	if !enabled {
+		return nil
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			_ = ws.closeWithCode(1008, "session no longer authorized")
+		})
+	}
 }

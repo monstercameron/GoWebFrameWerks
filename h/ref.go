@@ -12,8 +12,9 @@ import (
 // ElRef holds a safe, portable reference to a mounted DOM element.
 // Calling methods on a nil or unmounted *ElRef is a safe no-op.
 type ElRef struct {
-	mu     sync.RWMutex
-	handle view.ElementHandle
+	mu       sync.RWMutex
+	handle   view.ElementHandle
+	captured map[int]view.PointerCaptureHandle
 }
 
 // Bind attaches or clears the backing ElementHandle for this ElRef.
@@ -22,8 +23,16 @@ func (r *ElRef) Bind(handle view.ElementHandle) {
 		return
 	}
 	r.mu.Lock()
+	var captured map[int]view.PointerCaptureHandle
+	if handle == nil {
+		captured = r.captured
+		r.captured = nil
+	}
 	r.handle = handle
 	r.mu.Unlock()
+	for id, pc := range captured {
+		pc.ReleasePointerCapture(id)
+	}
 }
 
 func (r *ElRef) getHandle() view.ElementHandle {
@@ -139,7 +148,23 @@ func (r *ElRef) IsConnected() bool {
 // removed; OnLostPointerCapture reports that loss.
 func (r *ElRef) SetPointerCapture(pointerID int) bool {
 	if pc := r.pointerCaptureHandle(); pc != nil {
-		return pc.SetPointerCapture(pointerID)
+		if !pc.SetPointerCapture(pointerID) {
+			return false
+		}
+		r.mu.Lock()
+		bound := r.handle != nil
+		if bound {
+			if r.captured == nil {
+				r.captured = make(map[int]view.PointerCaptureHandle)
+			}
+			r.captured[pointerID] = pc
+		}
+		r.mu.Unlock()
+		if !bound {
+			pc.ReleasePointerCapture(pointerID)
+			return false
+		}
+		return true
 	}
 	return false
 }
@@ -150,6 +175,11 @@ func (r *ElRef) SetPointerCapture(pointerID int) bool {
 func (r *ElRef) ReleasePointerCapture(pointerID int) {
 	if pc := r.pointerCaptureHandle(); pc != nil {
 		pc.ReleasePointerCapture(pointerID)
+		if r != nil {
+			r.mu.Lock()
+			delete(r.captured, pointerID)
+			r.mu.Unlock()
+		}
 	}
 }
 

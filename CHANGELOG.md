@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.17.0] - 2026-12-20
+
+### Added
+
+- `a11y`: `PositionOptions.Logical` places start and end alignments by the popup's text direction, so `BottomStart` aligns to the anchor's right edge in right-to-left layouts, and `MirrorPlacement` mirrors a placement. `PositionOptions.ZIndex` keeps a popup above a sticky header. A body-level portal root marked with `a11y.OverlayRootAttr` stays usable when a modal `FocusTrap` makes the background inert (#56).
+- `app`: `WithSSRDeadline(d)` sets an SSR deadline from the start of the render, so time spent waiting in `WithSSRAdmission` comes out of what loaders get. `WithSSRObserver(fn)` reports an `SSRAdmissionEvent` per rendered route with queue, loader and first-byte times and the outcome (`SSRAdmitted`, `SSRRejected`, `SSRCancelled`), in buffered and streamed SSR (#93).
+- `app`: `ResolvedPeerKeyFunc()` keys the HTTP rate limiter by the client address that `ResolvePeer` validated, and falls back to the socket address (#106).
+- `rpc/grpcws`: `WithCloseOnDeliveryDenial(true)` closes the WebSocket once with code 1008 when a delivery check denies a stream, so an application can retire the socket of a rotated session. It works on `Server`, `UpstreamProxy` and the routed proxy; off by default (#109).
+- `rpc/grpcws`: `WithServerBuildVersion(current, tolerated...)` retires old client builds from the same values given to `app.WithBuildVersion`; an explicit `WithBuildPolicy` still wins (#110).
+- Tests: an isolated module, `rpc/grpcws/internal/interop`, runs grpcws clients through `UpstreamProxy` against a real grpc-go server in all four call modes, with metadata, trailers, status codes, deadlines and cancellation, plus compile-fail tests for mismatched method types (#87). A real-Chromium test retires a page's build over an open socket and checks the update banner and reload (#110). Real-connection tests cover routed-proxy credit release on RESET, cancel and drain, and per-socket bounds across two live sockets (#120). A two-instance test drains one server and resumes a stream on another from an application cursor (#91).
+- CI: a `scaffold-build` job builds a fresh scaffold of every `fw new` template against the commit (#34), and a `grpc-interop` job runs the grpc-go interop module.
+
+### Fixed
+
+- `rpc`: once `cancel()` returns, no message or error callback of that stream subscription runs; before, callbacks could keep arriving because cancellation was applied asynchronously. `OnDone` now runs after the last callback that was already running (#86).
+- `rpc`: on js/wasm, `ResumeFromCursor()` drops an event whose `id:` the connection already delivered, as native does (#86).
+- `rpc/grpcws`: the proxy kept no custom metadata on a trailers-only error reply from an upstream gRPC server; it now copies it into the trailers (#87).
+- `rpc/grpcws`: when an upstream server enforced a forwarded deadline a moment before the proxy, the proxy reported `Unavailable` or `Internal`; it now reports `DeadlineExceeded`, and `Canceled` for a client cancel.
+- `a11y`: a portal overlay under CSS `zoom` was placed off its anchor; the zoom is now measured (#56).
+- `h`: `ElRef` releases the pointers it captured when its element unmounts (#62).
+
 ## [1.16.0] - 2026-12-20
 
 ### Added

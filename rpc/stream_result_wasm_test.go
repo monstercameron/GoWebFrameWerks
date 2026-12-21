@@ -4,6 +4,7 @@ package rpc
 
 import (
 	"context"
+	"slices"
 	"syscall/js"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ const (
 	stepHang = "\x00hang" // reader never settles
 )
 
-func installFakeFetch(t *testing.T, status int, steps []string) {
+func installFakeFetch(t *testing.T, status int, steps []string) (cancels *int) {
 	t.Helper()
 	g := js.Global()
 	old := g.Get("fetch")
@@ -43,7 +44,8 @@ func installFakeFetch(t *testing.T, status int, steps []string) {
 		js.CopyBytesToJS(arr, []byte(step))
 		return promise.Call("resolve", map[string]any{"done": false, "value": arr})
 	})
-	cancel := js.FuncOf(func(js.Value, []js.Value) any { return nil })
+	cancelCount := new(int)
+	cancel := js.FuncOf(func(js.Value, []js.Value) any { *cancelCount++; return nil })
 	reader := map[string]any{"read": read, "cancel": cancel}
 	getReader := js.FuncOf(func(js.Value, []js.Value) any { return reader })
 	fetch := js.FuncOf(func(js.Value, []js.Value) any {
@@ -63,6 +65,7 @@ func installFakeFetch(t *testing.T, status int, steps []string) {
 		cancel.Release()
 		getReader.Release()
 	})
+	return cancelCount
 }
 
 func TestStreamResultWasm(t *testing.T) {
@@ -159,5 +162,92 @@ func TestStreamResultWasmCancelAndDeadline(t *testing.T) {
 			case <-time.After(50 * time.Millisecond):
 			}
 		})
+	}
+}
+
+func wasmSub(def *StreamDef[string, int], ctx context.Context, msgs *[]int, opts ...SubscribeOption) (cancel func(), done chan StreamResult) {
+	done = make(chan StreamResult, 4)
+	opts = append(opts, OnDone(func(r StreamResult) { done <- r }))
+	return def.SubscribeWith(ctx, "x", func(n int) { *msgs = append(*msgs, n) }, nil, opts...), done
+}
+
+func wasmOneResult(t *testing.T, done chan StreamResult) StreamResult {
+	t.Helper()
+	var r StreamResult
+	select {
+	case r = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no terminal result")
+	}
+	select {
+	case r2 := <-done:
+		t.Fatalf("second terminal result %+v", r2)
+	case <-time.After(50 * time.Millisecond):
+	}
+	return r
+}
+
+// TestStreamWasmDuplicateIDs checks that the Wasm reader drops an event whose
+// id it already delivered under ResumeFromCursor, keeps events without an id,
+// and delivers every duplicate when the option is off or SingleAttempt wins.
+func TestStreamWasmDuplicateIDs(t *testing.T) {
+	const body = "id: 1\ndata: 1\n\nid: 2\ndata: 2\n\nid: 1\ndata: 1\n\ndata: 9\n\ndata: 9\n\nid:2\ndata: 2\n\nevent: end\ndata: {}\n\n"
+	tests := []struct {
+		name  string
+		steps []string
+		opts  []SubscribeOption
+		want  []int
+	}{
+		{"resume drops repeated ids, keeps id-less events", []string{body}, []SubscribeOption{ResumeFromCursor()}, []int{1, 2, 9, 9}},
+		{"repeat split across chunks", []string{"id: 1\ndata: 1\n\nid", ": 1\nda", "ta: 1\n\nevent: end\ndata: {}\n\n"}, []SubscribeOption{ResumeFromCursor()}, []int{1}},
+		{"CRLF frames", []string{"id: 1\r\ndata: 1\r\n\r\nid: 1\r\ndata: 1\r\n\r\nevent: end\r\ndata: {}\r\n\r\n"}, []SubscribeOption{ResumeFromCursor()}, []int{1}},
+		{"no option delivers every duplicate", []string{body}, nil, []int{1, 2, 1, 9, 9, 2}},
+		{"single attempt wins over resume", []string{body}, []SubscribeOption{ResumeFromCursor(), SingleAttempt()}, []int{1, 2, 1, 9, 9, 2}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			installFakeFetch(t, 200, tc.steps)
+			def := Stream[string, int](NewRegistry(), "wasm.dup")
+			var msgs []int
+			_, done := wasmSub(def, context.Background(), &msgs, tc.opts...)
+			if r := wasmOneResult(t, done); r.Outcome != StreamCompleted {
+				t.Fatalf("outcome got %v (%v), want completed", r.Outcome, r.Err)
+			}
+			if !slices.Equal(msgs, tc.want) {
+				t.Fatalf("messages got %v, want %v", msgs, tc.want)
+			}
+		})
+	}
+}
+
+// TestStreamWasmCancelInCallback cancels from the callback of the first event
+// of a chunk that holds three more: no later callback, one canceled result and
+// a cancelled reader.
+func TestStreamWasmCancelInCallback(t *testing.T) {
+	cancels := installFakeFetch(t, 200, []string{"data: 1\n\ndata: 2\n\ndata: 3\n\nevent: end\ndata: {}\n\n"})
+	def := Stream[string, int](NewRegistry(), "wasm.cancelcb")
+	var (
+		msgs   []int
+		cancel func()
+	)
+	done := make(chan StreamResult, 4)
+	cancel = def.SubscribeWith(context.Background(), "x", func(n int) {
+		msgs = append(msgs, n)
+		cancel()
+	}, func(err error) { t.Errorf("error callback after cancel: %v", err) }, OnDone(func(r StreamResult) { done <- r }))
+	r := wasmOneResult(t, done)
+	if r.Outcome != StreamCanceled {
+		t.Fatalf("outcome got %v, want canceled", r.Outcome)
+	}
+	if !slices.Equal(msgs, []int{1}) {
+		t.Fatalf("messages got %v, want [1]", msgs)
+	}
+	deadline := time.After(5 * time.Second)
+	for *cancels == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("reader was not cancelled")
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 }

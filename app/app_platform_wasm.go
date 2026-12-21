@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/flags"
@@ -22,6 +23,8 @@ type App struct {
 	rpcMu         sync.Mutex
 	rpcProv       RPCProvider
 	ssrAdmission  SSRAdmission
+	ssrDeadline   time.Duration
+	ssrObserver   func(SSRAdmissionEvent)
 	parallel      ParallelRunner
 	portalSlots   []string
 	globalCSS     []css.GlobalRule

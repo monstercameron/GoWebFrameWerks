@@ -4,6 +4,7 @@ package app
 
 import (
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/ratelimit"
@@ -25,6 +26,23 @@ func ClientIPKey(r *http.Request) string {
 // trusted, X-Forwarded-For is ignored completely.
 func TrustedProxyKeyFunc(trustedCIDRs ...string) func(*http.Request) string {
 	return ratelimit.TrustedProxyKeyFunc(trustedCIDRs...)
+}
+
+// ResolvedPeerKeyFunc returns a rate-limit key extractor that uses the client
+// address stored by ResolvePeer. Requests without a resolved Peer use the
+// existing socket-address key, so enabling this function does not trust
+// forwarding headers unless ResolvePeer has already validated them.
+func ResolvedPeerKeyFunc() func(*http.Request) string {
+	return func(r *http.Request) string {
+		if peer, ok := PeerFrom(r.Context()); ok && peer.Client.IsValid() {
+			a := peer.Client.Unmap()
+			if a.Is6() {
+				return netip.PrefixFrom(a, 64).Masked().String()
+			}
+			return a.String()
+		}
+		return defaultRateLimitKey(r)
+	}
 }
 
 // HTTPRateLimitConfig configures an in-memory per-IP / keyed token-bucket rate limiter.

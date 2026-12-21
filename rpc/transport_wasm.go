@@ -561,7 +561,7 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *stre
 		}
 		if resp.IsUndefined() || resp.IsNull() {
 			// Short-circuited 2xx response from an interceptor: parse SSE frames from tr.Body.
-			var eventName string
+			var eventName, eventID string
 			var dataLines []string
 			flush := func() bool {
 				if len(dataLines) == 0 && eventName == "" {
@@ -569,11 +569,12 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *stre
 				}
 				payload := strings.Join(dataLines, "\n")
 				ev := eventName
-				eventName = ""
+				id := eventID
+				eventName, eventID = "", ""
 				dataLines = dataLines[:0]
 				switch ev {
 				case "", "data":
-					if payload != "" && onRawMsg != nil {
+					if payload != "" && onRawMsg != nil && !st.duplicate(id) {
 						onRawMsg([]byte(payload))
 					}
 				case "error":
@@ -603,6 +604,11 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *stre
 					eventName = strings.TrimSpace(after)
 				} else if after, ok := strings.CutPrefix(line, "data:"); ok {
 					dataLines = append(dataLines, strings.TrimPrefix(after, " "))
+				} else if after, ok := strings.CutPrefix(line, "id:"); ok {
+					// Why: an id containing NUL is ignored, as EventSource ignores it.
+					if after = strings.TrimPrefix(after, " "); !strings.ContainsRune(after, 0) {
+						eventID = after
+					}
 				}
 			}
 			flush()
@@ -622,7 +628,7 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *stre
 		}()
 
 		var buf bytes.Buffer
-		var eventName string
+		var eventName, eventID string
 		var dataLines []string
 
 		flushFrame := func() bool {
@@ -631,12 +637,13 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *stre
 			}
 			payload := strings.Join(dataLines, "\n")
 			ev := eventName
-			eventName = ""
+			id := eventID
+			eventName, eventID = "", ""
 			dataLines = dataLines[:0]
 
 			switch ev {
 			case "", "data":
-				if payload != "" && onRawMsg != nil {
+				if payload != "" && onRawMsg != nil && !st.duplicate(id) {
 					onRawMsg([]byte(payload))
 				}
 			case "error":
@@ -702,6 +709,11 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *stre
 					eventName = strings.TrimSpace(after)
 				} else if after, ok := strings.CutPrefix(line, "data:"); ok {
 					dataLines = append(dataLines, strings.TrimPrefix(after, " "))
+				} else if after, ok := strings.CutPrefix(line, "id:"); ok {
+					// Why: an id containing NUL is ignored, as EventSource ignores it.
+					if after = strings.TrimPrefix(after, " "); !strings.ContainsRune(after, 0) {
+						eventID = after
+					}
 				}
 			}
 		}

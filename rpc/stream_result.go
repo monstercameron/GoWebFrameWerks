@@ -75,7 +75,8 @@ func SingleAttempt() SubscribeOption {
 // whose id the subscription already delivered is dropped. The last
 // maxResumeIDs ids are remembered. Events without an id are always delivered.
 // SingleAttempt wins over this option: it never reconnects. js/wasm never
-// reconnects, so the option changes nothing there.
+// reconnects, so there the option only drops an event whose id the connection
+// already delivered.
 func ResumeFromCursor() SubscribeOption {
 	return func(c *subscribeConfig) { c.resume = true }
 }
@@ -100,22 +101,49 @@ type streamState struct {
 	once   sync.Once
 	onDone func(StreamResult)
 	cancel context.CancelFunc
-	// mu guards done so callbacks can be dropped after the terminal outcome.
-	mu     sync.Mutex
-	done   bool
-	remote error
+	// mu guards done, inflight and pending so callbacks can be dropped after the
+	// terminal outcome and the outcome waits for a callback still running.
+	mu       sync.Mutex
+	done     bool
+	inflight int
+	pending  *StreamResult
+	remote   error
 }
 
 func (st *streamState) singleAttempt() bool { return st != nil && st.single }
 
-// finished reports whether the terminal outcome was already delivered.
-func (st *streamState) finished() bool {
+// enter admits one callback. It reports false once the terminal outcome was
+// chosen or ctx ended, so no callback starts after a cancel. Each true result
+// must be paired with exit.
+func (st *streamState) enter(ctx context.Context) bool {
 	if st == nil {
-		return false
+		return true
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.done
+	if st.done || ctx.Err() != nil {
+		return false
+	}
+	st.inflight++
+	return true
+}
+
+// exit ends a callback admitted by enter. The last callback to return reports
+// the terminal outcome that finish deferred, so OnDone follows every callback.
+func (st *streamState) exit() {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	st.inflight--
+	var res *StreamResult
+	if st.inflight == 0 {
+		res, st.pending = st.pending, nil
+	}
+	st.mu.Unlock()
+	if res != nil && st.onDone != nil {
+		st.onDone(*res)
+	}
 }
 
 // setRemote records an error event so the stream ends as StreamFailed.
@@ -156,14 +184,20 @@ func (st *streamState) finish(ctx context.Context, outcome StreamOutcome, err er
 		}
 	}
 	st.once.Do(func() {
+		res := StreamResult{Outcome: outcome, Err: err}
 		st.mu.Lock()
 		st.done = true
+		report := st.inflight == 0
+		if !report {
+			// Why: a callback is still running; the last one to return reports.
+			st.pending = &res
+		}
 		st.mu.Unlock()
 		if st.cancel != nil {
 			st.cancel()
 		}
-		if st.onDone != nil {
-			st.onDone(StreamResult{Outcome: outcome, Err: err})
+		if report && st.onDone != nil {
+			st.onDone(res)
 		}
 	})
 }

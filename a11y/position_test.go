@@ -4,6 +4,7 @@ package a11y
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -356,6 +357,94 @@ func TestContainingBlockToLocal(t *testing.T) {
 			got := tc.cb.toLocal(tc.pos)
 			if got.X != tc.wantX || got.Y != tc.wantY {
 				t.Errorf("got (%v, %v), want (%v, %v)", got.X, got.Y, tc.wantX, tc.wantY)
+			}
+		})
+	}
+}
+
+func TestMirrorPlacement(t *testing.T) {
+	cases := []struct {
+		p, want Placement
+	}{
+		{BottomStart, BottomEnd}, {BottomEnd, BottomStart}, {Bottom, Bottom},
+		{TopStart, TopEnd}, {TopEnd, TopStart}, {Top, Top},
+		{RightStart, LeftStart}, {Right, Left}, {RightEnd, LeftEnd},
+		{LeftStart, RightStart}, {Left, Right}, {LeftEnd, RightEnd},
+	}
+	for _, tc := range cases {
+		t.Run(tc.p.String(), func(t *testing.T) {
+			if got := MirrorPlacement(tc.p); got != tc.want {
+				t.Errorf("MirrorPlacement(%v) = %v, want %v", tc.p, got, tc.want)
+			}
+			if got := MirrorPlacement(MirrorPlacement(tc.p)); got != tc.p {
+				t.Errorf("MirrorPlacement twice = %v, want %v", got, tc.p)
+			}
+		})
+	}
+}
+
+func TestResolvePlacementAndRTLCoordinates(t *testing.T) {
+	anchor := Rect{X: 300, Y: 100, Width: 100, Height: 40}
+	popup := Rect{Width: 160, Height: 80}
+	viewport := Rect{Width: 1000, Height: 800}
+	cases := []struct {
+		name  string
+		opts  PositionOptions
+		rtl   bool
+		wantX float64
+	}{
+		{"physical left-to-right", PositionOptions{Placement: BottomStart, Offset: 8}, false, 300},
+		{"physical ignores right-to-left", PositionOptions{Placement: BottomStart, Offset: 8}, true, 300},
+		{"logical left-to-right", PositionOptions{Placement: BottomStart, Offset: 8, Logical: true}, false, 300},
+		{"logical right-to-left aligns popup's right edge to the anchor's", PositionOptions{Placement: BottomStart, Offset: 8, Logical: true}, true, 240},
+		{"logical right-to-left end placement", PositionOptions{Placement: BottomEnd, Offset: 8, Logical: true}, true, 300},
+		{"logical right-to-left side placement swaps sides", PositionOptions{Placement: RightStart, Offset: 8, Logical: true}, true, 300 - 160 - 8},
+		{"logical invalid placement stays valid", PositionOptions{Placement: Placement(99), Offset: 8, Logical: true}, true, 240},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pos := ComputeOverlayPosition(anchor, popup, viewport, resolvePlacement(tc.opts, tc.rtl))
+			if pos.X != tc.wantX {
+				t.Errorf("X = %v, want %v", pos.X, tc.wantX)
+			}
+		})
+	}
+}
+
+func TestPositionOverlayStyleZIndex(t *testing.T) {
+	cases := []struct {
+		name   string
+		zIndex int
+		want   bool
+	}{
+		{"unset leaves stacking to the page", 0, false},
+		{"negative is ignored", -3, false},
+		{"positive raises the popup", 40, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := WithContext(context.Background())
+			ov := PositionOverlay(ctx, &h.ElRef{}, &h.ElRef{}, PositionOptions{Offset: 4, ZIndex: tc.zIndex})
+			el := h.Div(ov.Style()).(*view.ElementNode)
+			var got bool
+			var walk func(items []h.Item)
+			walk = func(items []h.Item) {
+				for _, item := range items {
+					switch it := item.(type) {
+					case view.StyleItem:
+						for _, entry := range it.StyleEntries() {
+							if strings.Contains(entry.CSS, "z-index:"+strconv.Itoa(tc.zIndex)) {
+								got = true
+							}
+						}
+					case view.ItemGroup:
+						walk(it.Items)
+					}
+				}
+			}
+			walk(el.Items)
+			if got != tc.want {
+				t.Errorf("z-index %d emitted = %v, want %v", tc.zIndex, got, tc.want)
 			}
 		})
 	}
