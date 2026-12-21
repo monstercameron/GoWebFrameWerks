@@ -68,6 +68,22 @@ func TestFakeDlvSessions(t *testing.T) {
 	fake := delvetest.BuildFakeDlv(t)
 	ctx := context.Background()
 
+	t.Run("a launch failure after the listening line reports dlv's reason", func(t *testing.T) {
+		const reason = "could not launch process: not an executable file"
+		m := delve.NewManager(delve.ManagerOptions{
+			ProjectDir: t.TempDir(), Dlv: fake,
+			Env: delvetest.Env(t, delvetest.Script{LaunchError: reason}, filepath.Join(t.TempDir(), "args.json")),
+		})
+		t.Cleanup(func() { m.Close(context.Background()) })
+		_, err := m.Start(ctx, testReq())
+		if codeOf(err) != delve.CodeStart || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("Start = %v, want %s quoting %q", err, delve.CodeStart, reason)
+		}
+		if got := m.List(); len(got) != 0 {
+			t.Errorf("sessions = %+v, want none", got)
+		}
+	})
+
 	t.Run("break, continue, step, inspect, stop", func(t *testing.T) {
 		_, s, argsFile := startFake(t, fake, cartScript, delve.ManagerOptions{}, testReq(delve.BreakpointSpec{File: "cart.go", Line: 12, Condition: "qty > 1"}))
 

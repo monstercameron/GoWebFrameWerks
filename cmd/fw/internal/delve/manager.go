@@ -2,9 +2,11 @@ package delve
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -174,7 +176,7 @@ func (m *Manager) start(ctx context.Context, id string, req StartRequest) (*Sess
 	}
 	client, err := Dial(lctx, proc.Addr())
 	if err != nil {
-		proc.Kill()
+		err = startFailure(proc, err)
 		cleanup()
 		return nil, err
 	}
@@ -183,6 +185,12 @@ func (m *Manager) start(ctx context.Context, id string, req StartRequest) (*Sess
 		idle = 0
 	}
 	s := newSession(lctx, id, plan.Description, m.opts.ProjectDir, proc, client, idle, plan.Cleanup)
+	// dlv can also accept the connection and then give up: a session without a
+	// program is a failed start, not a session to hand out.
+	if s.DebuggeePID() == 0 && proc.waitDone(startExitGrace) {
+		_, _ = s.Stop(context.Background())
+		return nil, startFailure(proc, errors.New("dlv exited right after it listened"))
+	}
 	for _, bp := range req.Breakpoints {
 		if _, err := s.Break(lctx, bp.File, bp.Line, bp.Condition); err != nil {
 			_, _ = s.Stop(context.Background())
@@ -190,6 +198,21 @@ func (m *Manager) start(ctx context.Context, id string, req StartRequest) (*Sess
 		}
 	}
 	return s, nil
+}
+
+// startExitGrace is how long a dlv that failed a start gets to finish exiting,
+// so its own explanation is complete before it goes into the error.
+const startExitGrace = 5 * time.Second
+
+// startFailure builds the error for a start that failed after dlv printed its
+// address, and stops dlv. dlv prints the address before it launches the
+// program, so the reason (no tests, not a main package) is in its output and not
+// in the connection error.
+func startFailure(proc *Process, err error) error {
+	if !proc.waitDone(startExitGrace) {
+		proc.Kill()
+	}
+	return errorf(CodeStart, err, "dlv did not start the program: %v; output:\n%s", err, strings.TrimSpace(proc.Output()))
 }
 
 // Get returns the session with the given id.

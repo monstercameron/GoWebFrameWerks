@@ -183,3 +183,22 @@ func TestRealDlvRunsTestToTheEnd(t *testing.T) {
 		t.Errorf("output tail = %q, want the test's PASS line", stop.Output)
 	}
 }
+
+// TestRealDlvReportsWhyItCannotLaunch checks that a target dlv cannot run fails
+// with dlv's reason, which dlv prints after its listening line.
+func TestRealDlvReportsWhyItCannotLaunch(t *testing.T) {
+	if _, err := delve.FindDlv(); err != nil {
+		t.Skipf("dlv is not available: %v", err)
+	}
+	// The module root has no Go files with tests, so there is no test binary.
+	project := writeFixtureModule(t)
+	if err := os.WriteFile(filepath.Join(project, "root.go"), []byte("package root\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := delve.NewManager(delve.ManagerOptions{ProjectDir: project})
+	t.Cleanup(func() { m.Close(context.Background()) })
+	_, err := m.Start(context.Background(), delve.StartRequest{Target: delve.Target{Test: &delve.TestTarget{Pkg: ".", Run: "^TestAdd$"}}})
+	if codeOf(err) != delve.CodeStart || !strings.Contains(err.Error(), "could not launch process") {
+		t.Fatalf("Start = %v, want %s quoting dlv's reason", err, delve.CodeStart)
+	}
+}

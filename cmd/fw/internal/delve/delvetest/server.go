@@ -43,6 +43,10 @@ type Script struct {
 	IgnoreDetach bool `json:"ignoreDetach,omitempty"`
 	// DebuggeePID is reported by ProcessPid.
 	DebuggeePID int `json:"debuggeePid,omitempty"`
+	// LaunchError makes the process variant print the listening line, then
+	// this message, and exit without serving, as dlv does when it cannot launch
+	// the program.
+	LaunchError string `json:"launchError,omitempty"`
 }
 
 // Server is a running fake.

@@ -9,6 +9,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"time"
@@ -32,6 +33,18 @@ func main() {
 	if path := os.Getenv("FW_FAKE_DLV_ARGS"); path != "" {
 		b, _ := json.Marshal(os.Args[1:])
 		_ = os.WriteFile(path, b, 0o600)
+	}
+	if script.LaunchError != "" {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fakedlv:", err)
+			os.Exit(2)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		fmt.Println("API server listening at: " + addr)
+		fmt.Println(script.LaunchError)
+		os.Exit(1)
 	}
 	child := exec.Command(os.Args[0])
 	child.Env = append(os.Environ(), "FW_FAKE_DLV_DEBUGGEE=1")
