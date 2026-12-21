@@ -804,6 +804,7 @@ func (rt *wasmRuntime) reportError(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
+	recordDevtoolsError(err)
 	if pe, ok := err.(*PanicError); ok && pe != nil {
 		populatePanicContext(pe)
 	}
@@ -1041,6 +1042,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	rootOwner.SetErrorHandler(func(err error) bool {
+		recordDevtoolsError(err)
 		if a.onClientCrash != nil {
 			a.onClientCrash(err)
 		}
