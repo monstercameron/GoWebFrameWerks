@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/builder"
@@ -49,7 +48,7 @@ type Envelope struct {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
 
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)

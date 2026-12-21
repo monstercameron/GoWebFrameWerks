@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
 
 // listenPrefix starts the line dlv prints once its API server accepts connections.
@@ -122,6 +124,7 @@ func (l *lineSink) Write(p []byte) (int, error) {
 // Process is one running headless dlv child. fw owns it: it is stopped by PID
 // through Kill and never by image name.
 type Process struct {
+	tree    *proctree.Tree
 	cmd     *exec.Cmd
 	addr    string
 	out     *tailBuffer
@@ -192,8 +195,12 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	cmd := exec.Command(dlv, DlvArgs(spec)...)
 	cmd.Dir = spec.Dir
 	cmd.Env = append(os.Environ(), spec.Env...)
-	configureProcess(cmd)
-	p := &Process{cmd: cmd, out: &tailBuffer{}, done: make(chan struct{})}
+	// dlv and the debuggee it starts stop together, and with this process.
+	tree, err := proctree.New(cmd)
+	if err != nil {
+		return nil, errorf(CodeStart, err, "prepare dlv's processes: %v", err)
+	}
+	p := &Process{cmd: cmd, tree: tree, out: &tailBuffer{}, done: make(chan struct{})}
 	addrCh := make(chan string, 1)
 	sink := &lineSink{tail: p.out, addr: addrCh}
 	cmd.Stdout = sink
@@ -201,7 +208,7 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	// A debuggee that outlives dlv would keep the pipes open forever; WaitDelay
 	// closes them a moment after dlv exits so Wait cannot hang.
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
+	if err := tree.Start(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			return nil, errorf(CodeDlvMissing, err, "dlv %q cannot be run: %v; install it with: %s", dlv, err, InstallHint)
 		}
@@ -209,6 +216,7 @@ func Launch(ctx context.Context, spec LaunchSpec) (*Process, error) {
 	}
 	go func() {
 		p.waitErr = cmd.Wait()
+		tree.Close() // a debuggee must not outlive dlv
 		close(p.done)
 	}()
 
@@ -246,9 +254,9 @@ func (p *Process) ExitErr() error {
 	}
 }
 
-// Kill force-stops dlv by PID (and its process tree) and waits for it.
+// Kill force-stops dlv and its process tree and waits for it.
 func (p *Process) Kill() {
-	killTree(p.PID())
+	p.tree.Kill()
 	select {
 	case <-p.done:
 	case <-time.After(10 * time.Second):

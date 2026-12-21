@@ -15,11 +15,15 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
 
 // upstreamReadyTimeout bounds how long a freshly started server may take to
 // accept connections before it is treated as failed.
 const upstreamReadyTimeout = 3 * time.Second
+
+// upstreamExitTimeout bounds waiting for the processes of a stopped server.
+const upstreamExitTimeout = 10 * time.Second
 
 type upstreamManager struct {
 	projectDir string
@@ -36,7 +40,10 @@ type upstreamManager struct {
 // upstreamProc is one server process: its listen address, the binary it runs,
 // and how to tear it down. A zero value is a no-op to kill.
 type upstreamProc struct {
-	cmd  *exec.Cmd
+	cmd *exec.Cmd
+	// tree holds cmd and everything it starts, and takes them down with fw dev
+	// however fw dev ends.
+	tree *proctree.Tree
 	addr string
 	bin  string
 	// stop is an optional extra teardown hook used by tests in place of a process.
@@ -44,15 +51,34 @@ type upstreamProc struct {
 }
 
 func (p upstreamProc) kill() {
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
-		_, _ = p.cmd.Process.Wait()
+	if p.tree != nil {
+		p.tree.Kill()
+		_ = p.cmd.Wait() // reaps the server; the error only says it was killed
+		// What the server started can hold its port a moment longer. Close kills
+		// once more whatever is left.
+		_ = p.tree.Reap(upstreamExitTimeout)
+		p.tree.Close()
 	}
 	if p.stop != nil {
 		p.stop()
 	}
 	if p.bin != "" {
-		_ = os.Remove(p.bin)
+		removeBinary(p.bin)
+	}
+}
+
+// removeBinary deletes a stopped server's binary. Windows keeps the image of a
+// process locked until it is torn down, which can trail its job being empty, so
+// a failed removal is retried. A binary that stays is overwritten by a later
+// run; .fw holds nothing else of value.
+func removeBinary(path string) {
+	deadline := time.Now().Add(upstreamExitTimeout)
+	for {
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -157,12 +183,16 @@ func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
 	}
 	runCmd.Env = env
 
-	if err := runCmd.Start(); err != nil {
+	tree, err := proctree.New(runCmd)
+	if err == nil {
+		err = tree.Start()
+	}
+	if err != nil {
 		_ = os.Remove(nextBin)
 		return fmt.Errorf("start upstream server: %w", err)
 	}
 
-	next := upstreamProc{cmd: runCmd, addr: addr, bin: nextBin}
+	next := upstreamProc{cmd: runCmd, tree: tree, addr: addr, bin: nextBin}
 	return u.activate(ctx, next, dialUpstreamReady)
 }
 
