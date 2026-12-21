@@ -581,7 +581,10 @@ func (s *Server) Start(ctx context.Context) error {
 func (s *Server) Close() error {
 	// Browsers first: their pages hold agent sockets that the HTTP shutdown waits on.
 	if s.browsers != nil {
-		_ = s.browsers.CloseAll()
+		// The rest of the shutdown goes on; what a browser left behind is reported.
+		if err := s.browsers.CloseAll(); err != nil {
+			s.emitEvent(Event{Type: "browser-error", Message: err.Error()})
+		}
 	}
 	// Debug sessions (fw_debug_*) are dlv processes this server owns.
 	if s.mcpSrv != nil {

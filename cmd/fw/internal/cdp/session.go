@@ -271,6 +271,10 @@ type MouseEvent struct {
 	Y          float64 `json:"y"`
 	Button     string  `json:"button,omitempty"`
 	ClickCount int     `json:"clickCount,omitempty"`
+	// Buttons is the bit mask of buttons held down (1 left, 2 right, 4 middle), which a drag needs on every move.
+	Buttons int `json:"buttons,omitempty"`
+	// Modifiers is a mask of ModAlt, ModCtrl, ModMeta and ModShift.
+	Modifiers int `json:"modifiers,omitempty"`
 }
 
 // DispatchMouse sends one trusted mouse event.
@@ -280,10 +284,17 @@ func (s *Session) DispatchMouse(ctx context.Context, ev MouseEvent) error {
 
 // KeyEvent is the parameter of Input.dispatchKeyEvent.
 type KeyEvent struct {
-	Type string `json:"type"` // keyDown, keyUp, char
+	Type string `json:"type"` // keyDown, rawKeyDown, keyUp, char
 	Key  string `json:"key,omitempty"`
 	Code string `json:"code,omitempty"`
 	Text string `json:"text,omitempty"`
+	// Modifiers is a mask of ModAlt, ModCtrl, ModMeta and ModShift.
+	Modifiers int `json:"modifiers,omitempty"`
+	// WindowsVirtualKeyCode is what gives Tab, Enter, Backspace and the arrows
+	// their default action: without it the page sees the key but nothing moves.
+	WindowsVirtualKeyCode int `json:"windowsVirtualKeyCode,omitempty"`
+	// Commands are editing commands such as "paste" to run with the key.
+	Commands []string `json:"commands,omitempty"`
 }
 
 // DispatchKey sends one trusted key event.
