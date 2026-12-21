@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 )
@@ -78,6 +79,9 @@ func Theme(selector string, vars ...VarDecl) GlobalRule {
 		b.WriteString(v.Value)
 	}
 	b.WriteString("}}")
+	if devhook.Enabled {
+		recordTokens(selector, vars)
+	}
 	rendered := EscapeCSS(b.String())
 	return globalRuleFunc(func() string { return rendered })
 }

@@ -3,6 +3,7 @@ package css
 import (
 	"strings"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
@@ -77,6 +78,9 @@ func globalScoped(layer Layer, query, selector string, rules []Rule) GlobalRule 
 		b.WriteByte('}')
 	}
 	b.WriteByte('}')
+	if devhook.Enabled {
+		recordGlobal(layerName, query, selector, &acc, sheetParts(nil, rules))
+	}
 	rendered := EscapeCSS(b.String())
 	return globalRuleFunc(func() string { return rendered })
 }

@@ -160,9 +160,9 @@ func New(opts Options) (*Server, error) {
 		ProfileRoot: opts.BrowserProfileRoot,
 		ArtifactDir: filepath.Join(opts.ProjectDir, ".fw", "matrix"),
 		OnEvent:     s.emitEvent,
-		ProjectDir:  opts.ProjectDir,
 	})
 	hub.browsers = s.browsers
+	hub.projectDir = opts.ProjectDir
 
 	s.registerRoutes()
 	return s, nil

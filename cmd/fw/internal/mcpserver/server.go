@@ -110,6 +110,7 @@ func New(opts Options) *Server {
 	s.registerPerfTools()
 	s.registerComponentTools()
 	s.registerA11yTools()
+	s.registerStylesTools()
 	s.registerAgentDXTools()
 	s.registerSkillTools()
 	return s

@@ -68,6 +68,9 @@ type AgentHub struct {
 	recordSeq atomic.Int64
 	// browsers owns the headless browsers behind fw_browser_open; nil on a bare hub.
 	browsers *BrowserManager
+	// projectDir is the app's directory: fw_styles reports source paths relative
+	// to it, and traces and CPU profiles go under its .fw/.
+	projectDir string
 }
 
 type sseEvent struct {

@@ -116,8 +116,6 @@ type BrowserManagerOptions struct {
 	ArtifactDir string
 	// OnEvent receives lifecycle messages for the dev event stream.
 	OnEvent func(Event)
-	// ProjectDir is the application directory; traces and CPU profiles go under its .fw/.
-	ProjectDir string
 }
 
 // BrowserManager owns the headless browsers of one dev server. It records each
@@ -131,10 +129,8 @@ type BrowserManager struct {
 	root    string
 	// artifacts is the directory of fw_matrix runs.
 	artifacts string
-	// projectDir holds the .fw directory that receives recordings.
-	projectDir string
-	onEvent    func(Event)
-	launch     func(ctx context.Context, opts cdp.LaunchOptions) (*cdp.Browser, error)
+	onEvent   func(Event)
+	launch    func(ctx context.Context, opts cdp.LaunchOptions) (*cdp.Browser, error)
 
 	mu       sync.Mutex
 	browsers map[string]*ManagedBrowser
@@ -160,16 +156,15 @@ func NewBrowserManager(opts BrowserManagerOptions) *BrowserManager {
 		artifacts = filepath.Join(os.TempDir(), "fw-matrix")
 	}
 	return &BrowserManager{
-		artifacts:  artifacts,
-		projectDir: opts.ProjectDir,
-		hub:        opts.Hub,
-		baseURL:    opts.BaseURL,
-		max:        max,
-		exe:        opts.Executable,
-		root:       root,
-		onEvent:    opts.OnEvent,
-		launch:     cdp.Launch,
-		browsers:   make(map[string]*ManagedBrowser),
+		artifacts: artifacts,
+		hub:       opts.Hub,
+		baseURL:   opts.BaseURL,
+		max:       max,
+		exe:       opts.Executable,
+		root:      root,
+		onEvent:   opts.OnEvent,
+		launch:    cdp.Launch,
+		browsers:  make(map[string]*ManagedBrowser),
 	}
 }
 

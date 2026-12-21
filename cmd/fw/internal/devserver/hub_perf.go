@@ -175,7 +175,7 @@ func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserv
 	if err := mb.page.Call(ctx, "Profiler.stop", nil, &out); err != nil {
 		return rep, perfError("stop the CPU profiler", err)
 	}
-	data, sum, err := perf.Convert(out.Profile, moduleNames(h.projectDir()), req.TopN, started.UnixNano())
+	data, sum, err := perf.Convert(out.Profile, moduleNames(h.projectDir), req.TopN, started.UnixNano())
 	if err != nil {
 		return rep, err
 	}
@@ -330,18 +330,10 @@ func saveStream(ctx context.Context, page *cdp.Session, handle, path string) (in
 	}
 }
 
-// projectDir returns the application directory of the managed browsers.
-func (h *AgentHub) projectDir() string {
-	if h.browsers == nil {
-		return ""
-	}
-	return h.browsers.projectDir
-}
-
 // recordingPath names a new file under .fw/<kind> and removes the oldest
 // recordings beyond keptRecordings, so repeated runs do not fill the disk.
 func (h *AgentHub) recordingPath(kind, ext string) (string, error) {
-	root := h.projectDir()
+	root := h.projectDir
 	if root == "" {
 		return "", perfError("the dev server has no project directory for recordings", nil)
 	}

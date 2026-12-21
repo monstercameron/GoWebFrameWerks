@@ -19,7 +19,7 @@ import (
 
 func TestRecordingPathKeepsTheNewestFiles(t *testing.T) {
 	root := t.TempDir()
-	h := &AgentHub{browsers: NewBrowserManager(BrowserManagerOptions{ProjectDir: root})}
+	h := &AgentHub{projectDir: root}
 	dir := filepath.Join(root, ".fw", "traces")
 	var first, last string
 	for i := range keptRecordings + 3 {

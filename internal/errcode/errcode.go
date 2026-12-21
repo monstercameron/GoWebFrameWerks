@@ -119,6 +119,8 @@ const (
 	MCPASTVerify Code = "FW-MCP-AST-VERIFY"
 	// MCPA11y reports: fw_a11y_audit could not finish.
 	MCPA11y Code = "FW-MCP-A11Y"
+	// MCPStyles reports: fw_styles or fw_css_coverage could not finish.
+	MCPStyles Code = "FW-MCP-STYLES"
 	// MCPScreenshotUnsupported reports: fw_snapshot includeScreenshot=true returned no screenshot.
 	MCPScreenshotUnsupported Code = "FW-MCP-SCREENSHOT-UNSUPPORTED"
 	// MCPEmulate reports: fw_emulate or fw_matrix could not apply or measure a browser environment.
@@ -320,6 +322,7 @@ var catalog = []Spec{
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
 	{MCPA11y, "mcp", "fw_a11y_audit could not finish", "Check that the managed browser and its page are still open (fw_browser_list), then run the audit again.", true, "always-error"},
+	{MCPStyles, "mcp", "fw_styles or fw_css_coverage could not finish", "Check that the managed browser and its page are still open (fw_browser_list) and that the element still exists, then run the tool again.", true, "always-error"},
 	{MCPScreenshotUnsupported, "mcp", "fw_snapshot was asked for a screenshot but the runtime returned none", "Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots.", false, "always-error"},
 	{MCPEmulate, "mcp", "fw_emulate or fw_matrix could not apply or measure a browser environment", "Check the message; if the browser stopped answering, close the session with fw_browser_close and open a new one.", true, "always-error"},
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
