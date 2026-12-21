@@ -6,6 +6,7 @@ package ui
 import (
 	"context"
 	"strconv"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/devtools"
@@ -61,7 +62,27 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 		h.Button(h.ID("crash"), h.Type("button"), h.Click(func() {
 			panic("fixture handler panic")
 		}), h.T("Crash")),
+		h.Button(h.ID("slow"), h.Type("button"), h.Click(func() {
+			slowSink = burnCPU(400 * time.Millisecond)
+		}), h.T("Slow")),
 	)
+}
+
+// slowSink keeps the compiler from dropping the work of burnCPU.
+var slowSink uint32
+
+// burnCPU is the deliberately slow function fw_cpu_profile and fw_trace must
+// point at. The clock is read rarely, so the time is spent here.
+//
+//go:noinline
+func burnCPU(d time.Duration) uint32 {
+	sum := uint32(2166136261)
+	for start := time.Now(); time.Since(start) < d; {
+		for i := uint32(0); i < 1<<18; i++ {
+			sum = (sum ^ i) * 16777619
+		}
+	}
+	return sum
 }
 
 // AboutPage is the second route.

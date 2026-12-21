@@ -207,6 +207,9 @@ const (
 	NetFaultInvalid Code = "FW-NETFAULT-INVALID"
 	// NetFaultNoSocket reports: fw_net_fault closeSockets matched no open WebSocket.
 	NetFaultNoSocket Code = "FW-NETFAULT-NO-SOCKET"
+	// Performance recording (cmd/fw dev server: fw_trace, fw_cpu_profile, fw_metrics)
+	// PerfRecord reports: A trace, CPU profile or metrics read could not be completed.
+	PerfRecord Code = "FW-PERF-RECORD"
 	// Debugging with Delve (cmd/fw)
 	// DebugDlvMissing reports: The dlv (Delve) debugger is not installed or FW_DLV points to nothing.
 	DebugDlvMissing Code = "FW-DEBUG-DLV-MISSING"
@@ -360,6 +363,7 @@ var catalog = []Spec{
 	{TelemetrySelectorNotFound, "telemetry", "fw_screenshot selector is invalid or matched no element with a visible area", "Check the selector with fw_snapshot or fw_wait_for selectorVisible first, or capture the whole page without a selector.", true, "always-error"},
 	{NetFaultInvalid, "netfault", "fw_net_fault got a rule that matches nothing, does nothing or contradicts itself", "Give each rule url or rpc and one of status, abort, hang or delayMs.", false, "always-error"},
 	{NetFaultNoSocket, "netfault", "fw_net_fault closeSockets matched no open WebSocket", "Check the open sockets with fw_network and pass part of one URL, or omit url.", true, "always-error"},
+	{PerfRecord, "perf", "A trace, CPU profile or metrics read could not be completed", "Read the message: keep cpuThrottle between 1 and 100 and durationMs at most 60000, name a known network preset, or reopen the browser with fw_browser_open.", true, "always-error"},
 	{BrowserNotManaged, "browser", "The operation needs a browser the dev server started, and the session is a manual tab", "Open a session with fw_browser_open; screenshots and other protocol features work only in browsers fw dev owns.", true, "always-error"},
 	{BrowserCleanup, "browser", "A stopped managed browser left a process or its profile directory behind", "Close what still holds a file in the profile directory named in the message, then delete the directory.", true, "always-error"},
 	{DebugDlvMissing, "debug", "The dlv (Delve) debugger is not installed or FW_DLV points to nothing", "Install it with go install github.com/go-delve/delve/cmd/dlv@latest, or set FW_DLV to the dlv executable; Delve does not support windows/arm64.", false, "always-error"},

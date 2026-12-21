@@ -73,6 +73,21 @@ func TestDriveManualTabKeepsTheInPageDriver(t *testing.T) {
 		t.Errorf("wire result %s, want an explicit trusted:false", raw)
 	}
 
+	// Performance recording needs the protocol connection too.
+	for name, record := range map[string]func() error{
+		"Trace": func() error { _, err := srv.Hub().Trace(ctx, "tab-manual", mcpserver.TraceRequest{}); return err },
+		"CPUProfile": func() error {
+			_, err := srv.Hub().CPUProfile(ctx, "tab-manual", mcpserver.CPUProfileRequest{})
+			return err
+		},
+		"Metrics": func() error { _, err := srv.Hub().Metrics(ctx, "tab-manual"); return err },
+	} {
+		var coded interface{ FWCode() string }
+		if err := record(); !errors.As(err, &coded) || coded.FWCode() != codeBrowserNotManaged {
+			t.Errorf("%s on a manual tab: got %v, want %s", name, err, codeBrowserNotManaged)
+		}
+	}
+
 	before := rpcs.Load()
 	for _, typ := range []string{"hover", "doubleClick", "drag", "tap", "swipe", "wheel", "focus", "pressChord", "paste"} {
 		_, err := srv.Hub().Drive(ctx, "tab-manual", []mcpserver.DriveAction{{Type: "click", Selector: "#go"}, {Type: typ, Selector: "#go"}})

@@ -36,7 +36,7 @@ func allDeclaredCodes() []Code {
 		CDPConnect, CDPTimeout, CDPClosed, CDPProtocol, CDPTooLarge, CDPUnsupported,
 		BrowserNotFound, BrowserLaunch, BrowserLimit, BrowserConnectTimeout, BrowserUnknown, BrowserNotManaged, BrowserCleanup,
 		TelemetryWaitTimeout, TelemetryWaitInvalid, TelemetrySelectorNotFound,
-		NetFaultInvalid, NetFaultNoSocket,
+		NetFaultInvalid, NetFaultNoSocket, PerfRecord,
 		DebugDlvMissing, DebugStart, DebugTarget, DebugLimit, DebugUnknown, DebugBreakpoint, DebugRunning, DebugExited, DebugTimeout, DebugRPC, DebugEvalRefused, DebugVSCode,
 	}
 }
