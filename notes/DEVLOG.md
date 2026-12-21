@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.17.1 — Racing the Test, Not the Stream (`2026-12-20`)
+
+- The v1.17.0 release workflow failed on Linux `-race` with three data races, all in tests added for #86. One read a cancel function on the stream goroutine before `SubscribeWith` had returned it, and two read a trace slice that `OnDone` appended to from a `context.AfterFunc` goroutine. The local gate runs on windows/arm64, which has no race detector, so the races only showed in CI. The fixes are test-only: a `ready` channel before the callback calls cancel, and a mutex plus a done channel on the trace. The same audit covered the other new tests of the release (grpcws retirement, queue release, deadline, drain and SSR deadline) and found them synchronized.
+
+---
+
 ## v1.17.0 — Callbacks After Cancel (`2026-12-20`)
 
 - The fleet for this release started on GPT-6 Luna through `codex exec`. Every run stopped after five to twelve commands, and two runs that claimed FIXED had tests that set the hook by hand or called the same method twice. Sonnet subagents took the same briefs, with the earlier diffs and a written review, and each fix came back with a test that fails without it.
