@@ -89,12 +89,14 @@ func TestSecretZeroizationCookieCodecRoundTrip(t *testing.T) {
 	}
 
 	// Tampered token rejection
-	tampered := tok[:len(tok)-1]
-	if tok[len(tok)-1] == 'A' {
-		tampered += "B"
+	tamperedBytes := []byte(tok)
+	signatureStart := len(cookieTokenVersion) + 1
+	if tamperedBytes[signatureStart] == 'A' {
+		tamperedBytes[signatureStart] = 'B'
 	} else {
-		tampered += "A"
+		tamperedBytes[signatureStart] = 'A'
 	}
+	tampered := string(tamperedBytes)
 	if _, err := currCodec.Decode(tampered); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("tampered Decode err = %v, want ErrInvalidSignature", err)
 	}
