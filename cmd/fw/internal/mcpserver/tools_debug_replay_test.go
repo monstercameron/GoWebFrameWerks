@@ -51,9 +51,7 @@ func TestReplayDebugTestRunsWithoutADebugger(t *testing.T) {
 // recorded .fwreplay.json, starts it under Delve, breaks in the component's
 // click handler, reads the locals and sees the wrong value.
 func TestDebugReplayShowsTheWrongValue(t *testing.T) {
-	if _, err := delve.FindDlv(); err != nil {
-		t.Skipf("dlv is not available: %v", err)
-	}
+	delvetest.RequireDlv(t)
 	bug := delvetest.WriteBugApp(t)
 	srv := New(Options{ProjectDir: bug.Dir, Config: config.Default(), MCPToken: "obs-test-token"})
 	t.Cleanup(func() { srv.Close(context.Background()) })

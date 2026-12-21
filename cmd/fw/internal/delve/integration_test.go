@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/delve"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/delve/delvetest"
 )
 
 const fixtureCart = `package cart
@@ -84,9 +85,7 @@ func lineOf(t *testing.T, src, needle string) int {
 // gone after Stop. It skips when dlv is not installed (or unsupported, as on
 // windows/arm64); Linux CI installs dlv.
 func TestRealDlv(t *testing.T) {
-	if _, err := delve.FindDlv(); err != nil {
-		t.Skipf("dlv is not available: %v", err)
-	}
+	delvetest.RequireDlv(t)
 	project := writeFixtureModule(t)
 	m := delve.NewManager(delve.ManagerOptions{ProjectDir: project})
 	t.Cleanup(func() { m.Close(context.Background()) })
@@ -165,9 +164,7 @@ func TestRealDlv(t *testing.T) {
 // TestRealDlvRunsTestToTheEnd checks that a passing test exits cleanly under
 // dlv and that its output is kept.
 func TestRealDlvRunsTestToTheEnd(t *testing.T) {
-	if _, err := delve.FindDlv(); err != nil {
-		t.Skipf("dlv is not available: %v", err)
-	}
+	delvetest.RequireDlv(t)
 	m := delve.NewManager(delve.ManagerOptions{ProjectDir: writeFixtureModule(t)})
 	t.Cleanup(func() { m.Close(context.Background()) })
 	ctx := context.Background()
@@ -187,9 +184,7 @@ func TestRealDlvRunsTestToTheEnd(t *testing.T) {
 // TestRealDlvReportsWhyItCannotLaunch checks that a target dlv cannot run fails
 // with dlv's reason, which dlv prints after its listening line.
 func TestRealDlvReportsWhyItCannotLaunch(t *testing.T) {
-	if _, err := delve.FindDlv(); err != nil {
-		t.Skipf("dlv is not available: %v", err)
-	}
+	delvetest.RequireDlv(t)
 	// The module root has no Go files with tests, so there is no test binary.
 	project := writeFixtureModule(t)
 	if err := os.WriteFile(filepath.Join(project, "root.go"), []byte("package root\n"), 0o644); err != nil {
