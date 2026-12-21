@@ -39,6 +39,36 @@ func relCoveragePkg(pkg string) string {
 	return strings.TrimPrefix(pkg, coverageModulePrefix)
 }
 
+// creditCoverage appends to profile the lines of extra whose statement blocks
+// profile already has, so a block that either build ran counts as covered
+// (parseCoverProfile keeps the highest hit count of a block). Code behind a
+// constant such as devhook.Enabled is compiled into the default build but can
+// only run under its build tag. Blocks that only extra has are dropped: adding
+// them would change what the percentages and their baseline measure.
+func creditCoverage(profile, extra string) (string, error) {
+	if _, _, err := parseCoverProfile(extra); err != nil {
+		return "", err
+	}
+	known := make(map[string]bool)
+	for line := range strings.Lines(profile) {
+		if f := strings.Fields(line); len(f) == 3 {
+			known[f[0]] = true
+		}
+	}
+	var b strings.Builder
+	b.WriteString(profile)
+	if !strings.HasSuffix(profile, "\n") {
+		b.WriteByte('\n')
+	}
+	for line := range strings.Lines(extra) {
+		if f := strings.Fields(line); len(f) == 3 && known[f[0]] {
+			b.WriteString(strings.TrimRight(line, "\r\n"))
+			b.WriteByte('\n')
+		}
+	}
+	return b.String(), nil
+}
+
 // newCoverageBaseline records rows in the baseline. Percentages are rounded
 // down to two decimals so the recorded figure never exceeds the measured one.
 func newCoverageBaseline(rows []pkgCoverage) coverageBaseline {

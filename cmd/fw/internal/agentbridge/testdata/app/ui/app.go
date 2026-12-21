@@ -87,6 +87,9 @@ func burnCPU(d time.Duration) uint32 {
 
 // AboutPage is the second route.
 func AboutPage(_ context.Context, _ *router.Context) h.Node {
+	// The test waits for this signal before it clicks Back.
+	rx.New(true).DevKey("about.mounted")
+
 	return h.Main(
 		h.H1(h.T("About the fixture")),
 		h.Button(h.ID("back"), h.Type("button"), h.Click(goBack), h.T("Back")),

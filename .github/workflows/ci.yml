@@ -218,11 +218,15 @@ jobs:
             TMPDIR="$RUNNER_TEMP" \
             go test -race -count=1 -coverprofile="$RUNNER_TEMP/coverage.out" ./...
           go test -race -tags fwdev -count=1 ./devtools ./internal/devhook
+          # Code behind devhook.Enabled, a false constant in the default build,
+          # only runs under -tags fwdev. Count what that build covers, for the
+          # packages that have such code.
+          go test -tags fwdev -count=1 -coverprofile="$RUNNER_TEMP/coverage-fwdev.out" ./app ./css ./h ./i18n ./internal/devcomp ./parallel ./router ./rpc ./rx
           # The 80% total is a hard gate. The ratchet fails when a package drops
           # more than 0.5 points below scripts/ci/ratchet-baseline.json, or below
           # its floor (85% core, 95% security) once its baseline had reached it.
           # After a coverage gain, lock it in with the same command plus --update-baseline.
-          go run ./scripts/ci coverage --profile="$RUNNER_TEMP/coverage.out" --min=80 --core-min=85 --security-min=95 --ratchet=scripts/ci/ratchet-baseline.json --exclude=examples/,site,scale-demo,scripts/ci,bench/,tools/
+          go run ./scripts/ci coverage --profile="$RUNNER_TEMP/coverage.out" --also-covered="$RUNNER_TEMP/coverage-fwdev.out" --min=80 --core-min=85 --security-min=95 --ratchet=scripts/ci/ratchet-baseline.json --exclude=examples/,site,scale-demo,scripts/ci,bench/,tools/
           go test -tags production -count=1 ./...
           go test -C cmd/fw -race -count=1 ./...
           go test -C site -race -count=1 ./...

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -269,5 +270,55 @@ func TestCmdCoverageRatchet(t *testing.T) {
 	out.Reset()
 	if err := cmdCoverage([]string{"--profile=" + good, "--update-baseline"}, &out); err == nil {
 		t.Fatal("--update-baseline without --ratchet: got nil, want error")
+	}
+}
+
+func TestCmdCoverageAlsoCovered(t *testing.T) {
+	const mod = coverageModulePrefix
+	dir := t.TempDir()
+	t.Setenv("GITHUB_STEP_SUMMARY", filepath.Join(dir, "summary.md"))
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		writeTestFile(t, p, body)
+		return p
+	}
+	// h has two blocks of one statement each; the default build runs one.
+	primary := write("default.out", "mode: atomic\n"+mod+"h/a.go:1.1,2.2 1 1\n"+mod+"h/a.go:3.1,4.2 1 0\n")
+	// The tagged build runs the other, and has a block the default build lacks.
+	tagged := write("tagged.out", "mode: set\n"+mod+"h/a.go:3.1,4.2 1 1\n"+mod+"h/a_fwdev.go:1.1,2.2 8 0\n")
+	idle := write("idle.out", "mode: set\n"+mod+"h/a.go:3.1,4.2 1 0\n")
+	broken := write("broken.out", "mode: set\nnot a profile line\n")
+
+	for _, tc := range []struct {
+		name    string
+		also    string
+		want    string
+		wantErr string
+	}{
+		{name: "default build alone", also: "", want: "50.0%"},
+		{name: "a block either build ran is covered", also: tagged, want: "100.0%"},
+		{name: "several profiles", also: idle + "," + tagged, want: "100.0%"},
+		{name: "a profile that ran nothing more", also: idle, want: "50.0%"},
+		{name: "missing file", also: filepath.Join(dir, "none.out"), wantErr: "read --also-covered profile"},
+		{name: "malformed file", also: broken, wantErr: "malformed coverage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := cmdCoverage([]string{"--profile=" + primary, "--min=0", "--also-covered=" + tc.also}, &out)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got err %v, want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("got err %v, want nil\n%s", err, out.String())
+			}
+			// Always two statements: the block only the tagged build has is not counted.
+			total := regexp.MustCompile(`TOTAL\s+2\s+\d\s+` + regexp.QuoteMeta(tc.want))
+			if !total.MatchString(out.String()) {
+				t.Fatalf("got output\n%s\nwant %s of 2 statements", out.String(), tc.want)
+			}
+		})
 	}
 }

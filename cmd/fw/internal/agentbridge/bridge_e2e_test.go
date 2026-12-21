@@ -133,7 +133,15 @@ func (s *session) waitText(t *testing.T, text string) {
 // ready waits until the page's Go program has mounted and registered its signals.
 func (s *session) ready(t *testing.T) {
 	t.Helper()
-	s.retry(t, "the hydrated page", "fw_signal_get", func() map[string]any { return map[string]any{"key": "count"} },
+	s.mounted(t, "count")
+}
+
+// mounted waits for the dev-keyed signal key, which exists only once the page's
+// Go program has rendered and attached its handlers. Server-rendered text shows
+// before that, and a click in between is lost.
+func (s *session) mounted(t *testing.T, key string) {
+	t.Helper()
+	s.retry(t, "the hydrated page", "fw_signal_get", func() map[string]any { return map[string]any{"key": key} },
 		func(r toolReply) bool { return r.OK })
 }
 
@@ -765,6 +773,7 @@ func exercise(t *testing.T, s *session) {
 	// held no socket: it must reconnect and answer again.
 	s.ok(t, "fw_navigate", map[string]any{"url": "/about"}, nil)
 	s.waitText(t, "About the fixture")
+	s.mounted(t, "about.mounted")
 	s.drive(t, map[string]any{"type": "click", "selector": "#back"})
 	s.waitText(t, "Bridge fixture")
 	s.ready(t)

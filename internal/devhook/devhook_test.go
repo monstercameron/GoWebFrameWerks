@@ -116,3 +116,33 @@ func TestComponentStubsAreNoOps(t *testing.T) {
 		t.Errorf("a Reads callback ran, want none")
 	}
 }
+
+func TestStyleAndFuncStubsReturnZeroValues(t *testing.T) {
+	ResetStyles()
+	RecordStyle(StyleMeta{Class: "c1", Parts: []string{"c0"}})
+	if HasStyle("c1") {
+		t.Errorf("HasStyle() = true, want false")
+	}
+	if HasStyleParts("c1") {
+		t.Errorf("HasStyleParts() = true, want false")
+	}
+	if got := Styles(); got != nil {
+		t.Errorf("Styles() = %v, want nil", got)
+	}
+	ResetComponents()
+	if got := FuncPC(TestStyleAndFuncStubsReturnZeroValues); got != 0 {
+		t.Errorf("FuncPC() = %d, want 0", got)
+	}
+	if got := SnapshotSignalsJSON(); got != nil {
+		t.Errorf("SnapshotSignalsJSON() = %q, want nil", got)
+	}
+	if got := RestoreSignalsJSON([]byte(`{"a":1}`)); got != 0 {
+		t.Errorf("RestoreSignalsJSON() = %d, want 0", got)
+	}
+	called := false
+	SetWarnHook(func(string) { called = true })
+	Warn("x")
+	if called {
+		t.Errorf("the warn hook ran, want it ignored")
+	}
+}

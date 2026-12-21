@@ -216,7 +216,7 @@ Subcommands:
   wasm-test      Build tools/gowasmexec and run portable Wasm unit tests
   simd-test      Run GOEXPERIMENT=simd host differential tests, 3-arch builds, Node Wasm simd128 tests, and wasm-deps purity
   wasm-examples  Build all examples/*/client for js/wasm and report their sizes
-  coverage       Parse a Go coverprofile and enforce minimum statement coverage (--ratchet=<file> also holds each package to its recorded baseline)
+  coverage       Parse a Go coverprofile and enforce minimum statement coverage (--ratchet=<file> also holds each package to its recorded baseline; --also-covered counts other builds)
   verify-tag          Verify a release tag matches v<VERSION> and strict SemVer 2.0.0
   verify-bench-commit Verify bench/vs-react/results-compare.json gitCommit is an ancestor of HEAD with no code drift
   sbom                Generate a CycloneDX 1.5 JSON SBOM via go list -m -json all (zero external tools)
@@ -1119,6 +1119,7 @@ func (c pkgCoverage) Pct() float64 {
 func cmdCoverage(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("coverage", flag.ContinueOnError)
 	profilePath := fsFlags.String("profile", "", "path to go test -coverprofile output")
+	alsoCovered := fsFlags.String("also-covered", "", "comma-separated coverprofiles of other builds (such as -tags fwdev): a statement block of --profile that any of them ran counts as covered")
 	minPct := fsFlags.Float64("min", 80.0, "minimum required total statement coverage percentage")
 	coreMin := fsFlags.Float64("core-min", 0, "per-package minimum for the coreFloorPkgs list (0: not enforced)")
 	securityMin := fsFlags.Float64("security-min", 0, "per-package minimum for the securityFloorPkgs list (0: not enforced)")
@@ -1140,7 +1141,22 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read coverage profile: %w", err)
 	}
-	allRows, _, err := parseCoverProfile(string(raw))
+	profile := string(raw)
+	for _, part := range strings.Split(*alsoCovered, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		extra, err := os.ReadFile(p)
+		if err != nil {
+			return fmt.Errorf("read --also-covered profile: %w", err)
+		}
+		profile, err = creditCoverage(profile, string(extra))
+		if err != nil {
+			return fmt.Errorf("--also-covered %s: %w", p, err)
+		}
+	}
+	allRows, _, err := parseCoverProfile(profile)
 	if err != nil {
 		return err
 	}
