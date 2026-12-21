@@ -1,0 +1,176 @@
+//go:build js && wasm
+
+// Command netfault_app is the page the network fault tests drive: each button
+// runs one rpc, stream or socket path of the framework and logs the outcome.
+package main
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"syscall/js"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	"github.com/monstercameron/GoWebFrameWerks/rpc/grpcws"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+type message struct {
+	Message string `json:"message"`
+}
+
+type tickRequest struct {
+	From int `json:"from"`
+}
+
+type tick struct {
+	Value int `json:"value"`
+}
+
+var (
+	registry = rpc.NewRegistry()
+	flaky    = rpc.Query[message, message](registry, "flaky", rpc.WithRetry(3, 10*time.Millisecond))
+	save     = rpc.Action[message, message](registry, "save")
+	ping     = rpc.Query[message, message](registry, "ping")
+	slow     = rpc.Query[message, message](registry, "slow")
+	ticks    = rpc.Stream[tickRequest, tick](registry, "ticks")
+)
+
+func log(s string) { println("APP " + s) }
+
+func describe(err error) string {
+	var se *rpc.StatusError
+	if errors.As(err, &se) {
+		return "status=" + strconv.Itoa(se.Status) + " code=" + se.Code + " message=" + se.Message + " field=" + se.Fields["name"]
+	}
+	return "network"
+}
+
+func report(name string, reply message, err error) {
+	if err != nil {
+		log(name + " failed " + describe(err))
+		return
+	}
+	log(name + " ok " + reply.Message)
+}
+
+func button(id string, onClick func()) {
+	doc := js.Global().Get("document")
+	b := doc.Call("createElement", "button")
+	b.Set("id", id)
+	b.Set("textContent", id)
+	b.Call("addEventListener", "click", js.FuncOf(func(js.Value, []js.Value) any {
+		go onClick()
+		return nil
+	}))
+	doc.Get("body").Call("appendChild", b)
+}
+
+func on(event string, fn func()) {
+	js.Global().Call("addEventListener", event, js.FuncOf(func(js.Value, []js.Value) any {
+		fn()
+		return nil
+	}))
+}
+
+func main() {
+	ctx := context.Background()
+	wsURL := "ws://" + js.Global().Get("location").Get("host").String()
+
+	button("flaky", func() {
+		reply, err := flaky.Call(ctx, message{Message: "a"})
+		report("flaky", reply, err)
+	})
+	button("save", func() {
+		reply, err := save.Call(ctx, message{Message: "b"})
+		report("save", reply, err)
+	})
+
+	var cursor int
+	var cancel func()
+	subscribe := func() {
+		cancel = ticks.Subscribe(ctx, tickRequest{From: cursor}, func(t tick) {
+			cursor = t.Value
+			log("tick " + strconv.Itoa(t.Value))
+		}, func(error) { log("tick stream error") })
+	}
+	button("stream", subscribe)
+	on("offline", func() {
+		if cancel != nil {
+			cancel()
+		}
+		log("offline onLine=" + strconv.FormatBool(js.Global().Get("navigator").Get("onLine").Bool()))
+	})
+	on("online", func() {
+		log("online cursor=" + strconv.Itoa(cursor))
+		if cancel != nil {
+			go subscribe()
+		}
+	})
+
+	app.EnableUpdatePrompt(ctx, "build-1", app.UpdatePromptOptions{})
+	button("retire", func() {
+		for range 2 {
+			go func() {
+				reply, err := ping.Call(ctx, message{Message: "c"})
+				report("ping", reply, err)
+			}()
+		}
+	})
+
+	var owner *rx.Owner
+	button("hang", func() {
+		var owned context.Context
+		owned, owner = rx.NewRootContext(ctx)
+		rx.NewResource(owned, func(c context.Context) (message, error) {
+			log("slow started")
+			reply, err := slow.Call(c, message{Message: "d"})
+			log("slow ended canceled=" + strconv.FormatBool(c.Err() != nil))
+			return reply, err
+		})
+	})
+	button("dispose", func() {
+		owner.Dispose()
+		log("owner disposed")
+	})
+
+	var client *grpcws.Client
+	button("grpc", func() {
+		if client == nil {
+			c, err := grpcws.Dial(ctx, wsURL+"/grpc")
+			if err != nil {
+				log("grpc dial failed")
+				return
+			}
+			client = c
+		}
+		reply, err := grpcws.Unary[string, string](ctx, client, "/chat.Echo/Say",
+			`{"text":"hello","password":"WSSECRET1"}`, grpcws.StringCodec{}, grpcws.StringCodec{})
+		if err != nil {
+			log("grpc failed")
+			return
+		}
+		log("grpc ok " + strconv.Itoa(len(reply)))
+	})
+
+	button("socket", func() {
+		ws := js.Global().Get("WebSocket").New(wsURL + "/realtime")
+		ws.Set("onopen", js.FuncOf(func(js.Value, []js.Value) any {
+			ws.Call("send", `{"text":"realtime hello","token":"WSSECRET2"}`)
+			return nil
+		}))
+		ws.Set("onmessage", js.FuncOf(func(js.Value, []js.Value) any {
+			log("socket message")
+			return nil
+		}))
+		ws.Set("onclose", js.FuncOf(func(_ js.Value, args []js.Value) any {
+			log("socket closed code=" + strconv.Itoa(args[0].Get("code").Int()))
+			return nil
+		}))
+	})
+
+	log("ready")
+	select {}
+}

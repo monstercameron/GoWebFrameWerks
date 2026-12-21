@@ -103,6 +103,10 @@ type NetworkEntry struct {
 	ResponseHeaders map[string]string `json:"responseHeaders,omitempty"`
 	RequestBody     string            `json:"requestBody,omitempty"`
 	ResponseBody    string            `json:"responseBody,omitempty"`
+	// Frames are a WebSocket's newest frames, captured in managed browsers only.
+	Frames []WSFrame `json:"frames,omitempty"`
+	// FramesDropped counts older frames the entry no longer holds.
+	FramesDropped uint64 `json:"framesDropped,omitempty"`
 }
 
 // Alert is a compact notice about something an agent should be told about.
@@ -148,6 +152,9 @@ type NetworkQuery struct {
 	Limit          int  `json:"limit,omitempty"`
 	IncludeBodies  bool `json:"includeBodies,omitempty"`
 	IncludeHeaders bool `json:"includeHeaders,omitempty"`
+	// SinceFrame keeps only frames whose Seq is greater than this cursor, and
+	// also returns a WebSocket older than Since that has such a frame.
+	SinceFrame uint64 `json:"sinceFrame,omitempty"`
 }
 
 // NetworkResult is the fw_network payload.
@@ -157,8 +164,10 @@ type NetworkResult struct {
 	Entries   []NetworkEntry `json:"entries"`
 	LastSeq   uint64         `json:"lastSeq"`
 	InFlight  int            `json:"inFlight"`
-	Missed    uint64         `json:"missed,omitempty"`
-	Dropped   int64          `json:"dropped,omitempty"`
+	// LastFrameSeq is the newest WebSocket frame number; pass it as sinceFrame.
+	LastFrameSeq uint64 `json:"lastFrameSeq,omitempty"`
+	Missed       uint64 `json:"missed,omitempty"`
+	Dropped      int64  `json:"dropped,omitempty"`
 }
 
 // Wait conditions accepted by fw_wait_for.

@@ -40,6 +40,9 @@ func (h *RemoteHub) Network(ctx context.Context, sessionID string, q telemetry.N
 	if q.Limit > 0 {
 		args["limit"] = q.Limit
 	}
+	if q.SinceFrame > 0 {
+		args["sinceFrame"] = q.SinceFrame
+	}
 	var res telemetry.NetworkResult
 	err := h.callToolWith(ctx, h.slow, "fw_network", args, &res)
 	return res, err

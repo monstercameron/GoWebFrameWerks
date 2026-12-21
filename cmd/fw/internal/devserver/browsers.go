@@ -17,6 +17,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/netfault"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/telemetry"
 )
 
@@ -65,11 +66,16 @@ type ManagedBrowser struct {
 	collector *telemetry.Collector
 	// inputMu serializes trusted input: two fw_drive calls on one page would interleave their pointer and key events.
 	inputMu sync.Mutex
+	// faults injects network faults into the page; its state ends with the browser.
+	faults *netfault.Injector
 }
 
 // stopTelemetry ends protocol collection. It is safe to call after the browser
 // has stopped and more than once.
 func (m *ManagedBrowser) stopTelemetry() {
+	if m.faults != nil {
+		m.faults.Stop()
+	}
 	if m.collector != nil {
 		m.collector.Stop()
 	}
@@ -277,7 +283,7 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, target stri
 		StartedAt: time.Now().UTC().Format(time.RFC3339),
 		Viewport:  req.Viewport,
 	}
-	return &ManagedBrowser{id: id, sessionID: sid, info: info, browser: b, page: page, store: store, collector: collector}, nil
+	return &ManagedBrowser{id: id, sessionID: sid, info: info, browser: b, page: page, store: store, collector: collector, faults: netfault.New(page)}, nil
 }
 
 // waitForHubSession returns the agent-hub session ID of the page. The dev

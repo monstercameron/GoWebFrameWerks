@@ -449,6 +449,27 @@ func exercise(t *testing.T, s *session) {
 		t.Errorf("fw_network: got %s, want one hello RPC with status 200", raw)
 	}
 
+	// Network faults: a rule that never matches the app's traffic is set and
+	// cleared, and the page goes offline and back.
+	var fault struct {
+		Rules   []any `json:"rules"`
+		Offline bool  `json:"offline"`
+	}
+	raw = s.ok(t, "fw_net_fault", map[string]any{"rules": []map[string]any{{"url": "/no-such-path", "status": 503}}}, &fault)
+	if len(fault.Rules) != 1 {
+		t.Errorf("fw_net_fault: got %s, want one rule", raw)
+	}
+	raw = s.ok(t, "fw_net_fault", map[string]any{"clear": true}, &fault)
+	if len(fault.Rules) != 0 {
+		t.Errorf("fw_net_fault clear: got %s, want no rules", raw)
+	}
+	for _, offline := range []bool{true, false} {
+		raw = s.ok(t, "fw_offline", map[string]any{"offline": offline}, &fault)
+		if fault.Offline != offline {
+			t.Errorf("fw_offline %v: got %s", offline, raw)
+		}
+	}
+
 	// Components.
 	var tree struct {
 		Components []treeNode `json:"components"`

@@ -46,6 +46,7 @@ type Store struct {
 	byRequest  map[string]*netRecord
 	consoleSeq uint64
 	networkSeq uint64
+	frameSeq   uint64
 	// inflight counts requests that are neither finished nor failed and not long-lived.
 	inflight     int
 	bodiesQueued int
@@ -64,6 +65,9 @@ type netRecord struct {
 	startMono float64
 	longLived bool
 	ended     bool
+	// grpc and methods decode the frames of a gRPC-WS socket.
+	grpc    bool
+	methods map[uint32]string
 }
 
 // NewStore returns an empty store with the standard ring sizes.
@@ -249,6 +253,44 @@ func (s *Store) BeginRequest(id string, e NetworkEntry, startMono float64, longL
 	s.mu.Unlock()
 }
 
+// SetSubprotocol records the subprotocol a WebSocket negotiated, which selects
+// how its frames are decoded.
+func (s *Store) SetSubprotocol(id, protocol string) {
+	s.mu.Lock()
+	if rec := s.byRequest[id]; rec != nil {
+		rec.grpc = protocol == grpcwsSubprotocol
+	}
+	s.mu.Unlock()
+}
+
+// AddFrame appends a WebSocket frame to the request id's entry. opcode and
+// data are as the DevTools protocol reports them. An unknown id is ignored.
+func (s *Store) AddFrame(id, dir string, opcode int, data string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.byRequest[id]
+	if rec == nil {
+		return
+	}
+	if rec.methods == nil {
+		rec.methods = make(map[uint32]string)
+	}
+	f := decodeFrame(opcode, data, rec.grpc, rec.methods)
+	s.frameSeq++
+	f.Seq, f.Dir, f.Time = s.frameSeq, dir, s.now().UTC().Format(time.RFC3339Nano)
+	frames := append(rec.entry.Frames, f)
+	if len(frames) > FrameCap {
+		n := copy(frames, frames[len(frames)-FrameCap:])
+		rec.entry.FramesDropped += uint64(len(frames) - n)
+		clear(frames[n:])
+		frames = frames[:n]
+	}
+	rec.entry.Frames = frames
+	// Frames do not reset the idle timer: a socket with a keepalive would
+	// otherwise keep networkIdle from ever holding.
+	s.signalLocked()
+}
+
 // endLocked stops counting rec as in flight.
 func (s *Store) endLocked(rec *netRecord) {
 	if rec.ended {
@@ -334,13 +376,14 @@ func (s *Store) IdleFor(quiet time.Duration) time.Duration {
 func (s *Store) Network(q NetworkQuery) NetworkResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res := NetworkResult{Source: CaptureCDP, Entries: []NetworkEntry{}, LastSeq: s.networkSeq, InFlight: s.inflight, Dropped: s.dropped}
+	res := NetworkResult{Source: CaptureCDP, Entries: []NetworkEntry{}, LastSeq: s.networkSeq, LastFrameSeq: s.frameSeq, InFlight: s.inflight, Dropped: s.dropped}
 	if q.Since > 0 && len(s.network) > 0 && s.network[0].entry.Seq > q.Since+1 {
 		res.Missed = s.network[0].entry.Seq - q.Since - 1
 	}
 	for _, rec := range s.network {
 		e := rec.entry
-		if e.Seq <= q.Since || !MatchNetwork(e, q) {
+		fresh := q.SinceFrame > 0 && len(e.Frames) > 0 && e.Frames[len(e.Frames)-1].Seq > q.SinceFrame
+		if (e.Seq <= q.Since && !fresh) || !MatchNetwork(e, q) {
 			continue
 		}
 		res.Entries = append(res.Entries, shapeNetwork(e, q))
@@ -378,7 +421,24 @@ func shapeNetwork(e NetworkEntry, q NetworkQuery) NetworkEntry {
 	if !q.IncludeBodies {
 		e.RequestBody, e.ResponseBody = "", ""
 	}
+	e.Frames = shapeFrames(e.Frames, q)
 	return e
+}
+
+// shapeFrames copies the frames after q.SinceFrame, without payloads unless
+// the query asks for bodies.
+func shapeFrames(frames []WSFrame, q NetworkQuery) []WSFrame {
+	var out []WSFrame
+	for _, f := range frames {
+		if f.Seq <= q.SinceFrame {
+			continue
+		}
+		if !q.IncludeBodies {
+			f.Payload = ""
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 func cloneMap(m map[string]string) map[string]string {

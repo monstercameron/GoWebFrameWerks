@@ -197,6 +197,12 @@ const (
 	TelemetryWaitInvalid Code = "FW-TELEMETRY-WAIT-INVALID"
 	// TelemetrySelectorNotFound reports: fw_screenshot selector is invalid or matched no element with a visible area.
 	TelemetrySelectorNotFound Code = "FW-TELEMETRY-SELECTOR-NOT-FOUND"
+
+	// Network fault injection (cmd/fw dev server: fw_net_fault, fw_offline)
+	// NetFaultInvalid reports: fw_net_fault got a rule that matches nothing, does nothing or contradicts itself.
+	NetFaultInvalid Code = "FW-NETFAULT-INVALID"
+	// NetFaultNoSocket reports: fw_net_fault closeSockets matched no open WebSocket.
+	NetFaultNoSocket Code = "FW-NETFAULT-NO-SOCKET"
 	// Debugging with Delve (cmd/fw)
 	// DebugDlvMissing reports: The dlv (Delve) debugger is not installed or FW_DLV points to nothing.
 	DebugDlvMissing Code = "FW-DEBUG-DLV-MISSING"
@@ -346,6 +352,8 @@ var catalog = []Spec{
 	{TelemetryWaitTimeout, "telemetry", "A fw_wait_for condition did not hold before its timeout", "Read the detail in the message for what the page showed last, check the condition, or raise timeoutMs (at most 100000).", true, "always-error"},
 	{TelemetryWaitInvalid, "telemetry", "fw_wait_for got an unknown condition or lacks a field the condition needs", "Use one of selectorVisible, textPresent, signalEquals, networkIdle or consoleMatch with its field: selector, text, key, or level, contains or source.", false, "always-error"},
 	{TelemetrySelectorNotFound, "telemetry", "fw_screenshot selector is invalid or matched no element with a visible area", "Check the selector with fw_snapshot or fw_wait_for selectorVisible first, or capture the whole page without a selector.", true, "always-error"},
+	{NetFaultInvalid, "netfault", "fw_net_fault got a rule that matches nothing, does nothing or contradicts itself", "Give each rule url or rpc and one of status, abort, hang or delayMs.", false, "always-error"},
+	{NetFaultNoSocket, "netfault", "fw_net_fault closeSockets matched no open WebSocket", "Check the open sockets with fw_network and pass part of one URL, or omit url.", true, "always-error"},
 	{BrowserNotManaged, "browser", "The operation needs a browser the dev server started, and the session is a manual tab", "Open a session with fw_browser_open; screenshots and other protocol features work only in browsers fw dev owns.", true, "always-error"},
 	{BrowserCleanup, "browser", "A stopped managed browser left a process or its profile directory behind", "Close what still holds a file in the profile directory named in the message, then delete the directory.", true, "always-error"},
 	{DebugDlvMissing, "debug", "The dlv (Delve) debugger is not installed or FW_DLV points to nothing", "Install it with go install github.com/go-delve/delve/cmd/dlv@latest, or set FW_DLV to the dlv executable; Delve does not support windows/arm64.", false, "always-error"},
