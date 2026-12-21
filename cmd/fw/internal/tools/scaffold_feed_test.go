@@ -13,7 +13,7 @@ func TestScaffoldFeedTemplateBuildsNativeAndWasm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScaffoldProjectWithOptions(feed) error = %v", err)
 	}
-	for _, rel := range []string{"README.md", "go.mod", "assets.go", "shared/feed.go", "ui/app.go", "cmd/client/main.go", "cmd/server/main.go", "dist/.gitkeep"} {
+	for _, rel := range []string{"README.md", "go.mod", "assets.go", "shared/feed.go", "ui/app.go", "cmd/client/main.go", "cmd/server/main.go", "scripts/001_feed.sql", "dist/.gitkeep"} {
 		if _, err := os.Stat(filepath.Join(result.ProjectDir, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("expected generated file %q: %v", rel, err)
 		}
@@ -22,7 +22,7 @@ func TestScaffoldFeedTemplateBuildsNativeAndWasm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"go 1.28rc1", "GoWebFrameWerks " + FrameworkModuleVersion, "GoWebFrameWidgets " + feedWidgetsVersion, "GoWebFrameWire " + feedWireVersion} {
+	for _, want := range []string{"go 1.28rc1", "GoWebFrameWerks " + FrameworkModuleVersion, "GoWebFrameWidgets " + feedWidgetsVersion, "GoWebFrameWire " + feedWireVersion, "GoWebFrameWire/providers/sql " + feedSQLVersion} {
 		if !strings.Contains(string(mod), want) {
 			t.Errorf("generated go.mod missing %q:\n%s", want, mod)
 		}
