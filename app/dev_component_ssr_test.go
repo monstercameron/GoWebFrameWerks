@@ -11,6 +11,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devcomp"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -41,10 +42,12 @@ func cartPage(snap *[]devhook.ComponentInfo) func(context.Context, *router.Conte
 	}
 }
 
-// TestSSRComponentOwnerAttr pins the contract of data-fw-owner: dev builds
-// (-tags fwdev) tag every component's root elements and register the component
-// tree; every other build, production included, emits neither.
+// TestSSRComponentOwnerAttr pins the contract of data-fw-owner: a dev build
+// (-tags fwdev) run by fw dev tags every component's root elements and registers
+// the component tree; every other build, production included, emits neither,
+// whatever the environment says.
 func TestSSRComponentOwnerAttr(t *testing.T) {
+	t.Cleanup(devcomp.SetTagging(true))
 	devhook.ResetComponents()
 	t.Cleanup(devhook.ResetComponents)
 
@@ -103,6 +106,7 @@ func TestSSRComponentOwnerAttr(t *testing.T) {
 // TestSSRComponentBranchKinds checks that every control-flow helper that calls a
 // user function records that function as a component of its own kind.
 func TestSSRComponentBranchKinds(t *testing.T) {
+	t.Cleanup(devcomp.SetTagging(true))
 	if !devhook.Enabled {
 		t.Skip("component identity is recorded only under -tags fwdev")
 	}
@@ -160,5 +164,25 @@ func TestSSRComponentBranchKinds(t *testing.T) {
 		if !keyed[key] {
 			t.Errorf("no keyed row component for key %s; got keys %v", key, keyed)
 		}
+	}
+}
+
+// TestSSRComponentOwnerAttrNeedsTheDevServer pins that a fwdev build on its own,
+// such as a test run, renders the same HTML as any other build.
+func TestSSRComponentOwnerAttrNeedsTheDevServer(t *testing.T) {
+	t.Cleanup(devcomp.SetTagging(false))
+	devhook.ResetComponents()
+	t.Cleanup(devhook.ResetComponents)
+
+	var snap []devhook.ComponentInfo
+	mux := router.New()
+	mux.Handle("/", cartPage(&snap))
+	a := app.New(mux, app.WithBuildHash("dev-component-untagged"))
+	out, err := a.RenderToString(context.Background(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatalf("RenderToString() error = %v, want nil", err)
+	}
+	if strings.Contains(out.HTML, "data-fw-owner=") {
+		t.Errorf("SSR HTML has data-fw-owner on a server fw dev did not start:\n%s", out.HTML)
 	}
 }

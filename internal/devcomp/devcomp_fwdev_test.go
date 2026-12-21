@@ -4,6 +4,7 @@ package devcomp_test
 
 import (
 	"context"
+	"runtime"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devcomp"
@@ -15,6 +16,7 @@ import (
 func userRow(context.Context) view.Node { return &view.ElementNode{Tag: "li"} }
 
 func TestEnterExitRecordsAndTags(t *testing.T) {
+	t.Cleanup(devcomp.SetTagging(true))
 	devhook.ResetComponents()
 	t.Cleanup(devhook.ResetComponents)
 
@@ -69,6 +71,7 @@ func TestExitZeroIDLeavesNode(t *testing.T) {
 }
 
 func TestNewPageRecordsRoute(t *testing.T) {
+	t.Cleanup(devcomp.SetTagging(true))
 	devhook.ResetComponents()
 	t.Cleanup(devhook.ResetComponents)
 
@@ -82,6 +85,7 @@ func TestNewPageRecordsRoute(t *testing.T) {
 }
 
 func TestBranchNamesAndTagsEachCall(t *testing.T) {
+	t.Cleanup(devcomp.SetTagging(true))
 	devhook.ResetComponents()
 	t.Cleanup(devhook.ResetComponents)
 
@@ -100,5 +104,27 @@ func TestBranchNamesAndTagsEachCall(t *testing.T) {
 	}
 	if got := devcomp.Branch("if", then, nil); got != nil {
 		t.Errorf("Branch(nil fn) is not nil")
+	}
+}
+
+func TestServerIdentifiesOnlyWhenAsked(t *testing.T) {
+	devhook.ResetComponents()
+	t.Cleanup(devhook.ResetComponents)
+	t.Cleanup(devcomp.SetTagging(false))
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+
+	n := &view.ElementNode{Tag: "li"}
+	id := devcomp.Enter(ctx, devcomp.New("for-row", userRow), "", false)
+	got := devcomp.Exit(id, n)
+	// A page (js/wasm) always identifies; a server only when asked.
+	if runtime.GOARCH == "wasm" {
+		if !devhook.HasComponent(id) {
+			t.Errorf("page did not record a component")
+		}
+		return
+	}
+	if got != view.Node(n) || id != 0 {
+		t.Errorf("server recorded owner %d and returned %#v, want nothing recorded and the node unchanged", id, got)
 	}
 }

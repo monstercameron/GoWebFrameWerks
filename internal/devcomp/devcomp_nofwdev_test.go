@@ -15,6 +15,7 @@ import (
 // TestProductionIsNoOp pins the production contract: no identity is captured,
 // nothing is registered, and no node gains a data-fw-owner attribute.
 func TestProductionIsNoOp(t *testing.T) {
+	t.Cleanup(devcomp.SetTagging(true)) // even a dev server's request changes nothing
 	fn := func(context.Context) view.Node { return &view.ElementNode{Tag: "li"} }
 	if got := devcomp.New("for-row", fn); got != nil {
 		t.Errorf("New() = %v, want nil outside fwdev", got)

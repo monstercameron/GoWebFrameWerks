@@ -29,9 +29,11 @@ type Fn struct {
 }
 
 // New describes fn, the function the application wrote and the framework will
-// call for a component of the given kind. It returns nil outside fwdev.
+// call for a component of the given kind. It returns nil, which makes every
+// later step a no-op, outside fwdev and on a server that was not asked to tag
+// (see TagEnv).
 func New(kind string, fn any) *Fn {
-	if !devhook.Enabled {
+	if !devhook.Enabled || !tagging() {
 		return nil
 	}
 	return &Fn{kind: kind, loc: devhook.FuncLocation(fn)}
@@ -39,7 +41,7 @@ func New(kind string, fn any) *Fn {
 
 // NewPage is New for a router page, which also records its route pattern.
 func NewPage(kind, route string, fn any) *Fn {
-	if !devhook.Enabled {
+	if !devhook.Enabled || !tagging() {
 		return nil
 	}
 	return &Fn{kind: kind, route: route, loc: devhook.FuncLocation(fn)}
@@ -79,6 +81,9 @@ func Branch(kind string, user any, fn func(context.Context) view.Node) func(cont
 		return fn
 	}
 	f := New(kind, user)
+	if f == nil {
+		return fn
+	}
 	return func(ctx context.Context) view.Node {
 		id := Enter(ctx, f, "", false)
 		return Exit(id, fn(ctx))

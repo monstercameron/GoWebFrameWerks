@@ -149,6 +149,8 @@ func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
 	env := append(os.Environ(),
 		"ADDR="+addr,
 		"PORT="+strconv.Itoa(port),
+		// Lets the fwdev server renderer tag component roots with data-fw-owner.
+		"FW_DEV_COMPONENTS=1",
 	)
 	if u.configPath != "" {
 		env = append(env, "FW_CONFIG_PATH="+u.configPath)

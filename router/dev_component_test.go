@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devcomp"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -18,6 +19,7 @@ func (c devComp) View(context.Context) h.Node {
 }
 
 func TestDevComponentPagesAndLayouts(t *testing.T) {
+	t.Cleanup(devcomp.SetTagging(true))
 	devhook.ResetComponents()
 	t.Cleanup(devhook.ResetComponents)
 
