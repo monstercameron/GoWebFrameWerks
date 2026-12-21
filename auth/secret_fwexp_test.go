@@ -5,6 +5,7 @@ package auth
 import (
 	"crypto/rand"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -89,11 +90,16 @@ func TestSecretZeroizationCookieCodecRoundTrip(t *testing.T) {
 	}
 
 	// Tampered token rejection
-	tampered := tok[:len(tok)-1]
-	if tok[len(tok)-1] == 'A' {
-		tampered += "B"
+	separator := strings.IndexByte(tok, '.')
+	if separator < 0 || separator+1 == len(tok) {
+		t.Fatalf("Encode returned malformed token %q", tok)
+	}
+	firstBodyChar := separator + 1
+	tampered := tok[:firstBodyChar]
+	if tok[firstBodyChar] == 'A' {
+		tampered += "B" + tok[firstBodyChar+1:]
 	} else {
-		tampered += "A"
+		tampered += "A" + tok[firstBodyChar+1:]
 	}
 	if _, err := currCodec.Decode(tampered); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("tampered Decode err = %v, want ErrInvalidSignature", err)
