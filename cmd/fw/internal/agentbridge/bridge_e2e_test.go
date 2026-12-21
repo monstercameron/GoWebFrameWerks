@@ -470,6 +470,88 @@ func exercise(t *testing.T, s *session) {
 		}
 	}
 
+	// Emulation: the page reads back the dark scheme and the 375 px viewport
+	// through matchMedia and innerWidth. Reset returns the environment the browser
+	// was opened with, so the page's colour scheme goes back to its baseline
+	// reading (the machine's own preference when no override is set).
+	type pageEnv struct {
+		Width int  `json:"width"`
+		Dark  bool `json:"dark"`
+	}
+	var emu struct {
+		Page pageEnv `json:"page"`
+	}
+	s.ok(t, "fw_emulate", map[string]any{"reset": true}, &emu)
+	baseline := emu.Page
+	raw = s.ok(t, "fw_emulate", map[string]any{"colorScheme": "dark", "width": 375}, &emu)
+	if emu.Page.Width != 375 || !emu.Page.Dark {
+		t.Errorf("fw_emulate dark 375: got %s, want the page at width 375 and dark", raw)
+	}
+	raw = s.ok(t, "fw_emulate", map[string]any{"reset": true}, &emu)
+	if emu.Page != baseline {
+		t.Errorf("fw_emulate reset: got %s, want the page back at %+v", raw, baseline)
+	}
+
+	// Matrix: a 2x2 grid of themes and widths. Every cell reloads the page in its
+	// environment; the reply gives each cell's status, and the report written
+	// beside it keeps what the page read back in every cell.
+	var matrix struct {
+		Total int    `json:"total"`
+		Dir   string `json:"dir"`
+		Cells []struct {
+			ID     string                     `json:"id"`
+			Env    map[string]json.RawMessage `json:"env"`
+			Status string                     `json:"status"`
+			Error  string                     `json:"error"`
+		} `json:"cells"`
+	}
+	raw = s.ok(t, "fw_matrix", map[string]any{
+		"axes":   map[string]any{"theme": []string{"light", "dark"}, "width": []int{375, 1280}},
+		"checks": []string{"overflow", "console"},
+	}, &matrix)
+	if matrix.Total != 4 || len(matrix.Cells) != 4 {
+		t.Fatalf("fw_matrix: got %s, want 4 cells", raw)
+	}
+	report, err := os.ReadFile(filepath.Join(matrix.Dir, "matrix.json"))
+	if err != nil {
+		t.Fatalf("fw_matrix report: %v", err)
+	}
+	var kept struct {
+		Cells []struct {
+			ID   string   `json:"id"`
+			Page *pageEnv `json:"page"`
+		} `json:"cells"`
+	}
+	if err := json.Unmarshal(report, &kept); err != nil {
+		t.Fatalf("fw_matrix report: decode: %v", err)
+	}
+	pages := map[string]*pageEnv{}
+	for _, c := range kept.Cells {
+		pages[c.ID] = c.Page
+	}
+	for _, c := range matrix.Cells {
+		if c.Status != "pass" && c.Status != "fail" {
+			t.Errorf("fw_matrix cell %s: got status %q (%s), want pass or fail", c.ID, c.Status, c.Error)
+		}
+		var theme string
+		var width int
+		if err := json.Unmarshal(c.Env["theme"], &theme); err != nil {
+			t.Fatalf("fw_matrix cell %s: env theme %s: %v", c.ID, c.Env["theme"], err)
+		}
+		if err := json.Unmarshal(c.Env["width"], &width); err != nil {
+			t.Fatalf("fw_matrix cell %s: env width %s: %v", c.ID, c.Env["width"], err)
+		}
+		page := pages[c.ID]
+		if page == nil {
+			t.Errorf("fw_matrix cell %s: no page reading in the report, want the one the cell set", c.ID)
+			continue
+		}
+		if wantDark := theme == "dark"; page.Dark != wantDark || page.Width != width {
+			t.Errorf("fw_matrix cell %s (%s, %dpx): got page width %d dark %v, want width %d dark %v",
+				c.ID, theme, width, page.Width, page.Dark, width, wantDark)
+		}
+	}
+
 	// Components.
 	var tree struct {
 		Components []treeNode `json:"components"`
