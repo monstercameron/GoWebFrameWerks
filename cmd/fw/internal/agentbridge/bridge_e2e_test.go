@@ -485,6 +485,7 @@ func exercise(t *testing.T, s *session) {
 		Source struct {
 			File string `json:"file"`
 		} `json:"source"`
+		Accessibility any `json:"accessibility"`
 	}
 	raw = s.ok(t, "fw_component", map[string]any{"name": "ItemRow", "key": "2"}, &component)
 	if !component.Found || component.Name != "ItemRow" || !strings.Contains(component.HTML, "pear") || component.BoundingBox == nil || component.BoundingBox.Width <= 0 || component.Source.File == "" {
@@ -510,6 +511,22 @@ func exercise(t *testing.T, s *session) {
 	raw = s.ok(t, "fw_highlight", map[string]any{"clear": true}, &highlight)
 	if !highlight.Cleared {
 		t.Errorf("fw_highlight clear: got %s, want cleared", raw)
+	}
+
+	// Accessibility audit, from Chrome's tree.
+	var audit struct {
+		Source     string `json:"source"`
+		Findings   []any  `json:"findings"`
+		FocusOrder []any  `json:"focusOrder"`
+	}
+	raw = s.ok(t, "fw_a11y_audit", map[string]any{}, &audit)
+	if audit.Source != "chrome" || audit.Findings == nil || len(audit.FocusOrder) == 0 {
+		t.Errorf("fw_a11y_audit: got %.900s, want Chrome's findings and a focus order", raw)
+	}
+	raw = s.ok(t, "fw_component", map[string]any{"name": "ItemRow", "key": "2", "includeScreenshot": false}, &component)
+	a11y, _ := json.Marshal(component.Accessibility)
+	if !strings.Contains(string(a11y), `"source":"chrome"`) || !strings.Contains(string(a11y), `"role":"listitem"`) || !strings.Contains(string(a11y), "pear") {
+		t.Errorf("fw_component accessibility: got %.900s, want Chrome's subtree of ItemRow 2", raw)
 	}
 
 	// Screenshots.

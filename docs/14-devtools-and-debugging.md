@@ -102,6 +102,8 @@ Run these helpers directly in the Chrome DevTools Console while running `fw dev`
 
 **Component identity and `FW_DEV_COMPONENTS`.** `__FW_DEVTOOLS__.components()`, `__FW_DEVTOOLS__.component(id)` and the `fw mcp` tools `fw_component_tree`, `fw_component` and `fw_highlight` name each component by its function, source line and row key, and mark its root elements with `data-fw-owner`. A page built with `-tags fwdev` always does this. A native server renderer does it only when `FW_DEV_COMPONENTS=1`, which `fw dev` sets on the SSR server it starts so that the first HTML already carries the attribute. Without it, tests and other native processes built with `-tags fwdev` render the same HTML as any other build. Set it yourself only if you run a `-tags fwdev` server without `fw dev`.
 
+**Accessibility.** In a managed browser (`fw_browser_open`), `fw_snapshot` returns Chrome's own accessibility tree (`source: "chrome"`); a tab a person opened gets a tree the page builds from tags and attributes (`source: "page"`). `fw_a11y_audit` `{sessionId, ref?}` needs a managed browser and reports low contrast, missing names, broken ARIA and label references, widgets the keyboard cannot reach, focusable elements under `aria-hidden`, duplicate IDs, the Tab order and focus traps, each with its ref, component and source line. It audits the current media state, so run it once per theme. It presses Tab, and Escape when focus loops. Contrast is computed from CSS colours, so text over a background image is not checked.
+
 ---
 
 ## 5. Symbolicating Stripped Production Wasm Panics (`fw symbolicate`)

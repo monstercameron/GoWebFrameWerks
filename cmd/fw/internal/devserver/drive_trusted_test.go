@@ -29,14 +29,14 @@ type fixtureBrowser struct {
 // copyFixture writes the fixture page into a new project directory: the HTML
 // as the built index.html the dev fallback serves with the dev client, the
 // script and stylesheet as public files.
-func copyFixture(t *testing.T, dir string) {
+func copyFixture(t *testing.T, dir, name string) {
 	t.Helper()
 	for src, dst := range map[string]string{
 		"index.html":  filepath.Join("dist", "index.html"),
 		"fixture.js":  filepath.Join("public", "fixture.js"),
 		"fixture.css": filepath.Join("public", "fixture.css"),
 	} {
-		data, err := os.ReadFile(filepath.Join("testdata", "drive_fixture", src))
+		data, err := os.ReadFile(filepath.Join("testdata", name, src))
 		if err != nil {
 			t.Fatalf("read fixture: %v", err)
 		}
@@ -53,8 +53,15 @@ func copyFixture(t *testing.T, dir string) {
 // startFixtureServer starts a dev server whose project is the fixture page.
 func startFixtureServer(t *testing.T) *startedServer {
 	t.Helper()
+	return startNamedFixtureServer(t, "drive_fixture")
+}
+
+// startNamedFixtureServer starts a dev server whose project is the fixture page
+// in testdata/name.
+func startNamedFixtureServer(t *testing.T, name string) *startedServer {
+	t.Helper()
 	dir := t.TempDir()
-	copyFixture(t, dir)
+	copyFixture(t, dir, name)
 	root := t.TempDir()
 	cfg := config.Default()
 	cfg.Dev.Addr = "127.0.0.1:0"

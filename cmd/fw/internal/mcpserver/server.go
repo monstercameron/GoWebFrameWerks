@@ -106,6 +106,7 @@ func New(opts Options) *Server {
 	s.registerAgentDebugTools()
 	s.registerAgentTelemetryTools()
 	s.registerComponentTools()
+	s.registerA11yTools()
 	s.registerAgentDXTools()
 	s.registerSkillTools()
 	return s

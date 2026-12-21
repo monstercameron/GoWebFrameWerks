@@ -6,6 +6,7 @@ import "slices"
 // through the RuntimeHub. Over `fw mcp` that hub is RemoteHub, so every one of
 // them must have a forwarding path there.
 var liveSessionTools = []string{
+	"fw_a11y_audit",
 	"fw_browser_close", "fw_browser_list", "fw_browser_open",
 	"fw_break_config", "fw_breaks", "fw_probes", "fw_stack",
 	"fw_component", "fw_component_tree", "fw_highlight",
