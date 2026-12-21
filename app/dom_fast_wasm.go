@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devcomp"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/simdfast"
@@ -4819,4 +4820,24 @@ func joinNonEmpty(a, b string) string {
 		return a
 	}
 	return a + " " + b
+}
+
+// retagOwnerDOM makes the data-fw-owner attribute of a hydrated element carry
+// the client-side component ID. The server renders its own owner IDs into the
+// HTML, which mean nothing to the page; the component inspector finds a
+// component's elements by the client ID. Without -tags fwdev it does nothing.
+func retagOwnerDOM(el *view.ElementNode, dom js.Value) {
+	if !devhook.Enabled || el == nil || jsNil(dom) {
+		return
+	}
+	for _, it := range el.Items {
+		a, ok := it.(view.Attr)
+		if !ok || a.Name != devcomp.OwnerAttr {
+			continue
+		}
+		if jsString(dom.Call("getAttribute", a.Name)) != a.Value {
+			dom.Call("setAttribute", a.Name, a.Value)
+		}
+		return
+	}
 }

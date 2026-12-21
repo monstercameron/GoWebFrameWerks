@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devcomp"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
@@ -378,6 +380,7 @@ func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 	if m == nil || m.root == nil || fn == nil {
 		return
 	}
+	layout = devLayout(layout)
 	var cfg routeConfig
 	for _, opt := range opts {
 		if opt != nil {
@@ -508,7 +511,7 @@ func (m *Mux) NotFound(page PageFunc) {
 	if m == nil || m.root == nil {
 		return
 	}
-	m.root.notFound = page
+	m.root.notFound = devPage("(not found)", page)
 }
 
 // ErrorPage registers the error page rendered when a loader fails or a route is denied.
@@ -520,6 +523,7 @@ func (m *Mux) ErrorPage(fn func(ctx context.Context, rc *Context, err error) h.N
 }
 
 func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
+	page = devPage(pattern, page)
 	var cfg routeConfig
 	for _, opt := range opts {
 		if opt != nil {
@@ -581,12 +585,17 @@ func Page(ctor func(context.Context, *Context) Component) PageFunc {
 	if ctor == nil {
 		return nil
 	}
+	f := devcomp.New("page", ctor)
 	return func(ctx context.Context, rc *Context) h.Node {
+		var id uint64
+		if devhook.Enabled {
+			id = devcomp.Enter(ctx, f, "", false)
+		}
 		comp := ctor(ctx, rc)
 		if comp == nil {
 			return h.None()
 		}
-		return comp.View(ctx)
+		return devcomp.Exit(id, comp.View(ctx))
 	}
 }
 
@@ -600,7 +609,12 @@ func Loaded[T any](
 	if page == nil {
 		return nil
 	}
+	f := devcomp.New("page", page)
 	return func(ctx context.Context, rc *Context) h.Node {
+		var id uint64
+		if devhook.Enabled {
+			id = devcomp.Enter(ctx, f, "", false)
+		}
 		var val T
 		if loader != nil {
 			var err error
@@ -623,7 +637,7 @@ func Loaded[T any](
 				return nil
 			})
 		}
-		return page(ctx, rc, sig)
+		return devcomp.Exit(id, page(ctx, rc, sig))
 	}
 }
 

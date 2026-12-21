@@ -186,6 +186,7 @@ func RecordOwnerDispose(ownerID uint64) {
 	ownerLifeMu.Lock()
 	delete(ownerLives, ownerID)
 	ownerLifeMu.Unlock()
+	forgetComponent(ownerID)
 }
 
 func isCleanupLeakSuspect(count int, parentID uint64, siblingCounts []int) bool {

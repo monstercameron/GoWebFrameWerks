@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"sync/atomic"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devcomp"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -15,9 +17,9 @@ func ForEach[K comparable, T any](list *rx.KeyedList[K, T], render func(ctx cont
 	if list == nil || render == nil {
 		return None()
 	}
-	return For(list, func(rowCtx context.Context, item rx.Read[T], _ rx.Read[int]) Node {
+	return forKeyed(list, func(rowCtx context.Context, item rx.Read[T], _ rx.Read[int]) Node {
 		return render(rowCtx, item)
-	})
+	}, devcomp.New("for-row", render))
 }
 
 // ForValues renders a plain reactive slice without requiring a key function, index
@@ -27,6 +29,7 @@ func ForValues[T any](items rx.Getter[[]T], render func(ctx context.Context, ite
 	if items == nil || render == nil {
 		return None()
 	}
+	fi := devcomp.New("for-row", render)
 	var gen atomic.Uint64
 	return &view.ForNode{
 		Rows: func(tok view.TrackToken) []view.ForRow {
@@ -38,6 +41,10 @@ func ForValues[T any](items rx.Getter[[]T], render func(ctx context.Context, ite
 				rows[i] = view.ForRow{
 					Key: prefix + strconv.Itoa(i),
 					Render: func(rowCtx context.Context) Node {
+						if devhook.Enabled {
+							id := devcomp.Enter(rowCtx, fi, "", false)
+							return devcomp.Exit(id, render(rowCtx, it))
+						}
 						return render(rowCtx, it)
 					},
 				}

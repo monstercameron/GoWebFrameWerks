@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devcomp"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 )
 
@@ -33,6 +35,7 @@ func Mount(selector string, root func(context.Context) h.Node, opts ...Option) e
 		}
 	}
 	if a.mux == nil {
+		root = devRoot(root)
 		mux := router.New()
 		page := func(ctx context.Context, _ *router.Context) h.Node {
 			if root == nil {
@@ -48,6 +51,20 @@ func Mount(selector string, root func(context.Context) h.Node, opts ...Option) e
 		a.mux = mux
 	}
 	return a.Mount(selector)
+}
+
+// devRoot registers each render of the root function as the "root" component,
+// named after the function the application passed to Mount. Outside -tags
+// fwdev it returns root unchanged.
+func devRoot(root func(context.Context) h.Node) func(context.Context) h.Node {
+	if !devhook.Enabled || root == nil {
+		return root
+	}
+	f := devcomp.New("root", root)
+	return func(ctx context.Context) h.Node {
+		id := devcomp.Enter(ctx, f, "", false)
+		return devcomp.Exit(id, root(ctx))
+	}
 }
 
 func normalizeIndexPath(p string) string {

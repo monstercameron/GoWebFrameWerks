@@ -35,6 +35,7 @@ func (s *wasmSession) installConsoleAPI() {
 
 	obj := objCtor.New()
 	obj.Set("version", devtoolsVersion)
+	s.installComponentAPI(obj)
 
 	obj.Set("signals", s.trackFunc(func(_ js.Value, _ []js.Value) any {
 		sigs := Signals()
@@ -391,6 +392,8 @@ func (s *wasmSession) installConsoleAPI() {
 			"  __FW_DEVTOOLS__.perfTracks(enabled?)              - toggle Chrome Performance tracks\n" +
 			"  __FW_DEVTOOLS__.traceUpdates(enabled?)            - toggle DOM update flashes\n" +
 			"  __FW_DEVTOOLS__.memory()                          - Go heap, GC & Wasm linear memory\n" +
+			"  __FW_DEVTOOLS__.components()                      - component tree (name, source line, key, owner ID)\n" +
+			"  __FW_DEVTOOLS__.component(ownerId)                - one component: signals read, effects\n" +
 			"  __FW_DEVTOOLS__.inspect($0)                       - inspect reactive owner for element\n" +
 			"  __FW_DEVTOOLS__.highlight($0 | null)              - highlight or clear element overlay\n" +
 			"  __FW_DEVTOOLS__.lastError()                       - last structured framework error\n" +

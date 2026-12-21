@@ -1000,6 +1000,7 @@ const ClientJS = `(() => {
     return report;
   }
 
+` + componentRPCJS + `
   async function dispatchRPC(method, params) {
     switch (method) {
       case "inspect": return handleInspectRPC();
@@ -1007,6 +1008,9 @@ const ClientJS = `(() => {
       case "why": return handleWhyRPC(params || {});
       case "drive": return handleDriveRPC(params || {});
       case "profile": return handleProfileRPC(params || {});
+      case "componentTree": return handleComponentTreeRPC(params || {});
+      case "component": return handleComponentRPC(params || {});
+      case "highlight": return handleHighlightRPC(params || {});
       default: throw new Error("unknown RPC method: " + method);
     }
   }

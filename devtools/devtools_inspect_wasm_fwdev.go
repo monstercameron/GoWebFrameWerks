@@ -31,6 +31,15 @@ func (s *wasmSession) inspectElement(el js.Value) (res js.Value) {
 		if cur.Get("getAttribute").Type() == js.TypeFunction {
 			attr := cur.Call("getAttribute", "data-fw-owner")
 			if attr.Type() == js.TypeString && attr.String() != "" {
+				if id, err := strconv.ParseUint(attr.String(), 10, 64); err == nil {
+					if comp, ok := devhook.ComponentByID(id); ok {
+						return ownerMetaToJS(s.global, devhook.OwnerMeta{
+							ID:       id,
+							Name:     comp.Name,
+							ParentID: comp.ParentID,
+						}, cur)
+					}
+				}
 				return ownerMetaToJS(s.global, devhook.OwnerMeta{
 					Name: attr.String(),
 				}, cur)
