@@ -6,11 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.18.0] - 2026-12-21
+
+### Added
+
+- `rpc/grpcws`: `Server` and `UpstreamProxy` accept RFC 8441 HTTP/2 Extended CONNECT when the host enables `HTTP2Config.EnableConnectProtocol`. `grpcws.WithExtendedConnect(true)` opts native clients into the same HTTP/2 transport; HTTP/1.1 Upgrade remains supported (#94).
+- `fw new --template=feed` scaffolds a feed application with an optional Wire integration and a generated consumer module pinned to v1.18.0 (#149).
+
+### Changed
+
+- `app`: `SSRAdmission` implementations may also provide `AcquireContext(ctx, pattern)` to bound loader and render work with the admitted context (#93). This composes with v1.17.0's `WithSSRDeadline` and `WithSSRObserver`: their queue deadline and timing event remain the single deadline and observer path.
+
+### Tests
+
+- Real TLS HTTP/2 Extended CONNECT server and proxy calls, native client dial, graceful draining, and a Chromium transport probe.
+- Buffered and streamed SSR loader context cancellation; generated feed scaffold build and checks.
+
+---
+
 ## [1.17.1] - 2026-12-20
 
 ### Fixed
 
 - Tests: three data races in the stream tests added in v1.17.0 failed the Linux `-race` run of the release workflow, so v1.17.0 published no `fw` binaries. `TestCancelWhileSending` read the cancel function on the stream goroutine before the test goroutine had stored it, and the testkit stream trace was written by the `OnDone` callback on a `context.AfterFunc` goroutine while the test read it. The callback now waits until the cancel function is stored, and the trace is guarded by a mutex with a channel the tests wait on. No framework code changed.
+
+---
 
 ## [1.17.0] - 2026-12-20
 

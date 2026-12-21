@@ -50,6 +50,22 @@ type SSRAdmission interface {
 	Acquire(context.Context, string) (func(), error)
 }
 
+// ssrContextAdmission is an optional extension for admission hooks that need
+// to bound the complete render. The returned context is used for loader and
+// render work until release. SSRAdmission remains the public base contract.
+type ssrContextAdmission interface {
+	SSRAdmission
+	AcquireContext(context.Context, string) (context.Context, func(), error)
+}
+
+func (a *App) acquireSSR(ctx context.Context, pattern string) (context.Context, func(), error) {
+	if admission, ok := a.ssrAdmission.(ssrContextAdmission); ok {
+		return admission.AcquireContext(ctx, pattern)
+	}
+	release, err := a.ssrAdmission.Acquire(ctx, pattern)
+	return ctx, release, err
+}
+
 // Option configures an App created with New.
 type Option interface {
 	appOption()
@@ -226,7 +242,10 @@ func WithRPC(reg RPCProvider) Option {
 }
 
 // WithSSRAdmission enables route-pattern keyed admission after guards resolve
-// and before route loaders run. A nil admission leaves the existing behavior.
+// and before route loaders run. Admission implementations may also provide
+// AcquireContext to bound loader and render work. WithSSRObserver reports
+// queue wait, loader duration and first-byte timing. A nil admission leaves
+// the existing behavior.
 func WithSSRAdmission(admission SSRAdmission) Option {
 	return optionFunc(func(a *App) { a.ssrAdmission = admission })
 }

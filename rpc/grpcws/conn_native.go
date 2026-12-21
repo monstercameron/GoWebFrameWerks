@@ -18,11 +18,16 @@ import (
 )
 
 type dialOptions struct {
-	origin        string
-	maxFrameBytes int
+	origin          string
+	maxFrameBytes   int
+	extendedConnect bool
+	tlsClientConfig *tls.Config
 }
 
 func dialWS(ctx context.Context, rawURL string, opts dialOptions) (wsConn, error) {
+	if opts.extendedConnect {
+		return dialExtendedConnect(ctx, rawURL, opts)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

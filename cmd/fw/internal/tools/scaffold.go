@@ -15,7 +15,7 @@ import (
 const (
 	// FrameworkModuleVersion is the pinned GoWebFrameWerks module version
 	// written into scaffolded project go.mod files.
-	FrameworkModuleVersion = "v1.17.1"
+	FrameworkModuleVersion = "v1.18.0"
 	// TemplateDefault scaffolds the minimal SSR + Wasm counter starter project.
 	TemplateDefault = "default"
 	// TemplateLocalFirst scaffolds a zero-dependency local-first CRUD app using
@@ -25,6 +25,8 @@ const (
 	// TemplateCRUD scaffolds a full-stack + local-first typed CRUD app driven by
 	// a single Go struct in shared/model.go.
 	TemplateCRUD = "crud"
+	// TemplateFeed scaffolds a shared-contract feed using Werks, Widgets, and Wire.
+	TemplateFeed = "feed"
 )
 
 // ScaffoldOptions configures project scaffolding via ScaffoldProjectWithOptions.
@@ -133,8 +135,11 @@ func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (Sca
 		cfg.Targets.Routes = "shared/ui.go"
 		cfg.Targets.RPC = "shared/model.go"
 		files = crudTemplateFiles(modName, spec)
+	case TemplateFeed:
+		templateName = TemplateFeed
+		files = feedTemplateFiles(modName)
 	default:
-		return ScaffoldResult{}, fmt.Errorf("unknown scaffold template %q (supported: %s, %s, %s)", opts.Template, TemplateDefault, TemplateLocalFirst, TemplateCRUD)
+		return ScaffoldResult{}, fmt.Errorf("unknown scaffold template %q (supported: %s, %s, %s, %s)", opts.Template, TemplateDefault, TemplateLocalFirst, TemplateCRUD, TemplateFeed)
 	}
 	if opts.Experimental {
 		// fwexp APIs need the Go 1.27 toolchain; fw.json build.experimental adds the

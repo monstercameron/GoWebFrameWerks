@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <code>v1.17.1</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.18.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -74,7 +74,8 @@ go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@latest
 
 ```bash
 fw doctor
-fw new crud --table tasks   # Full typed local-first CRUD app in one command (or `fw new myapp`)
+fw new crud --table tasks   # Full typed local-first CRUD app in one command
+fw new feed-app --template=feed # Shared-contract Werks, Widgets, and Wire feed
 cd tasks
 fw dev
 ```

@@ -17,6 +17,7 @@ type clientConfig struct {
 	pingInterval    time.Duration
 	origin          string
 	buildVersion    string
+	extendedConnect bool
 }
 
 // WithBuildVersion adds the client build identifier to every OPEN frame so a
@@ -78,6 +79,14 @@ func WithOrigin(origin string) ClientOption {
 	}
 }
 
+// WithExtendedConnect selects RFC 8441 WebSockets over HTTP/2 for native
+// clients. When disabled, Dial uses the existing HTTP/1.1 Upgrade transport.
+// The option requires a Go 1.28 toolchain and an HTTP/2 server and intermediaries
+// that advertise and support Extended CONNECT. It never falls back to HTTP/1.1.
+func WithExtendedConnect(enabled bool) ClientOption {
+	return func(c *clientConfig) { c.extendedConnect = enabled }
+}
+
 // Client multiplexes concurrent unary and streaming gRPC calls over a single
 // persistent WebSocket connection.
 type Client struct {
@@ -127,8 +136,9 @@ func Dial(ctx context.Context, wsURL string, opts ...ClientOption) (*Client, err
 	}
 
 	conn, err := dialWS(ctx, wsURL, dialOptions{
-		origin:        cfg.origin,
-		maxFrameBytes: cfg.maxMessageBytes + 64*1024,
+		origin:          cfg.origin,
+		maxFrameBytes:   cfg.maxMessageBytes + 64*1024,
+		extendedConnect: cfg.extendedConnect,
 	})
 	if err != nil {
 		return nil, err

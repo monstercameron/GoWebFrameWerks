@@ -12,8 +12,9 @@ import (
 )
 
 type dialOptions struct {
-	origin        string
-	maxFrameBytes int
+	origin          string
+	maxFrameBytes   int
+	extendedConnect bool
 }
 
 type wsConn interface {
@@ -36,7 +37,10 @@ type wasmWSConn struct {
 	closed   bool
 }
 
-func dialWS(ctx context.Context, wsURL string, _ dialOptions) (wsConn, error) {
+func dialWS(ctx context.Context, wsURL string, opts dialOptions) (wsConn, error) {
+	if opts.extendedConnect {
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: extended CONNECT is unavailable in the browser client", nil)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
