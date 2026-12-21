@@ -219,6 +219,13 @@ func runDebugCommand(_ context.Context, wd string, args []string, jsonOut bool, 
 		return fail(err)
 	}
 	argv := append([]string(nil), plan.Subcommand...)
+	// The test binary lives in a temp directory, never in the project.
+	binDir, err := os.MkdirTemp("", "fw-debug-")
+	if err != nil {
+		return fail(err)
+	}
+	defer os.RemoveAll(binDir)
+	argv = append(argv, "--output="+delve.OutputPath(binDir))
 	if !stdinIsTerminal(stdin) {
 		// Scripted use (a pipe or a test): dlv reads its commands from stdin.
 		argv = append(argv, "--allow-non-terminal-interactive=true")

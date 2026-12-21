@@ -142,12 +142,28 @@ type LaunchSpec struct {
 	ProgramArgs []string
 	// Env is extra environment for dlv and the debuggee.
 	Env []string
+	// Output is where dlv test writes the test binary. Without it dlv writes
+	// debug.test into Dir, which leaves a binary in the project when dlv is killed.
+	Output string
+}
+
+// OutputPath returns a test binary path inside dir, with the platform's
+// executable suffix.
+func OutputPath(dir string) string {
+	name := "debug.test"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(dir, name)
 }
 
 // DlvArgs returns the full dlv command line for spec: the subcommand, the
 // headless API flags bound to a loopback port the OS picks, and the program args.
 func DlvArgs(spec LaunchSpec) []string {
 	args := append([]string(nil), spec.Subcommand...)
+	if spec.Output != "" {
+		args = append(args, "--output="+spec.Output)
+	}
 	args = append(args,
 		"--headless",
 		"--api-version=2",

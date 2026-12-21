@@ -2,6 +2,7 @@ package delve
 
 import (
 	"context"
+	"os"
 	"sort"
 	"strconv"
 	"sync"
@@ -143,6 +144,15 @@ func (m *Manager) start(ctx context.Context, id string, req StartRequest) (*Sess
 	if err != nil {
 		return nil, err
 	}
+	// The test binary goes to a temp directory fw removes, never into the project.
+	binDir, err := os.MkdirTemp("", "fw-debug-")
+	if err != nil {
+		for _, fn := range plan.Cleanup {
+			fn()
+		}
+		return nil, errorf(CodeStart, err, "create a directory for the test binary: %v", err)
+	}
+	plan.Cleanup = append(plan.Cleanup, func() { _ = os.RemoveAll(binDir) })
 	cleanup := func() {
 		for _, fn := range plan.Cleanup {
 			fn()
@@ -156,7 +166,7 @@ func (m *Manager) start(ctx context.Context, id string, req StartRequest) (*Sess
 	defer cancel()
 	proc, err := Launch(lctx, LaunchSpec{
 		Dlv: m.opts.Dlv, Dir: m.opts.ProjectDir,
-		Subcommand: plan.Subcommand, ProgramArgs: plan.ProgramArgs, Env: m.opts.Env,
+		Subcommand: plan.Subcommand, ProgramArgs: plan.ProgramArgs, Env: m.opts.Env, Output: OutputPath(binDir),
 	})
 	if err != nil {
 		cleanup()

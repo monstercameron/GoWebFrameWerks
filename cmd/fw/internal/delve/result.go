@@ -81,9 +81,10 @@ type StopInfo struct {
 	Reason       string `json:"reason"`
 	BreakpointID int    `json:"breakpointId,omitempty"`
 	Exited       bool   `json:"exited"`
-	ExitStatus   int    `json:"exitStatus,omitempty"`
-	Location     *Place `json:"location,omitempty"`
-	GoroutineID  int64  `json:"goroutineId,omitempty"`
+	// ExitStatus is set only when the program exited, so a status of 0 is shown.
+	ExitStatus  *int   `json:"exitStatus,omitempty"`
+	Location    *Place `json:"location,omitempty"`
+	GoroutineID int64  `json:"goroutineId,omitempty"`
 	// DlvReason is Delve's own stop reason text.
 	DlvReason string `json:"dlvStopReason,omitempty"`
 	// Output is the tail of the program's output; set only when it exited.
@@ -111,8 +112,9 @@ type GoroutineInfo struct {
 // Snapshot is the state fw_debug_state returns.
 type Snapshot struct {
 	// Status is "stopped" or "exited".
-	Status      string          `json:"status"`
-	ExitStatus  int             `json:"exitStatus,omitempty"`
+	Status string `json:"status"`
+	// ExitStatus is set only when Status is "exited".
+	ExitStatus  *int            `json:"exitStatus,omitempty"`
 	Location    *Place          `json:"location,omitempty"`
 	Stack       []StackFrame    `json:"stack,omitempty"`
 	Goroutines  []GoroutineInfo `json:"goroutines,omitempty"`

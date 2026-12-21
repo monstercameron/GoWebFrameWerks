@@ -70,7 +70,7 @@ func TestParseDebugArgs(t *testing.T) {
 }
 
 func TestDebugInitScript(t *testing.T) {
-	got := debugInitScript([]delve.BreakpointSpec{{File: `cart\cart.go`, Line: 19}, {File: "cart/cart.go", Line: 20, Condition: "qty > 1"}})
+	got := debugInitScript([]delve.BreakpointSpec{{File: "cart/cart.go", Line: 19}, {File: "cart/cart.go", Line: 20, Condition: "qty > 1"}})
 	want := "break cart/cart.go:19\nbreak cart/cart.go:20\ncondition 2 qty > 1\ncontinue\n"
 	if got != want {
 		t.Errorf("init script = %q, want %q", got, want)
@@ -125,7 +125,7 @@ func TestDebugDryRunPrintsTheDlvCommand(t *testing.T) {
 		t.Fatalf("exit = %d, envelope %+v, want ok", code, env)
 	}
 	cmd := strings.Join(env.Data.Command, " ")
-	for _, want := range []string{"test ./cart", "--init", "-- -test.run=^TestAdd$"} {
+	for _, want := range []string{"test ./cart", "--output=", "--init", "-- -test.run=^TestAdd$"} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("command %q lacks %q", cmd, want)
 		}

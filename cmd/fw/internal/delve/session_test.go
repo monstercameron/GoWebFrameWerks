@@ -77,6 +77,13 @@ func TestFakeDlvSessions(t *testing.T) {
 				t.Errorf("dlv args %v lack %q", args, want)
 			}
 		}
+		var hasOutput bool
+		for _, a := range args {
+			hasOutput = hasOutput || strings.HasPrefix(a, "--output=")
+		}
+		if !hasOutput {
+			t.Errorf("dlv args %v lack --output=, so the test binary would land in the project", args)
+		}
 		if got := s.Breakpoints(); len(got) != 1 || got[0].Cond != "qty > 1" {
 			t.Fatalf("breakpoints = %+v, want one with the condition", got)
 		}
@@ -126,14 +133,14 @@ func TestFakeDlvSessions(t *testing.T) {
 			t.Fatalf("next = %+v, %v; want a step to line 13", step, err)
 		}
 		end, err := s.Command(ctx, "continue", 0)
-		if err != nil || !end.Exited || end.ExitStatus != 1 {
+		if err != nil || !end.Exited || exitOf(end.ExitStatus) != 1 {
 			t.Fatalf("final continue = %+v, %v; want exited with status 1", end, err)
 		}
 		if _, err := s.Command(ctx, "continue", 0); codeOf(err) != delve.CodeExited {
 			t.Fatalf("continue after exit = %v, want %s", err, delve.CodeExited)
 		}
 		snap, err = s.Snapshot(ctx, delve.SnapshotRequest{})
-		if err != nil || snap.Status != "exited" || snap.ExitStatus != 1 {
+		if err != nil || snap.Status != "exited" || exitOf(snap.ExitStatus) != 1 {
 			t.Fatalf("snapshot after exit = %+v, %v; want status exited with 1", snap, err)
 		}
 
@@ -364,4 +371,12 @@ func TestFindDlv(t *testing.T) {
 			t.Fatalf("FindDlv = %v, want %s naming the install command", err, delve.CodeDlvMissing)
 		}
 	})
+}
+
+// exitOf reads an exit status that must have been reported (-1 when it was not).
+func exitOf(p *int) int {
+	if p == nil {
+		return -1
+	}
+	return *p
 }

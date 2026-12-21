@@ -208,7 +208,8 @@ func (s *Session) stopInfo(st State, command string) StopInfo {
 		s.finished = true
 		s.exitStatus = st.ExitStatus
 		s.mu.Unlock()
-		return StopInfo{Reason: "exited", Exited: true, ExitStatus: st.ExitStatus, Output: tailString(s.proc.Output(), 8192)}
+		status := st.ExitStatus
+		return StopInfo{Reason: "exited", Exited: true, ExitStatus: &status, Output: tailString(s.proc.Output(), 8192)}
 	}
 	info := StopInfo{Reason: "halt", DlvReason: st.StopReason}
 	switch command {
@@ -397,7 +398,7 @@ func (s *Session) Snapshot(ctx context.Context, req SnapshotRequest) (*Snapshot,
 	finished, status := s.finished, s.exitStatus
 	s.mu.Unlock()
 	if finished {
-		snap.Status, snap.ExitStatus = "exited", status
+		snap.Status, snap.ExitStatus = "exited", &status
 		snap.Output = tailString(s.proc.Output(), 8192)
 		return snap, nil
 	}
@@ -406,7 +407,8 @@ func (s *Session) Snapshot(ctx context.Context, req SnapshotRequest) (*Snapshot,
 		return nil, s.connErr("state", err)
 	}
 	if st.Exited {
-		snap.Status, snap.ExitStatus = "exited", st.ExitStatus
+		exit := st.ExitStatus
+		snap.Status, snap.ExitStatus = "exited", &exit
 		snap.Output = tailString(s.proc.Output(), 8192)
 		return snap, nil
 	}

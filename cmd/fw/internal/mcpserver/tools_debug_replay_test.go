@@ -116,7 +116,12 @@ func TestDebugReplayShowsTheWrongValue(t *testing.T) {
 	call(7, "fw_debug_stop", map[string]any{"id": id, "leaseId": lease})
 	waitPIDGone(t, "dlv", dlvPID)
 	waitPIDGone(t, "test process", prog)
-	if _, err := os.Stat(filepath.Join(bug.Dir, ".fw")); !os.IsNotExist(err) {
+	// .fw itself may exist (the write lease keeps its lock there); the generated
+	// package and the debugger's test binary must not.
+	if _, err := os.Stat(filepath.Join(bug.Dir, ".fw", "debug")); !os.IsNotExist(err) {
 		t.Errorf("stopping the session left the generated package behind (stat err %v)", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(bug.Dir, "*.test*")); len(left) != 0 {
+		t.Errorf("a test binary was left in the project: %v", left)
 	}
 }

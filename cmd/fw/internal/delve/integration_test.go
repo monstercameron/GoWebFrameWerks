@@ -176,7 +176,7 @@ func TestRealDlvRunsTestToTheEnd(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	stop, err := s.Command(ctx, "continue", 0)
-	if err != nil || !stop.Exited || stop.ExitStatus != 0 {
+	if err != nil || !stop.Exited || exitOf(stop.ExitStatus) != 0 {
 		t.Fatalf("continue = %+v, %v; want a clean exit", stop, err)
 	}
 	if !strings.Contains(stop.Output, "PASS") {
