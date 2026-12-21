@@ -3,6 +3,7 @@ package devserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -183,7 +184,12 @@ func (h *AgentHub) WaitFor(ctx context.Context, sessionID string, req telemetry.
 			if ctx.Err() != nil {
 				return telemetry.WaitResult{}, ctx.Err()
 			}
-			return telemetry.WaitResult{}, waitTimeout(req, timeout, err.Error())
+			detail := err.Error()
+			var coded *telemetry.Error
+			if errors.As(err, &coded) {
+				detail = coded.Message
+			}
+			return telemetry.WaitResult{}, waitTimeout(req, timeout, detail)
 		}
 		res.Matched, res.ElapsedMs = true, time.Since(start).Milliseconds()
 		return res, nil
@@ -263,16 +269,16 @@ func waitOnStore(ctx context.Context, s *telemetry.Store, req telemetry.WaitRequ
 				remaining = -1
 			}
 		}
-		var timer <-chan time.Time
-		if remaining > 0 {
-			t := time.NewTimer(remaining)
-			defer t.Stop()
-			timer = t.C
+		if remaining < 0 {
+			remaining = time.Hour // only a change can satisfy it; ctx bounds the wait
 		}
+		timer := time.NewTimer(remaining)
 		select {
 		case <-ch:
-		case <-timer:
+			timer.Stop()
+		case <-timer.C:
 		case <-ctx.Done():
+			timer.Stop()
 			if req.Condition == telemetry.WaitNetworkIdle {
 				return &telemetry.Error{Code: telemetry.CodeWaitTimeout, Message: strconv.Itoa(s.InFlight()) + " request(s) still in flight"}
 			}

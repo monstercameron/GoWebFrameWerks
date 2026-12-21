@@ -393,6 +393,11 @@ func TestTelemetryManagedBrowser(t *testing.T) {
 				t.Errorf("go panic level = %v, want error", p["level"])
 			}
 		}
+		for _, e := range entries {
+			if u, _ := e["url"].(string); e["source"] == "go" && strings.HasSuffix(u, "/_fw/dev/client.js") {
+				t.Errorf("entry points at the dev client's console wrapper, not the code that logged: %v", e["text"])
+			}
+		}
 		// since and level filters.
 		last, _ := res["lastSeq"].(float64)
 		for _, e := range entriesOf(t, ss.tool(t, "fw_console", map[string]any{"sessionId": sid, "since": last})) {
@@ -823,6 +828,16 @@ func TestTelemetryManualTab(t *testing.T) {
 			if p, _ := e["path"].(string); strings.HasPrefix(p, "/_fw/dev") || strings.HasPrefix(p, "/_fw/agent-ws") {
 				t.Errorf("dev server traffic %v is in the page's network ring", e)
 			}
+		}
+	})
+
+	t.Run("an ignored fetch failure is still reported", func(t *testing.T) {
+		// The fetch wrapper must not handle the rejection on the app's behalf.
+		evalOK(t, page, `setTimeout(() => { fetch("http://127.0.0.1:1/refused"); }, 0)`, false)
+		got := dataOf(t, ss.tool(t, "fw_wait_for", map[string]any{"sessionId": sid, "condition": "consoleMatch", "contains": "Failed to fetch", "level": "error", "timeoutMs": 10000}))
+		entry, _ := got["entry"].(map[string]any)
+		if entry["kind"] != "rejection" {
+			t.Errorf("entry = %v, want the unhandled rejection", entry)
 		}
 	})
 

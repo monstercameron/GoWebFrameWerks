@@ -51,3 +51,23 @@ func TestFindCode(t *testing.T) {
 		}
 	}
 }
+
+func TestIsFailureText(t *testing.T) {
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{"panic: boom", true},
+		{"fatal error: all goroutines are asleep", true},
+		{"[fw] unhandled error (register app.WithOnError to handle it): [FW-CONC-PANIC] boom", true},
+		{"FW-CONC-PANIC in effect", true},
+		{"panic recovered quietly", false},
+		{"go says hello", false},
+		{"FW-APP-BLOCKING-HANDLER: await", false},
+	}
+	for _, tc := range tests {
+		if got := IsFailureText(tc.in); got != tc.want {
+			t.Errorf("IsFailureText(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}

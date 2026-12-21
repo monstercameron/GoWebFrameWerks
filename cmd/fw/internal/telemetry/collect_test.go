@@ -168,3 +168,44 @@ func TestSanitizePageResults(t *testing.T) {
 		t.Errorf("sanitized network entry = %s", blob)
 	}
 }
+
+func TestCollectorElevatesRecoveredFrameworkPanic(t *testing.T) {
+	c, s := newTestCollector()
+	feed(t, c, "Runtime.consoleAPICalled", map[string]any{
+		"type": "log",
+		"args": []any{map[string]any{"type": "string", "value": "[fw] unhandled error (register app.WithOnError to handle it): [FW-CONC-PANIC] boom"}},
+	})
+	feed(t, c, "Runtime.consoleAPICalled", map[string]any{
+		"type": "log",
+		"args": []any{map[string]any{"type": "string", "value": "panic: boom from go"}},
+	})
+	got := s.Console(ConsoleQuery{}).Entries
+	if len(got) != 2 {
+		t.Fatalf("got %d entries, want 2", len(got))
+	}
+	if got[0].Level != "error" || got[0].Source != SourceFramework || got[0].Code != "FW-CONC-PANIC" {
+		t.Errorf("recovered framework panic = %+v, want an error-level framework entry with FW-CONC-PANIC", got[0])
+	}
+	if got[1].Level != "error" || got[1].Source != SourceGo {
+		t.Errorf("go panic = %+v, want an error-level go entry", got[1])
+	}
+}
+
+func TestCollectorDropsDevClientFramesAndBoundsText(t *testing.T) {
+	c, s := newTestCollector()
+	feed(t, c, "Runtime.consoleAPICalled", map[string]any{
+		"type": "log",
+		"args": []any{map[string]any{"type": "string", "value": strings.Repeat("a", 3*maxTextBytes)}},
+		"stackTrace": map[string]any{"callFrames": []any{
+			map[string]any{"functionName": "console.<computed>", "url": "http://h/_fw/dev/client.js", "lineNumber": 141},
+			map[string]any{"functionName": "handler", "url": "http://h/app.js", "lineNumber": 6},
+		}},
+	})
+	e := s.Console(ConsoleQuery{}).Entries[0]
+	if e.URL != "http://h/app.js" || e.Line != 7 || len(e.Stack) != 1 {
+		t.Errorf("entry points at %s:%d with %d frames, want http://h/app.js:7 with 1", e.URL, e.Line, len(e.Stack))
+	}
+	if len(e.Text) > maxTextBytes+8 {
+		t.Errorf("len(Text) = %d, want at most %d", len(e.Text), maxTextBytes+8)
+	}
+}

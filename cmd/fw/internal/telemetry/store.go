@@ -121,6 +121,10 @@ func (s *Store) AddConsole(e ConsoleEntry) ConsoleEntry {
 		e.Time = s.now().UTC().Format(time.RFC3339Nano)
 	}
 	e.Level = NormalizeLevel(e.Level)
+	e.Text = Truncate(e.Text, maxTextBytes)
+	if len(e.Stack) > maxFrames {
+		e.Stack = e.Stack[:maxFrames:maxFrames]
+	}
 	s.console = append(s.console, e)
 	if len(s.console) > s.consoleCap {
 		n := copy(s.console, s.console[len(s.console)-s.consoleCap:])
@@ -218,6 +222,7 @@ func (s *Store) BeginRequest(id string, e NetworkEntry, startMono float64, longL
 		s.endLocked(old)
 		delete(s.byRequest, id)
 	}
+	e.URL = Truncate(e.URL, maxURLBytes)
 	s.networkSeq++
 	e.Seq = s.networkSeq
 	e.Pending = true
@@ -233,6 +238,7 @@ func (s *Store) BeginRequest(id string, e NetworkEntry, startMono float64, longL
 	s.lastNet = s.now()
 	for len(s.network) > s.networkCap {
 		old := s.network[0]
+		s.network[0] = nil
 		s.network = s.network[1:]
 		if s.byRequest[old.id] == old {
 			delete(s.byRequest, old.id)

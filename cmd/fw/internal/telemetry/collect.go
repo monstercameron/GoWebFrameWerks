@@ -155,13 +155,22 @@ type stackTrace struct {
 	CallFrames []callFrame `json:"callFrames"`
 }
 
+// devClientPath is the dev client script, whose console wrapper is on the stack
+// of every console call a page makes.
+const devClientPath = "/_fw/dev/client.js"
+
 // frames converts protocol frames (0-based lines) to Frames (1-based lines).
+// Leading frames of the dev client's console wrapper are dropped, so an entry
+// points at the code that logged.
 func (st *stackTrace) frames() []Frame {
 	if st == nil || len(st.CallFrames) == 0 {
 		return nil
 	}
 	out := make([]Frame, 0, len(st.CallFrames))
 	for _, f := range st.CallFrames {
+		if len(out) == 0 && strings.HasSuffix(f.URL, devClientPath) {
+			continue
+		}
 		out = append(out, Frame{Function: f.FunctionName, URL: f.URL, Line: f.LineNumber + 1, Column: f.ColumnNumber + 1})
 	}
 	return out
@@ -211,7 +220,7 @@ func (c *Collector) onConsoleAPI(raw json.RawMessage) {
 	e := ConsoleEntry{Level: level, Kind: KindConsole, Text: RedactText(text), Stack: frames}
 	e.Source = Classify(KindConsole, "", text, frames)
 	e.Code = FindCode(text)
-	if e.Source == SourceGo && IsGoPanic(text) {
+	if (e.Source == SourceGo || e.Source == SourceFramework) && IsFailureText(text) {
 		e.Level = "error"
 	}
 	if len(frames) > 0 {
@@ -416,6 +425,7 @@ func (c *Collector) onFinished(raw json.RawMessage) {
 		EncodedDataLength float64 `json:"encodedDataLength"`
 	}
 	if json.Unmarshal(raw, &p) != nil || c.skip[p.RequestID] {
+		delete(c.skip, p.RequestID)
 		return
 	}
 	var wantBody bool

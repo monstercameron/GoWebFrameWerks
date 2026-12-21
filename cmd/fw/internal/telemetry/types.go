@@ -242,8 +242,9 @@ type Error struct {
 	Message string
 }
 
-// Error returns "[FW-CODE] message".
-func (e *Error) Error() string { return "[" + e.Code + "] " + e.Message }
+// Error returns the message. The code travels in FWCode, and the tool result
+// carries it as its own field, so it is not repeated in the text.
+func (e *Error) Error() string { return e.Message }
 
 // FWCode returns the canonical code.
 func (e *Error) FWCode() string { return e.Code }

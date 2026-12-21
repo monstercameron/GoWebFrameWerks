@@ -64,10 +64,16 @@ func hasPrefixAny(s string, prefixes []string) bool {
 	return false
 }
 
-// IsGoPanic reports whether text is the first line of a Go panic or fatal
-// error. Go writes these to stderr, which wasm_exec.js sends through
-// console.log, so the console level alone would hide how serious they are.
-func IsGoPanic(text string) bool {
+// IsFailureText reports whether text is the Go runtime or the framework
+// announcing a failure through the console: the first line of a panic or fatal
+// error (Go writes them to stderr, which wasm_exec.js sends through
+// console.log) or the framework's "unhandled error" line for a panic it
+// recovered in an event handler or effect. Their console level says "log", so
+// the level alone would hide how serious they are.
+func IsFailureText(text string) bool {
 	t := strings.TrimSpace(text)
-	return strings.HasPrefix(t, "panic:") || strings.HasPrefix(t, "fatal error:")
+	if strings.HasPrefix(t, "panic:") || strings.HasPrefix(t, "fatal error:") {
+		return true
+	}
+	return strings.HasPrefix(t, "[fw] unhandled error") || strings.Contains(FindCode(t), "-PANIC")
 }

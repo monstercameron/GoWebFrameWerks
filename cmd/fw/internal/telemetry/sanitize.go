@@ -5,8 +5,12 @@ import (
 	"strings"
 )
 
-// maxFrames bounds the stack a page may report for one entry.
-const maxFrames = 50
+// Bounds on one entry, so a noisy or hostile page cannot grow the rings.
+const (
+	maxFrames    = 50
+	maxTextBytes = 4096
+	maxURLBytes  = 2048
+)
 
 // SanitizeConsole scrubs and bounds entries reported by the page. The dev
 // client is script running in the page, so what it returns is not trusted:
@@ -15,7 +19,7 @@ const maxFrames = 50
 func SanitizeConsole(res *ConsoleResult) {
 	for i := range res.Entries {
 		e := &res.Entries[i]
-		e.Text = Truncate(RedactText(e.Text), 4096)
+		e.Text = Truncate(RedactText(e.Text), maxTextBytes)
 		e.URL = RedactURL(e.URL)
 		e.Level = NormalizeLevel(e.Level)
 		switch e.Source {

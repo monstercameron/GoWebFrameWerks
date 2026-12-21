@@ -97,7 +97,7 @@ const telemetryClientJS = `(() => {
     };
     const code = findCode(text);
     if (code) e.code = code;
-    if (e.source === "go" && /^(panic:|fatal error:)/.test(text.trim())) e.level = "error";
+    if ((e.source === "go" || e.source === "framework") && /^(panic:|fatal error:|\[fw\] unhandled error)|FW-[A-Z0-9-]*-PANIC/.test(text.trim())) e.level = "error";
     if (frames.length) {
       e.stack = frames;
       e.url = frames[0].url;
@@ -252,7 +252,9 @@ const telemetryClientJS = `(() => {
         lastNet = Date.now();
         notify();
       };
-      p.then((resp) => {
+      // Return the derived promise, not p: handling p here and handing it back
+      // would stop the browser from reporting a rejection the app ignores.
+      return p.then((resp) => {
         rec.status = resp.status;
         rec.statusText = resp.statusText;
         rec.mimeType = (resp.headers && resp.headers.get("content-type")) || "";
@@ -270,12 +272,13 @@ const telemetryClientJS = `(() => {
         } else {
           finish();
         }
+        return resp;
       }, (err) => {
         rec.failed = true;
         rec.errorText = String(err && err.message ? err.message : err);
         finish();
+        throw err;
       });
-      return p;
     };
   }
 
