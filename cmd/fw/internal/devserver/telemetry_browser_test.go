@@ -707,7 +707,11 @@ func openManualTab(t *testing.T, ss *startedServer) (*cdp.Session, string) {
 	if err != nil {
 		t.Fatalf("launch the manual browser: %v", err)
 	}
-	t.Cleanup(func() { _ = b.Stop() })
+	t.Cleanup(func() {
+		if err := b.Stop(); err != nil {
+			t.Errorf("stop the manual browser: %v", err)
+		}
+	})
 	page, err := b.AttachFirstPage(ctx)
 	if err != nil {
 		t.Fatalf("attach: %v", err)
@@ -881,6 +885,31 @@ func TestTelemetryManualTab(t *testing.T) {
 		close(fx.release)
 		if got := dataOf(t, ss.tool(t, "fw_wait_for", map[string]any{"sessionId": sid, "condition": "networkIdle", "quietMs": 200, "timeoutMs": 10000})); got["matched"] != true || got["source"] != "page" {
 			t.Errorf("networkIdle = %v, want matched through the page", got)
+		}
+	})
+
+	t.Run("drive waitFor step", func(t *testing.T) {
+		lease := dataOf(t, ss.tool(t, "fw_lease_acquire", map[string]any{"holder": "telemetry-test", "reason": "test", "ttlSec": 300}))
+		evalOK(t, page, `setTimeout(() => { const d = document.createElement("div"); d.id = "driven"; d.textContent = "driven in"; document.body.appendChild(d); }, 300)`, false)
+		env := ss.tool(t, "fw_drive", map[string]any{"leaseId": lease["leaseId"], "sessionId": sid, "actions": []any{
+			map[string]any{"type": "waitFor", "condition": "selectorVisible", "selector": "#driven", "timeoutMs": 10000},
+			map[string]any{"type": "waitFor", "condition": "signalEquals", "signalKey": "count", "value": "3"},
+			map[string]any{"type": "waitFor", "condition": "selectorVisible", "selector": "#never", "timeoutMs": 200},
+		}})
+		data := dataOf(t, env)
+		steps, _ := data["steps"].([]any)
+		if data["trusted"] != false || data["passed"] != false || len(steps) != 3 {
+			t.Fatalf("got %v, want an untrusted drive whose third step failed", env)
+		}
+		for i, want := range []bool{true, true, false} {
+			step, _ := steps[i].(map[string]any)
+			if step["passed"] != want {
+				t.Errorf("step %d = %v, want passed %v", i, step, want)
+			}
+		}
+		last, _ := steps[2].(map[string]any)
+		if msg, _ := last["error"].(string); !strings.HasPrefix(msg, "[FW-TELEMETRY-WAIT-TIMEOUT] ") {
+			t.Errorf("got error %q, want the timeout code first", msg)
 		}
 	})
 

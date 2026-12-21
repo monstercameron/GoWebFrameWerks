@@ -26,7 +26,7 @@ func TestCodesAreDocumented(t *testing.T) {
 	}
 	for _, code := range []string{
 		CodeConnect, CodeTimeout, CodeClosed, CodeProtocol, CodeTooLarge, CodeUnsupported,
-		CodeBrowserNotFound, CodeBrowserLaunch,
+		CodeBrowserNotFound, CodeBrowserLaunch, CodeBrowserCleanup,
 	} {
 		if !strings.Contains(string(doc), "`"+code+"`") {
 			t.Errorf("%s is missing from docs/error-codes.md", code)

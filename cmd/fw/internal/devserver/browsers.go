@@ -63,6 +63,8 @@ type ManagedBrowser struct {
 	// DevTools protocol, from before the first navigation.
 	store     *telemetry.Store
 	collector *telemetry.Collector
+	// inputMu serializes trusted input: two fw_drive calls on one page would interleave their pointer and key events.
+	inputMu sync.Mutex
 }
 
 // stopTelemetry ends protocol collection. It is safe to call after the browser
@@ -117,6 +119,9 @@ type BrowserManager struct {
 	browsers map[string]*ManagedBrowser
 	pending  int
 	closed   bool
+	// stopping counts the browsers Close and watch have taken from browsers
+	// and are still stopping, so that CloseAll can wait for them.
+	stopping sync.WaitGroup
 }
 
 // NewBrowserManager returns a manager with no browsers running.
@@ -197,14 +202,14 @@ func (m *BrowserManager) Open(ctx context.Context, req mcpserver.BrowserOpenRequ
 	}
 	mb, err := m.attach(ctx, b, target, req, timeout)
 	if err != nil {
-		_ = b.Stop()
+		m.stop(b)
 		return mcpserver.BrowserInfo{}, err
 	}
 
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		_ = b.Stop()
+		m.stop(b)
 		mb.stopTelemetry()
 		return mcpserver.BrowserInfo{}, newBrowserError(codeBrowserLaunch, "the dev server is shutting down", nil)
 	}
@@ -310,16 +315,28 @@ func tailSuffix(b *cdp.Browser) string {
 	return ""
 }
 
+// stop stops a browser whose result no caller receives, reporting a process
+// or profile it left behind as a "browser-error" event.
+func (m *BrowserManager) stop(b *cdp.Browser) {
+	if err := b.Stop(); err != nil {
+		m.emit(Event{Type: "browser-error", Message: err.Error()})
+	}
+}
+
 // watch frees a browser's slot and profile when its process exits on its own.
 func (m *BrowserManager) watch(mb *ManagedBrowser) {
 	<-mb.browser.Done()
 	m.mu.Lock()
 	_, owned := m.browsers[mb.id]
 	delete(m.browsers, mb.id)
+	if owned {
+		m.stopping.Add(1)
+	}
 	m.mu.Unlock()
 	mb.stopTelemetry()
 	if owned {
-		_ = mb.browser.Stop() // removes the profile of a browser that died by itself
+		defer m.stopping.Done()
+		m.stop(mb.browser) // removes the profile of a browser that died by itself
 		m.emit(Event{Type: "browser-exit", Message: mb.sessionID})
 	}
 }
@@ -333,6 +350,7 @@ func (m *BrowserManager) Close(ctx context.Context, id string) error {
 		if key == id || cand.sessionID == id {
 			mb = cand
 			delete(m.browsers, key)
+			m.stopping.Add(1)
 			break
 		}
 	}
@@ -340,6 +358,7 @@ func (m *BrowserManager) Close(ctx context.Context, id string) error {
 	if mb == nil {
 		return newBrowserError(codeBrowserUnknown, "no managed browser has session "+strconv.Quote(id)+"; list them with fw_browser_list", nil)
 	}
+	defer m.stopping.Done()
 	err := mb.browser.Stop()
 	mb.stopTelemetry()
 	m.waitHubSessionGone(ctx, mb.sessionID)
@@ -366,7 +385,8 @@ func (m *BrowserManager) waitHubSessionGone(ctx context.Context, sid string) {
 }
 
 // CloseAll stops every browser and refuses new ones. It is called when the dev
-// server shuts down and returns the first error.
+// server shuts down, waits for browsers already being stopped, and returns the
+// errors of those it stopped itself, joined.
 func (m *BrowserManager) CloseAll() error {
 	m.mu.Lock()
 	m.closed = true
@@ -376,14 +396,15 @@ func (m *BrowserManager) CloseAll() error {
 		delete(m.browsers, key)
 	}
 	m.mu.Unlock()
-	var first error
+	var errs []error
 	for _, mb := range all {
-		if err := mb.browser.Stop(); err != nil && first == nil {
-			first = err
+		if err := mb.browser.Stop(); err != nil {
+			errs = append(errs, err)
 		}
 		mb.stopTelemetry()
 	}
-	return first
+	m.stopping.Wait()
+	return errors.Join(errs...)
 }
 
 // reopen lets a manager that was closed accept browsers again, for a server

@@ -58,6 +58,8 @@ type Collector struct {
 	wg     sync.WaitGroup
 	sem    chan struct{}
 	skip   map[string]bool
+	// syncs carries Sync requests to the event loop.
+	syncs chan chan struct{}
 }
 
 // Start subscribes to the page's console, log, audit and network events and
@@ -67,8 +69,9 @@ func Start(ctx context.Context, sess *cdp.Session, store *Store) (*Collector, er
 	cctx, cancel := context.WithCancel(context.Background())
 	c := &Collector{
 		sess: sess, store: store, cancel: cancel, ctx: cctx,
-		sem:  make(chan struct{}, 4),
-		skip: make(map[string]bool),
+		sem:   make(chan struct{}, 4),
+		skip:  make(map[string]bool),
+		syncs: make(chan chan struct{}),
 	}
 	// Subscribe first: events the browser sends while a domain is being enabled
 	// (for example Log.entryAdded for entries it already holds) must not be lost.
@@ -89,6 +92,28 @@ func Start(ctx context.Context, sess *cdp.Session, store *Store) (*Collector, er
 	return c, nil
 }
 
+// Sync waits until the protocol events received before the call are in the
+// store. A caller that has just had a reply from the page therefore reads
+// everything the page logged before answering. It returns nil for a collector
+// that has stopped, and ctx's error when ctx ends first.
+func (c *Collector) Sync(ctx context.Context) error {
+	done := make(chan struct{})
+	select {
+	case c.syncs <- done:
+	case <-c.ctx.Done():
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-done:
+	case <-c.ctx.Done():
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
 // Stop ends collection and waits for the collector's goroutines.
 func (c *Collector) Stop() {
 	c.cancel()
@@ -106,6 +131,17 @@ func (c *Collector) loop() {
 			}
 			c.store.NoteDropped(c.sub.Dropped())
 			c.handle(ev)
+		case done := <-c.syncs:
+			// The connection's reader queues events before it delivers a later
+			// reply, so what is queued now is all the caller has to wait for.
+			for n := len(c.sub.C); n > 0; n-- {
+				ev, ok := <-c.sub.C
+				if !ok {
+					break
+				}
+				c.handle(ev)
+			}
+			close(done)
 		case <-c.ctx.Done():
 			return
 		}

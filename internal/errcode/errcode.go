@@ -188,6 +188,8 @@ const (
 	BrowserUnknown Code = "FW-BROWSER-UNKNOWN"
 	// BrowserNotManaged reports: The operation needs a browser the dev server started, and the session is a manual tab.
 	BrowserNotManaged Code = "FW-BROWSER-NOT-MANAGED"
+	// BrowserCleanup reports: A stopped managed browser left a process or its profile directory behind.
+	BrowserCleanup Code = "FW-BROWSER-CLEANUP"
 
 	// Live session telemetry (cmd/fw dev server: fw_console, fw_network, fw_wait_for, fw_screenshot)
 	TelemetryWaitTimeout Code = "FW-TELEMETRY-WAIT-TIMEOUT"
@@ -345,6 +347,7 @@ var catalog = []Spec{
 	{TelemetryWaitInvalid, "telemetry", "fw_wait_for got an unknown condition or lacks a field the condition needs", "Use one of selectorVisible, textPresent, signalEquals, networkIdle or consoleMatch with its field: selector, text, key, or level, contains or source.", false, "always-error"},
 	{TelemetrySelectorNotFound, "telemetry", "fw_screenshot selector is invalid or matched no element with a visible area", "Check the selector with fw_snapshot or fw_wait_for selectorVisible first, or capture the whole page without a selector.", true, "always-error"},
 	{BrowserNotManaged, "browser", "The operation needs a browser the dev server started, and the session is a manual tab", "Open a session with fw_browser_open; screenshots and other protocol features work only in browsers fw dev owns.", true, "always-error"},
+	{BrowserCleanup, "browser", "A stopped managed browser left a process or its profile directory behind", "Close what still holds a file in the profile directory named in the message, then delete the directory.", true, "always-error"},
 	{DebugDlvMissing, "debug", "The dlv (Delve) debugger is not installed or FW_DLV points to nothing", "Install it with go install github.com/go-delve/delve/cmd/dlv@latest, or set FW_DLV to the dlv executable; Delve does not support windows/arm64.", false, "always-error"},
 	{DebugStart, "debug", "dlv failed to start or never reported its API address", "Read the dlv output in the message: a compile error in the test package or a bad package path is the usual cause.", true, "always-error"},
 	{DebugTarget, "debug", "A debug target is malformed or could not be prepared", "Give a test target with pkg (and run) or a replay target with file and appFactory; check the message for the field.", false, "always-error"},

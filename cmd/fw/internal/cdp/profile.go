@@ -44,11 +44,15 @@ func readProfileLock(dir string) (profileLock, bool) {
 	return l, true
 }
 
+// removeTries bounds removeProfile to about ten seconds; a variable so tests
+// can shorten it.
+var removeTries = 100
+
 // removeProfile deletes a profile directory. Windows keeps browser files open
 // for a moment after the process exits, so a failed removal is retried.
 func removeProfile(dir string) error {
 	var err error
-	for i := 0; i < 100; i++ {
+	for i := 0; i < removeTries; i++ {
 		if err = os.RemoveAll(dir); err == nil {
 			return nil
 		}
