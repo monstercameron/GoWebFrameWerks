@@ -64,7 +64,7 @@ func (s *Server) registerAgentDebugTools() {
 			req := BreaksRequest{Label: label, Since: uint64Arg(args, "since"), Limit: intArg(args, "limit", 0)}
 			rep, err := hub.Breaks(ctx, sid, req)
 			if err != nil {
-				return toolErr(debugErrCode(err, "FW-MCP-BREAKS"), err.Error(), "Build the app with -tags fwdev (fw dev does) and add devtools.Break calls.", false, nil), nil
+				return hubErr(debugErrCode(err, "FW-MCP-BREAKS"), err, "Build the app with -tags fwdev (fw dev does) and add devtools.Break calls."), nil
 			}
 			if rep.Breaks == nil {
 				rep.Breaks = []BreakSnapshot{}
@@ -121,7 +121,7 @@ func (s *Server) registerAgentDebugTools() {
 			sid, _ := args["sessionId"].(string)
 			res, err := hub.ConfigureBreak(ctx, sid, BreakConfigRequest{Label: label, Mode: mode, Condition: condition, HitLimit: hitLimit})
 			if err != nil {
-				return toolErr(debugErrCode(err, "FW-MCP-BREAK-CONFIG"), err.Error(), "Conditions look like 'qty > 2': one field name, one operator, one literal.", false, nil), nil
+				return hubErr(debugErrCode(err, "FW-MCP-BREAK-CONFIG"), err, "Conditions look like 'qty > 2': one field name, one operator, one literal."), nil
 			}
 			if res.BreakPoints == nil {
 				res.BreakPoints = []BreakPointInfo{}
@@ -171,7 +171,7 @@ func (s *Server) registerAgentDebugTools() {
 			sid, _ := args["sessionId"].(string)
 			rep, err := hub.Probes(ctx, sid, req)
 			if err != nil {
-				return toolErr(debugErrCode(err, "FW-MCP-PROBES"), err.Error(), "Build the app with -tags fwdev (fw dev does) and add devtools.Probe calls.", false, nil), nil
+				return hubErr(debugErrCode(err, "FW-MCP-PROBES"), err, "Build the app with -tags fwdev (fw dev does) and add devtools.Probe calls."), nil
 			}
 			if rep.Patterns == nil {
 				rep.Patterns = []string{}
@@ -200,7 +200,7 @@ func (s *Server) registerAgentDebugTools() {
 			sid, _ := args["sessionId"].(string)
 			rep, err := hub.Stack(ctx, sid)
 			if err != nil {
-				return toolErr(debugErrCode(err, "FW-MCP-STACK"), err.Error(), "Build the app with -tags fwdev (fw dev does).", false, nil), nil
+				return hubErr(debugErrCode(err, "FW-MCP-STACK"), err, "Build the app with -tags fwdev (fw dev does)."), nil
 			}
 			if rep.Goroutines == nil {
 				rep.Goroutines = []GoroutineStack{}

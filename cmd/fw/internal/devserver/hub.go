@@ -41,6 +41,8 @@ type sessionState struct {
 	sendCh  chan []byte
 	pending map[string]chan rpcReply
 	conn    net.Conn
+	// answersState is true when the connected client answers state RPCs.
+	answersState bool
 }
 
 var _ mcpserver.AgentObserveHub = (*AgentHub)(nil)
@@ -247,6 +249,11 @@ func (h *AgentHub) resolveSessionLocked(sessionID string) (*sessionState, error)
 
 // Signals implements mcpserver.RuntimeHub.
 func (h *AgentHub) Signals(sessionID string) ([]mcpserver.SignalSnapshot, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return nil, err
+	} else if live {
+		return h.pageSignals(sid)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -262,6 +269,20 @@ func (h *AgentHub) Signals(sessionID string) ([]mcpserver.SignalSnapshot, error)
 
 // GetSignal implements mcpserver.RuntimeHub.
 func (h *AgentHub) GetSignal(sessionID, key string) (mcpserver.SignalSnapshot, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return mcpserver.SignalSnapshot{}, err
+	} else if live {
+		sigs, err := h.pageSignals(sid)
+		if err != nil {
+			return mcpserver.SignalSnapshot{}, err
+		}
+		for _, sig := range sigs {
+			if sig.Key == key {
+				return sig, nil
+			}
+		}
+		return mcpserver.SignalSnapshot{}, fmt.Errorf("signal %q not found in session %q", key, sid)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -276,7 +297,12 @@ func (h *AgentHub) GetSignal(sessionID, key string) (mcpserver.SignalSnapshot, e
 }
 
 // SetSignal implements mcpserver.RuntimeHub.
-func (h *AgentHub) SetSignal(_ context.Context, sessionID, key string, value any) (mcpserver.SignalSnapshot, error) {
+func (h *AgentHub) SetSignal(ctx context.Context, sessionID, key string, value any) (mcpserver.SignalSnapshot, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return mcpserver.SignalSnapshot{}, err
+	} else if live {
+		return h.pageSetSignal(ctx, sid, key, value)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -304,6 +330,11 @@ func (h *AgentHub) SetSignal(_ context.Context, sessionID, key string, value any
 
 // OwnerTree implements mcpserver.RuntimeHub.
 func (h *AgentHub) OwnerTree(sessionID string) (mcpserver.OwnerNode, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return mcpserver.OwnerNode{}, err
+	} else if live {
+		return h.pageOwnerTree(sid)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -354,6 +385,11 @@ func (h *AgentHub) Reload(_ context.Context, sessionID string, hard bool) error 
 
 // CausalTrace implements mcpserver.RuntimeHub.
 func (h *AgentHub) CausalTrace(sessionID string) ([]mcpserver.CausalEvent, error) {
+	if sid, live, err := h.liveSession(sessionID); err != nil {
+		return nil, err
+	} else if live {
+		return h.pageCausal(context.Background(), sid)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -365,13 +401,20 @@ func (h *AgentHub) CausalTrace(sessionID string) ([]mcpserver.CausalEvent, error
 
 // CrashReport implements mcpserver.RuntimeHub.
 func (h *AgentHub) CrashReport(sessionID string) (*mcpserver.CrashReport, error) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	st, err := h.resolveSessionLocked(sessionID)
+	sid, live, err := h.liveSession(sessionID)
 	if err != nil {
 		return nil, err
 	}
-	return st.crash, nil
+	h.mu.RLock()
+	var recorded *mcpserver.CrashReport
+	if st, ok := h.sessions[sid]; ok {
+		recorded = st.crash
+	}
+	h.mu.RUnlock()
+	if recorded != nil || !live {
+		return recorded, nil
+	}
+	return h.consoleCrash(sid)
 }
 
 func (h *AgentHub) callSessionRPC(ctx context.Context, sessionID, method string, params any, defaultTimeout time.Duration, out any) (string, error) {
@@ -758,6 +801,9 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		SessionID   string `json:"sessionId"`
 		Predecessor string `json:"predecessor"`
 		URL         string `json:"url"`
+		// State is "rpc" when the client answers the signals, signalSet,
+		// ownerTree and causal RPCs.
+		State string `json:"state"`
 	}
 	if err := json.Unmarshal(payload, &authMsg); err != nil || authMsg.Type != "auth" || !h.verifyBrowserToken(authMsg.Token) {
 		_ = writeWSClose(conn, 4003, "unauthorized")
@@ -792,8 +838,17 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 			pending: make(map[string]chan rpcReply),
 		}
 		h.sessions[sid] = st
+	} else if st.conn != nil {
+		// A newer page took the session over (a reload, or a navigation that
+		// left the old page in the back-forward cache with its socket open).
+		// The old connection keeps its own channel, so it can no longer take
+		// frames meant for this one.
+		st.sendCh = make(chan []byte, 16)
+		failPendingLocked(st)
 	}
 	st.conn = conn
+	sendCh := st.sendCh
+	st.answersState = authMsg.State == "rpc"
 	if st.pending == nil {
 		st.pending = make(map[string]chan rpcReply)
 	}
@@ -811,15 +866,11 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		<-done
 		h.mu.Lock()
-		for id, ch := range st.pending {
-			select {
-			case ch <- rpcReply{OK: false, Error: "browser session disconnected"}:
-			default:
+		if st.conn == conn {
+			failPendingLocked(st)
+			if h.sessions[sid] == st {
+				delete(h.sessions, sid)
 			}
-			delete(st.pending, id)
-		}
-		if cur, exists := h.sessions[sid]; exists && cur == st && cur.conn == conn {
-			delete(h.sessions, sid)
 		}
 		h.mu.Unlock()
 	}()
@@ -882,11 +933,23 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-done:
 			return
-		case out := <-st.sendCh:
+		case out := <-sendCh:
 			if err := writeFrame(0x1, out); err != nil {
 				return
 			}
 		}
+	}
+}
+
+// failPendingLocked answers every RPC still waiting on st's page with a
+// disconnect error. The hub's lock must be held.
+func failPendingLocked(st *sessionState) {
+	for id, ch := range st.pending {
+		select {
+		case ch <- rpcReply{OK: false, Error: "browser session disconnected"}:
+		default:
+		}
+		delete(st.pending, id)
 	}
 }
 

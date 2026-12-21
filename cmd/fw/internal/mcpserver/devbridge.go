@@ -19,6 +19,10 @@ import (
 // via .fw/dev.json.
 var ErrDevServerOffline = errors.New("dev server is offline")
 
+// maxBridgeResponse bounds one dev server response. A full-page screenshot is
+// by far the largest.
+const maxBridgeResponse = 64 * 1024 * 1024
+
 // DevDiscovery holds the parsed and loopback-validated metadata from .fw/dev.json.
 type DevDiscovery struct {
 	Addr      string `json:"addr"`
@@ -103,10 +107,13 @@ type RemoteHub struct {
 var _ RuntimeHub = (*RemoteHub)(nil)
 
 // RemoteToolError is a failed tool call on the dev server. It keeps the tool's
-// canonical code so callers can read it through FWCode.
+// whole failure envelope, with the canonical code readable through FWCode.
 type RemoteToolError struct {
-	Code    string
-	Message string
+	Code      string
+	Message   string
+	Hint      string
+	Retryable bool
+	Details   map[string]any
 }
 
 // Error returns "CODE: message".
@@ -315,7 +322,7 @@ func (h *RemoteHub) callToolWith(ctx context.Context, client *http.Client, name 
 	if res.IsError {
 		var fail ToolFailure
 		if err := json.Unmarshal(raw, &fail); err == nil && fail.Message != "" {
-			return &RemoteToolError{Code: fail.Code, Message: fail.Message}
+			return &RemoteToolError{Code: fail.Code, Message: fail.Message, Hint: fail.Hint, Retryable: fail.Retryable, Details: fail.Details}
 		}
 		return fmt.Errorf("mcp tool %s failed: %s", name, res.Content[0].Text)
 	}
@@ -376,7 +383,7 @@ func (h *RemoteHub) callJSONRPCWith(ctx context.Context, client *http.Client, me
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBridgeResponse))
 	if err != nil {
 		return fmt.Errorf("read /_fw/mcp response: %w", err)
 	}

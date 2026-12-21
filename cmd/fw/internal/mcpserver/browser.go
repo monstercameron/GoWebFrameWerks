@@ -55,6 +55,10 @@ type BrowserHub interface {
 // browserToolErr turns err into a tool failure, keeping a canonical FW code
 // the error carries (structurally, through FWCode) and using fallback otherwise.
 func browserToolErr(fallback string, err error) mcpToolCallResult {
+	var remote *RemoteToolError
+	if errors.As(err, &remote) {
+		return hubErr(fallback, err, "")
+	}
 	code := fallback
 	var coded interface{ FWCode() string }
 	if errors.As(err, &coded) && coded.FWCode() != "" {

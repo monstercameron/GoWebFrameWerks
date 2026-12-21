@@ -637,6 +637,13 @@ func writeMaskedClientWSFrame(w io.Writer, opcode byte, payload []byte) error {
 
 func dialAgentWS(t *testing.T, addr, token, sessionID string) (net.Conn, *bufio.Reader) {
 	t.Helper()
+	return dialAgentWSState(t, addr, token, sessionID, "")
+}
+
+// dialAgentWSState dials as a page declaring state in its auth frame; "rpc"
+// means the page answers state RPCs.
+func dialAgentWSState(t *testing.T, addr, token, sessionID, state string) (net.Conn, *bufio.Reader) {
+	t.Helper()
 	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
 	if err != nil {
 		t.Fatalf("dial ws: %v", err)
@@ -672,6 +679,7 @@ func dialAgentWS(t *testing.T, addr, token, sessionID string) (net.Conn, *bufio.
 		"token":     token,
 		"sessionId": sessionID,
 		"url":       "/",
+		"state":     state,
 	})
 	if err := writeMaskedClientWSFrame(conn, 0x1, authPayload); err != nil {
 		conn.Close()

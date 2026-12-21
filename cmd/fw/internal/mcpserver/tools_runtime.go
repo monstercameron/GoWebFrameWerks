@@ -50,7 +50,7 @@ func (s *Server) registerRuntimeTools() {
 			key, _ := args["key"].(string)
 			sig, err := s.opts.Runtime.GetSignal(sid, key)
 			if err != nil {
-				return toolErr("FW-MCP-SIGNAL", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-SIGNAL", err, ""), nil
 			}
 			return toolOK("", sig), nil
 		},
@@ -59,7 +59,9 @@ func (s *Server) registerRuntimeTools() {
 	s.registerTool(toolDef{
 		Name:        "fw_signal_set",
 		Description: "Update a dev-keyed signal value in a connected browser session",
-		Mutates:     true,
+		// Not Mutates: that flag schedules a source rebuild and hot swap after the
+		// call (OnMutate), which would reload the page this tool just changed. The
+		// handler requires the write lease itself.
 		InputSchema: objSchema(map[string]any{
 			"leaseId":   strProp("Active write leaseId"),
 			"sessionId": strProp("Browser session ID"),
@@ -67,6 +69,9 @@ func (s *Server) registerRuntimeTools() {
 			"value":     map[string]any{"description": "New JSON value"},
 		}, "key", "value"),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
+			if rpcErr := s.requireWriteLease(args); rpcErr != nil {
+				return mcpToolCallResult{}, rpcErr
+			}
 			if s.opts.Runtime == nil {
 				return s.forwardRuntimeTool(ctx, "fw_signal_set", args)
 			}
@@ -74,7 +79,7 @@ func (s *Server) registerRuntimeTools() {
 			key, _ := args["key"].(string)
 			sig, err := s.opts.Runtime.SetSignal(ctx, sid, key, args["value"])
 			if err != nil {
-				return toolErr("FW-MCP-SIGNAL", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-SIGNAL", err, ""), nil
 			}
 			return toolOK("", sig), nil
 		},
@@ -97,20 +102,23 @@ func (s *Server) registerRuntimeTools() {
 	s.registerTool(toolDef{
 		Name:        "fw_navigate",
 		Description: "Navigate a connected browser session to a URL path",
-		Mutates:     true,
+		// Not Mutates, like fw_signal_set: the handler requires the write lease.
 		InputSchema: objSchema(map[string]any{
 			"leaseId":   strProp("Active write leaseId"),
 			"sessionId": strProp("Browser session ID"),
 			"url":       strProp("Target URL or path"),
 		}, "url"),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
+			if rpcErr := s.requireWriteLease(args); rpcErr != nil {
+				return mcpToolCallResult{}, rpcErr
+			}
 			if s.opts.Runtime == nil {
 				return s.forwardRuntimeTool(ctx, "fw_navigate", args)
 			}
 			sid, _ := args["sessionId"].(string)
 			u, _ := args["url"].(string)
 			if err := s.opts.Runtime.Navigate(ctx, sid, u); err != nil {
-				return toolErr("FW-MCP-NAVIGATE", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-NAVIGATE", err, ""), nil
 			}
 			return toolOK("", map[string]any{"navigated": u}), nil
 		},
@@ -119,20 +127,23 @@ func (s *Server) registerRuntimeTools() {
 	s.registerTool(toolDef{
 		Name:        "fw_reload",
 		Description: "Trigger a hot-swap or hard reload on a connected browser session",
-		Mutates:     true,
+		// Not Mutates, like fw_signal_set: the handler requires the write lease.
 		InputSchema: objSchema(map[string]any{
 			"leaseId":   strProp("Active write leaseId"),
 			"sessionId": strProp("Browser session ID"),
 			"hard":      boolProp("Force full location.reload()"),
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
+			if rpcErr := s.requireWriteLease(args); rpcErr != nil {
+				return mcpToolCallResult{}, rpcErr
+			}
 			if s.opts.Runtime == nil {
 				return s.forwardRuntimeTool(ctx, "fw_reload", args)
 			}
 			sid, _ := args["sessionId"].(string)
 			hard, _ := args["hard"].(bool)
 			if err := s.opts.Runtime.Reload(ctx, sid, hard); err != nil {
-				return toolErr("FW-MCP-RELOAD", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-RELOAD", err, ""), nil
 			}
 			return toolOK("", map[string]any{"reloaded": true, "hard": hard}), nil
 		},
@@ -149,7 +160,7 @@ func (s *Server) registerRuntimeTools() {
 			sid, _ := args["sessionId"].(string)
 			events, err := s.opts.Runtime.CausalTrace(sid)
 			if err != nil {
-				return toolErr("FW-MCP-TRACE", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-TRACE", err, ""), nil
 			}
 			return toolOK("", map[string]any{"events": events}), nil
 		},
@@ -166,7 +177,7 @@ func (s *Server) registerRuntimeTools() {
 			sid, _ := args["sessionId"].(string)
 			rep, err := s.opts.Runtime.CrashReport(sid)
 			if err != nil {
-				return toolErr("FW-MCP-CRASH", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-CRASH", err, ""), nil
 			}
 			return toolOK("", map[string]any{"crash": rep}), nil
 		},

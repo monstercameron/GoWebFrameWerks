@@ -99,7 +99,7 @@ func (s *Server) registerComponentTools() {
 			sid, _ := args["sessionId"].(string)
 			tree, err := hub.ComponentTree(ctx, sid, filter)
 			if err != nil {
-				return toolErr("FW-MCP-COMPONENT", err.Error(), "Build the app with -tags fwdev (fw dev does) so components are recorded.", false, nil), nil
+				return hubErr("FW-MCP-COMPONENT", err, "Build the app with -tags fwdev (fw dev does) so components are recorded."), nil
 			}
 			if tree.Components == nil {
 				tree.Components = []ComponentNode{}
@@ -129,14 +129,23 @@ func (s *Server) registerComponentTools() {
 				return toolErr("FW-MCP-INVALID-PARAMS", "fw_component requires ownerId, name, ref or selector", "Call fw_component_tree to find an ownerId, or pass name with key for a list row.", false, nil), nil
 			}
 			sid, _ := args["sessionId"].(string)
-			detail, err := hub.Component(ctx, sid, ref)
+			var detail ComponentDetail
+			var err error
+			captured, forwards := hub.(capturingComponents)
+			if forwards {
+				detail, err = captured.componentWithCaptures(ctx, sid, ref, boolDefault(args, "includeScreenshot", true), boolDefault(args, "includeAccessibility", true))
+			} else {
+				detail, err = hub.Component(ctx, sid, ref)
+			}
 			if err != nil {
-				return toolErr("FW-MCP-COMPONENT", err.Error(), "Build the app with -tags fwdev (fw dev does) so components are recorded.", false, nil), nil
+				return hubErr("FW-MCP-COMPONENT", err, "Build the app with -tags fwdev (fw dev does) so components are recorded."), nil
 			}
 			if !detail.Found {
 				return toolErr("FW-MCP-COMPONENT-NOT-FOUND", detail.Error, "Call fw_component_tree to list components; pass key (or ownerId) to pick one list row.", false, map[string]any{"candidates": detail.Candidates, "ownerId": detail.OwnerID}), nil
 			}
-			s.attachComponentCaptures(ctx, args, sid, hub, &detail)
+			if !forwards {
+				s.attachComponentCaptures(ctx, args, sid, hub, &detail)
+			}
 			if detail.Reads == nil {
 				detail.Reads = []ComponentRead{}
 			}
@@ -182,7 +191,7 @@ func (s *Server) registerComponentTools() {
 			sid, _ := args["sessionId"].(string)
 			res, err := hub.Highlight(ctx, sid, req)
 			if err != nil {
-				return toolErr("FW-MCP-HIGHLIGHT", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-HIGHLIGHT", err, ""), nil
 			}
 			if !res.Highlighted && !res.Cleared {
 				return toolErr("FW-MCP-COMPONENT-NOT-FOUND", res.Error, "Call fw_component_tree to list components; pass key (or ownerId) to pick one list row.", false, map[string]any{"candidates": res.Candidates, "ownerId": res.OwnerID}), nil

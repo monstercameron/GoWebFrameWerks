@@ -443,6 +443,53 @@ jobs:
           FW_REBUILD: "1"
         run: node examples/smoke.mjs
 
+  agent-bridge-e2e:
+    name: Agent Bridge E2E (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}
+
+      - name: Locate Chromium for the managed browser
+        run: |
+          CHROME_BIN=""
+          for p in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$p" ]; then
+              CHROME_BIN="$p"
+              break
+            fi
+          done
+          if [ -z "$CHROME_BIN" ]; then
+            npx --yes playwright@1.52.0 install chromium
+            CHROME_BIN="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -n 1)"
+            # A downloaded Chromium has no AppArmor profile for its sandbox.
+            echo "FW_CHROME_NO_SANDBOX=1" >> "$GITHUB_ENV"
+          fi
+          if [ -z "$CHROME_BIN" ] || [ ! -x "$CHROME_BIN" ]; then
+            echo "No Chromium binary found"
+            exit 1
+          fi
+          echo "FW_CHROME=$CHROME_BIN" >> "$GITHUB_ENV"
+
+      - name: Call every live-session MCP tool over stdio and HTTP
+        env:
+          # The test fails instead of skipping when no browser is found.
+          FW_REQUIRE_BROWSER: "1"
+        run: go test -C cmd/fw -count=1 -v ./internal/agentbridge
+
   ci-pass:
     name: CI Gate
     if: always()
@@ -457,6 +504,7 @@ jobs:
       - e2e-chromium
       - cross-browser-e2e
       - examples-smoke
+      - agent-bridge-e2e
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -472,7 +520,8 @@ jobs:
             "${{ needs.experimental-go-apis.result }}" \
             "${{ needs.e2e-chromium.result }}" \
             "${{ needs.cross-browser-e2e.result }}" \
-            "${{ needs.examples-smoke.result }}"; do
+            "${{ needs.examples-smoke.result }}" \
+            "${{ needs.agent-bridge-e2e.result }}"; do
             if [ "$result" != "success" ]; then
               echo "Upstream CI job failed or was cancelled (result=$result)"
               exit 1

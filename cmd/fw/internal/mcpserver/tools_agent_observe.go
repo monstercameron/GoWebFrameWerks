@@ -25,7 +25,7 @@ func (s *Server) registerAgentObserveTools() {
 			sid, _ := args["sessionId"].(string)
 			snap, err := hub.Inspect(ctx, sid)
 			if err != nil {
-				return toolErr("FW-MCP-INSPECT", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-INSPECT", err, ""), nil
 			}
 			return toolOK("", snap), nil
 		},
@@ -88,7 +88,7 @@ func (s *Server) registerAgentObserveTools() {
 			}
 			exp, err := hub.Why(ctx, sid, target)
 			if err != nil {
-				return toolErr("FW-MCP-WHY", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-WHY", err, ""), nil
 			}
 			return toolOK("", exp), nil
 		},
@@ -187,7 +187,7 @@ func (s *Server) registerAgentObserveTools() {
 				TopN:    topN,
 			})
 			if err != nil {
-				return toolErr("FW-MCP-PROFILE", err.Error(), "", false, nil), nil
+				return hubErr("FW-MCP-PROFILE", err, ""), nil
 			}
 			if rep.TopWatchers == nil {
 				rep.TopWatchers = []RecomputeStat{}
