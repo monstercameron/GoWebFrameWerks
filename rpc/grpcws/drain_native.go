@@ -8,11 +8,12 @@ import (
 	"sync"
 )
 
-// Drainer is implemented by the handlers in this package that own hijacked
-// WebSocket connections: *Server and *UpstreamProxy.
+// Drainer is implemented by the handlers in this package that own WebSocket
+// connections: *Server and *UpstreamProxy.
 //
-// http.Server.Shutdown does not wait for hijacked connections, so a host that
-// serves a Drainer must drain it itself. Call Drain first, or alongside
+// http.Server.Shutdown does not wait for hijacked connections, and an HTTP/2
+// Extended CONNECT stream may outlive request admission. A host that serves a
+// Drainer must drain it itself. Call Drain first, or alongside
 // Shutdown, and give it a context whose deadline is the grace period for
 // active calls. Drain never closes listeners and never touches state the host
 // owns, such as databases.
@@ -27,31 +28,31 @@ type Drainer interface {
 
 // drainState tracks the connections and active logical streams of one handler
 // instance. The zero value is ready to use. Lock order: mu is a leaf lock;
-// nothing else is acquired while holding it except wsFrameConn.Close after the
+// nothing else is acquired while holding it except wsConn.Close after the
 // lock is released.
 type drainState struct {
 	mu       sync.Mutex
 	draining bool
-	conns    map[*wsFrameConn]*drainConn
+	conns    map[wsConn]*drainConn
 	done     chan struct{} // closed when draining and no connection is left
 	doneShut bool
 }
 
 type drainConn struct {
-	ws      *wsFrameConn
+	ws      wsConn
 	streams int
 }
 
 // admit registers ws unless the instance is draining. It is checked after the
 // upgrade so a handshake racing Drain cannot slip in.
-func (d *drainState) admit(ws *wsFrameConn) (*drainConn, bool) {
+func (d *drainState) admit(ws wsConn) (*drainConn, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.draining {
 		return nil, false
 	}
 	if d.conns == nil {
-		d.conns = make(map[*wsFrameConn]*drainConn)
+		d.conns = make(map[wsConn]*drainConn)
 	}
 	c := &drainConn{ws: ws}
 	d.conns[ws] = c
@@ -114,7 +115,7 @@ func (d *drainState) drain(ctx context.Context) error {
 	}
 	done := d.done
 	d.signalLocked()
-	var idle []*wsFrameConn
+	var idle []wsConn
 	for ws, c := range d.conns {
 		if c.streams == 0 {
 			idle = append(idle, ws)
@@ -132,7 +133,7 @@ func (d *drainState) drain(ctx context.Context) error {
 	}
 
 	d.mu.Lock()
-	all := make([]*wsFrameConn, 0, len(d.conns))
+	all := make([]wsConn, 0, len(d.conns))
 	for ws := range d.conns {
 		all = append(all, ws)
 	}

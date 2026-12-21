@@ -43,12 +43,22 @@ native and browser clients both require the response to select `grpc-ws.v1`
 and reject an omitted or different selection, so an omitted offer is a
 server-side compatibility path only, not a supported client negotiation.
 
-The handshake is HTTP/1.1 GET + Upgrade + 101. RFC 8441 Extended CONNECT is a
-separate transport. Go's current standard library does not provide a portable
-WebSocket Extended CONNECT client/server API for the framework's minimum Go
-version; a Go 1.28 evaluation must be isolated and must verify negotiated
-HTTP/2 on every hop. Browser, proxy, ingress, and Go support vary, so ordinary
-Upgrade or HTTP/1.1 fallback is not evidence of Extended CONNECT success.
+The compatibility handshake is HTTP/1.1 GET + Upgrade + 101. On Go 1.28,
+`Server` and `UpstreamProxy` also accept RFC 8441 Extended CONNECT when the
+owning `http.Server` enables `HTTP2Config.EnableConnectProtocol`. The handler
+checks HTTP/2 CONNECT, `:protocol=websocket`, same-origin policy and the
+`grpc-ws.v1` offer before returning HTTP 200 with the selected subprotocol.
+The HTTP/2 stream carries the same WebSocket frames and is included in drain
+tracking. The Go `Dial` client still uses HTTP/1.1 Upgrade; this server support
+does not change the client's transport. Configure and verify each proxy hop
+independently. Ordinary Upgrade or HTTP/1.1 fallback is not evidence of
+Extended CONNECT success.
+
+`TestExtendedConnectServerRoundTrip` exercises a real TLS HTTP/2 peer with
+Extended CONNECT enabled, a typed OPEN/DATA/HALF_CLOSE call, response DATA and
+terminal TRAILERS. Go versions before 1.28 can continue building the package;
+the test discovers the optional HTTP/2 setting reflectively and fails with a
+clear message when the installed runtime cannot enable it.
 
 ## Golden vectors
 
