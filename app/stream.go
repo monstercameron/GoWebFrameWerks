@@ -147,15 +147,22 @@ func (a *App) renderToStreamWithOpts(
 		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
 	if a.ssrAdmission != nil && !matchRes.Denied && !matchRes.NotFound {
-		release, admitErr := a.ssrAdmission.Acquire(reqCtx, matchRes.Location.Pattern)
+		admittedCtx, release, admitErr := a.acquireSSR(reqCtx, matchRes.Location.Pattern)
 		if admitErr != nil {
 			return http.StatusServiceUnavailable, &ssrOverloadError{cause: admitErr}
+		}
+		if admittedCtx != nil {
+			reqCtx = admittedCtx
 		}
 		if release != nil {
 			defer release()
 		}
 	}
+	loaderStarted := time.Now()
 	shellNode, renderErr := matchRes.Render(reqCtx)
+	if a.ssrAdmission != nil && !matchRes.Denied && !matchRes.NotFound {
+		a.observeSSRLoader(matchRes.Location.Pattern, loaderStarted)
+	}
 	if renderErr != nil && !matchRes.Denied {
 		a.reportError(reqCtx, renderErr)
 	}
