@@ -206,6 +206,8 @@ Already running standard HTTP/2 gRPC microservices? Bridge browser WebSockets di
 
 `grpcws.NewRoutedUpstreamProxy(base, httpClient, opts...)` adds strict per-method routes (`WithProxyRoutes`) and per-OPEN admission and completion (`WithProxyAdmission`). It takes `ProxyOption`s only; `grpcws.WithProxyServerOptions(...)` carries the `ServerOption`s such as `WithDeliveryCheck`, `WithBuildPolicy`, `WithQueueBudget`, `WithMaxSocketQueueBytes` and the origin and size limits onto the same instance. `WithServerCompression` has no effect on a proxy.
 
+The native WebSocket server and routed proxy accept both HTTP/1.1 WebSocket Upgrade and RFC 8441 WebSocket Extended CONNECT. Go 1.28rc1 disables Extended CONNECT by default; deployments that intentionally serve it must start with `GODEBUG=http2xconnect=1` until the Go default changes. The same origin, subprotocol, stream cancellation and drain behavior applies to either handshake.
+
 ---
 
 ## True Multi-Core Browser Parallelism (`parallel`)

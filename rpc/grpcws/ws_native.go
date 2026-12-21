@@ -4,6 +4,7 @@ package grpcws
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
@@ -399,6 +400,9 @@ func isOriginAllowed(origin, reqHost string, isTLS bool, allowed []string, requi
 }
 
 func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin bool, maxFrameBytes int) (*wsFrameConn, error) {
+	if r.Method == http.MethodConnect && r.ProtoMajor == 2 && r.Header.Get(":protocol") == "websocket" {
+		return acceptExtendedConnect(w, r, allowedOrigins, requireOrigin, maxFrameBytes)
+	}
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: websocket upgrade requires GET", nil)
@@ -450,3 +454,96 @@ func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []st
 	}
 	return newWSFrameConn(conn, rw.Reader, false, maxFrameBytes), nil
 }
+
+func acceptExtendedConnect(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin bool, maxFrameBytes int) (*wsFrameConn, error) {
+	if !isOriginAllowed(r.Header.Get("Origin"), r.Host, r.TLS != nil, allowedOrigins, requireOrigin) {
+		http.Error(w, "cross-origin websocket rejected", http.StatusForbidden)
+		return nil, errcode.New(errcode.RPCCSRF, "grpcws: cross-origin websocket rejected", nil)
+	}
+	if r.Header.Get("Sec-WebSocket-Version") != "13" {
+		http.Error(w, "invalid websocket version", http.StatusBadRequest)
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: invalid websocket version", nil)
+	}
+	if hasSubprotocol := r.Header.Get("Sec-WebSocket-Protocol") != ""; hasSubprotocol && !headerHasExactToken(r.Header, "Sec-WebSocket-Protocol", Subprotocol) {
+		http.Error(w, "unsupported websocket subprotocol", http.StatusBadRequest)
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unsupported websocket subprotocol", nil)
+	}
+	if r.Header.Get("Sec-WebSocket-Protocol") != "" {
+		w.Header().Set("Sec-WebSocket-Protocol", Subprotocol)
+	}
+	w.WriteHeader(http.StatusOK)
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		return nil, errcode.New(errcode.RPCInternal, "grpcws: extended connect flush failed", err)
+	}
+	conn := &extendedConnectConn{body: r.Body, writer: w, closed: make(chan struct{})}
+	go func() {
+		select {
+		case <-r.Context().Done():
+			_ = conn.Close()
+		case <-conn.closed:
+		}
+	}()
+	return newWSFrameConn(conn, bufio.NewReader(conn), false, maxFrameBytes), nil
+}
+
+// extendedConnectConn adapts one RFC 8441 stream to the framed WebSocket I/O
+// used by grpcws. Request cancellation owns the read and write lifetime.
+type extendedConnectConn struct {
+	body          io.ReadCloser
+	writer        http.ResponseWriter
+	closed        chan struct{}
+	once          sync.Once
+	writeMu       sync.Mutex
+	deadlineMu    sync.Mutex
+	writeDeadline time.Time
+}
+
+func (c *extendedConnectConn) Read(p []byte) (int, error) { return c.body.Read(p) }
+
+func (c *extendedConnectConn) Write(p []byte) (int, error) {
+	select {
+	case <-c.closed:
+		return 0, net.ErrClosed
+	default:
+	}
+	c.deadlineMu.Lock()
+	deadline := c.writeDeadline
+	c.deadlineMu.Unlock()
+	if !deadline.IsZero() && time.Now().After(deadline) {
+		return 0, context.DeadlineExceeded
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	n, err := c.writer.Write(p)
+	if err != nil {
+		return n, err
+	}
+	if err := http.NewResponseController(c.writer).Flush(); err != nil {
+		return n, err
+	}
+	return n, nil
+}
+
+func (c *extendedConnectConn) Close() error {
+	c.once.Do(func() {
+		close(c.closed)
+		_ = c.body.Close()
+	})
+	return nil
+}
+
+func (c *extendedConnectConn) LocalAddr() net.Addr             { return extendedConnectAddr("local") }
+func (c *extendedConnectConn) RemoteAddr() net.Addr            { return extendedConnectAddr("remote") }
+func (c *extendedConnectConn) SetDeadline(t time.Time) error   { return c.SetWriteDeadline(t) }
+func (c *extendedConnectConn) SetReadDeadline(time.Time) error { return nil }
+func (c *extendedConnectConn) SetWriteDeadline(t time.Time) error {
+	c.deadlineMu.Lock()
+	c.writeDeadline = t
+	c.deadlineMu.Unlock()
+	return nil
+}
+
+type extendedConnectAddr string
+
+func (a extendedConnectAddr) Network() string { return "http2" }
+func (a extendedConnectAddr) String() string  { return string(a) }
