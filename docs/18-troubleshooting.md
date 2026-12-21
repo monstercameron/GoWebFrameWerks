@@ -84,7 +84,7 @@ To find and eliminate mismatches:
 - **Go source breakpoints and Go locals do not work in Chrome.** Standard Go writes no DWARF for `js/wasm`, so the C/C++ DevTools Support (DWARF) extension has nothing to load. Do not install it expecting `.go` breakpoints. Checked with Go 1.27.3: a dev build (`GOOS=js GOARCH=wasm go build -tags fwdev ./client`) contains only the `go:buildid`, `producers` and `name` custom sections.
 - **What works in Chrome:** Go function names in Wasm frames and stacks (from the `name` section, kept in dev builds), and pausing on Wasm instructions.
 - **`--fast-no-dwarf` does not strip names.** `fw build --fast-no-dwarf` adds `-ldflags=-w`, which on `js/wasm` leaves the `name` section in place. Production `-ldflags="-s -w"` removes it, so production panics show `wasm-function[N]` indices; use `fw symbolicate` on those (see [14 — Chrome DevTools, Replay & Debugging Guide](14-devtools-and-debugging.md)).
-- **Source-level debugging:** reproduce the bug in a `testkit` test or from a `replay` recording, then step through it natively with Delve: `dlv test ./path/to/pkg -- -run TestName`.
+- **Source-level debugging:** reproduce the bug in a `testkit` test or from a `replay` recording, then step through it natively with Delve: `fw debug test ./path/to/pkg -run TestName` (see [the debugging guide](14-devtools-and-debugging.md)).
 - **Recommended primary workflow:** `fw dev` (`-tags fwdev` + `devtools.Install`), Chrome Performance `GoWebFrameWerks` custom tracks, `window.__FW_DEVTOOLS__`, headless `testkit` + `go test -race`, and `fw symbolicate --sym dist/app.<hash>.sym.json --stack crash.txt` for production panics.
 
 ---

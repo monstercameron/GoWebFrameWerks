@@ -129,6 +129,41 @@ To find why an interaction is slow, run `fw_trace` with the click as an action a
 
 ---
 
+### Managed browsers, capture and pause points
+
+`fw dev` can own headless Chrome or Edge sessions, so no person has to keep a tab open. Start one with `fw_browser_open`, `fw browser open` or `fw dev --browser`, and set `FW_CHROME` if `fw` does not find a browser. The session ID works with every live tool.
+
+- `fw_console` and `fw_network` read Go output and panics, uncaught errors, CSP violations, `FW-*` warnings and redacted fetch and RPC traffic. `fw_wait_for` waits for a selector, a text, a signal value, an idle network or a console entry. `fw_screenshot` captures a PNG.
+- `fw_drive` sends trusted input through the browser: click, hover, drag, tap, swipe, wheel, typing with IME composition and key chords. A covered target is reported and not sent. A tab a person opened keeps the in-page driver and the result says `trusted:false`.
+- `fw_emulate` sets viewport, color scheme, contrast, forced colors, reduced motion, locale, timezone, CPU and network throttling and vision deficiencies; `reset` restores them. `fw_matrix` runs overflow, console, text, layout-shift and screenshot checks over a grid of these and writes screenshots under `.fw/matrix`. There is no `fw test --lane matrix` yet, and `fw.json` has no matrix settings.
+
+Mark a place in Go that you want to look at without rebuilding each time:
+
+```go
+func addToCart(qty int, total float64) {
+	devtools.Break("cart.add", devtools.Int("qty", qty))
+	devtools.Probe("cart.total", devtools.Float("total", total))
+}
+```
+
+`Break` records the fields, the Go stack, the owner chain, dev-keyed signals and recent causal events, and the page keeps running. `fw_breaks` reads the snapshots; `fw_break_config` turns a label off, to record or to pause, with an optional condition such as `qty > 1`. Pause stops Chrome only when DevTools is open. `Probe` records only while `fw_probes` has enabled a matching label. `fw_stack` returns the goroutine stacks. All of this compiles to nothing without `-tags fwdev`, field values pass the `fwlog` redaction rules, and it covers the page only, not Web Workers.
+
+On macOS a force-killed `fw` leaves the app server running; a normal exit stops it.
+
+### Step debugging with Delve
+
+Install Delve with `go install github.com/go-delve/delve/cmd/dlv@latest`. Delve does not support `windows/arm64`.
+
+```bash
+# Stop at a line in one test.
+fw debug test ./cart -run TestAdd --break cart/cart.go:19
+
+# Step through a recorded bug report, and add a VS Code launch entry.
+fw debug replay bug.fwreplay.json --app-factory "newApp()" --vscode
+```
+
+Agents use `fw_debug_start`, `fw_debug_break`, `fw_debug_continue`, `fw_debug_step`, `fw_debug_state` and `fw_debug_eval`. `fw_debug_eval` is read-only: it refuses function calls other than `len`, `cap` and predeclared conversions.
+
 ### Workers, tabs, storage, permissions and passkeys
 
 In managed browsers, Web Workers (including the `parallel` pool) and service workers are attached automatically: their console output and requests carry a `target` label such as `worker-1`.
@@ -196,7 +231,7 @@ What Chrome does give you on a dev build:
 For Go source-level stepping, use **native** Delve on a reproduction. Native builds have full debug info:
 
 1. Reproduce the bug in a `testkit` test, or replay a recorded `.fwreplay.json` session as a test (`replay` / `fw_replay_to_test`).
-2. Step through it natively: `dlv test ./path/to/pkg -- -run TestName`.
+2. Step through it natively: `fw debug test ./path/to/pkg -run TestName`, or `dlv test ./path/to/pkg -- -run TestName`.
 
 `fw build --fast-no-dwarf` adds `-ldflags=-w` and does **not** remove the `name` section on `js/wasm`, so it does not cost you function names. Production `-ldflags="-s -w"` does remove the `name` section, which is why production panics show `wasm-function[N]` indices; translate them with `fw symbolicate`.
 

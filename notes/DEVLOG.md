@@ -4,6 +4,18 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.18.0 — The First Real Browser (`2026-12-20`)
+
+- The live-session MCP tools had never run against a real page. The first contract test found that the page never sent signals, owners, causal events or crashes, so five tools had always answered with empty lists, and that `fw_signal_set` reported success without changing an `int` signal. A golden `tools/list` file and a check that every tool is classified as live or offline now keep a new tool from going untested.
+- Cross-tab cache invalidation in `rpc` had never worked either. Source IDs came from a per-process counter, so the first cache of every tab was `rpc-tab-1` and each tab treated the others' messages as its own echo. A single-process test cannot see this; a second tab in the same browser context did.
+- Go writes no DWARF for `js/wasm`, so Chrome cannot show Go lines or locals. Debugging is therefore split in three: a bridge into the live page, Delve on a native reproduction, and recordings that move a bug between the two. A test parses the Wasm custom sections and fails if Go ever starts writing `.debug_*`.
+- Edge on a loaded `windows/arm64` machine took up to 13 s to quit, and up to 25 s when killed mid-quit. A 3 s then 10 s limit killed healthy browsers and reported leftover profiles; the limits are now 30 s and 60 s, and browsers stop together.
+- Tagging component roots under `-tags fwdev` changed SSR markup, node identity and allocation counts in 36 tests across 8 packages. A server now does it only when `fw dev` sets `FW_DEV_COMPONENTS=1`; a page built with the tag always does.
+- A force-killed `fw dev` left its server holding the port. The server now runs in a `KILL_ON_JOB_CLOSE` job on Windows and with `Pdeathsig` on Linux. macOS has neither, and that case stays open.
+- The benchmark figures on the site come from CI run 50717200009 on the v1.17.1 commit. The home page still quoted an older run than the benchmarks table beside it; both now state the same one.
+
+---
+
 ## v1.17.1 — Racing the Test, Not the Stream (`2026-12-20`)
 
 - The v1.17.0 release workflow failed on Linux `-race` with three data races, all in tests added for #86. One read a cancel function on the stream goroutine before `SubscribeWith` had returned it, and two read a trace slice that `OnDone` appended to from a `context.AfterFunc` goroutine. The local gate runs on windows/arm64, which has no race detector, so the races only showed in CI. The fixes are test-only: a `ready` channel before the callback calls cancel, and a mutex plus a done channel on the trace. The same audit covered the other new tests of the release (grpcws retirement, queue release, deadline, drain and SSR deadline) and found them synchronized.
