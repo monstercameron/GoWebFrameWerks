@@ -65,9 +65,12 @@ func TestCancelWhileSending(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			var (
-				mu      sync.Mutex
-				log     []string
-				cancel  func()
+				mu     sync.Mutex
+				log    []string
+				cancel func()
+				// ready closes after SubscribeWith returns and cancel is assigned,
+				// so the callback on the stream goroutine reads cancel after that write.
+				ready   = make(chan struct{})
 				started = make(chan struct{})
 				once    sync.Once
 				results = make(chan StreamResult, 4)
@@ -82,6 +85,7 @@ func TestCancelWhileSending(t *testing.T) {
 					if n == 3 {
 						once.Do(func() {
 							if tc.fromCallback {
+								<-ready
 								cancel()
 							}
 							close(started)
@@ -99,6 +103,7 @@ func TestCancelWhileSending(t *testing.T) {
 					mu.Unlock()
 					results <- r
 				}))
+			close(ready)
 			t.Cleanup(cancel)
 			<-started
 			if !tc.fromCallback {

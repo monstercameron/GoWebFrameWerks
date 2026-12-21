@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.17.1] - 2026-12-20
+
+### Fixed
+
+- Tests: three data races in the stream tests added in v1.17.0 failed the Linux `-race` run of the release workflow, so v1.17.0 published no `fw` binaries. `TestCancelWhileSending` read the cancel function on the stream goroutine before the test goroutine had stored it, and the testkit stream trace was written by the `OnDone` callback on a `context.AfterFunc` goroutine while the test read it. The callback now waits until the cancel function is stored, and the trace is guarded by a mutex with a channel the tests wait on. No framework code changed.
+
 ## [1.17.0] - 2026-12-20
 
 ### Added
