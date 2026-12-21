@@ -117,7 +117,7 @@ func TestRealDlv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	if len(snap.Stack) < 2 || !strings.HasSuffix(snap.Stack[0].Place.Function, "Cart.Add") {
+	if len(snap.Stack) < 2 || !strings.HasSuffix(snap.Stack[0].Place.Function, "Cart).Add") {
 		t.Fatalf("stack = %+v, want Add on top of TestAdd", snap.Stack)
 	}
 	values := map[string]string{}

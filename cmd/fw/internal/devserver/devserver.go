@@ -583,6 +583,12 @@ func (s *Server) Close() error {
 	if s.browsers != nil {
 		_ = s.browsers.CloseAll()
 	}
+	// Debug sessions (fw_debug_*) are dlv processes this server owns.
+	if s.mcpSrv != nil {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		s.mcpSrv.Close(stopCtx)
+		cancel()
+	}
 	s.CancelBuild()
 	if s.watcher != nil {
 		s.watcher.Wait()

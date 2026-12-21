@@ -21,6 +21,9 @@ type testGen struct {
 	needsQueryMock bool
 	needsTaskMock  bool
 	mocks          []string
+
+	// extraImports are import paths the app factory expression needs.
+	extraImports []string
 }
 
 // appFactoryArg reads the shared appFactory tool input: a Go expression that
@@ -152,7 +155,11 @@ func (g *testGen) imports() string {
 	if g.needsQueryMock {
 		b.WriteString("\t\"github.com/monstercameron/GoWebFrameWerks/rpc\"\n")
 	}
-	b.WriteString("\t\"github.com/monstercameron/GoWebFrameWerks/testkit\"\n)\n\n")
+	b.WriteString("\t\"github.com/monstercameron/GoWebFrameWerks/testkit\"\n")
+	for _, p := range g.extraImports {
+		fmt.Fprintf(&b, "\t%q\n", p)
+	}
+	b.WriteString(")\n\n")
 	return b.String()
 }
 

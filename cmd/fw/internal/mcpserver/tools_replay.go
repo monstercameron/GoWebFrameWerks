@@ -170,6 +170,12 @@ func decodeReplaySession(raw []byte) (replaySession, error) {
 }
 
 func renderReplayRegressionTest(packageName, testName string, sess replaySession, appFactory ...string) (string, error) {
+	return renderReplayRegressionTestWithImports(packageName, testName, sess, nil, appFactory...)
+}
+
+// renderReplayRegressionTestWithImports is renderReplayRegressionTest plus extra
+// import paths for the appFactory expression.
+func renderReplayRegressionTestWithImports(packageName, testName string, sess replaySession, extraImports []string, appFactory ...string) (string, error) {
 	pkg := sanitizePackageName(packageName)
 	fnName := sanitizeTestName(testName, "ReplayRegression")
 
@@ -179,6 +185,7 @@ func renderReplayRegressionTest(packageName, testName string, sess replaySession
 	}
 
 	g := newTestGen(appFactory)
+	g.extraImports = extraImports
 	var opts []string
 	if sess.InitialLocale != "" {
 		opts = append(opts, fmt.Sprintf("testkit.WithLocale(%q)", sess.InitialLocale))
