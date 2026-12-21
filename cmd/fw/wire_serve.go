@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
 
 const wireServeStopTimeout = 2 * time.Second
@@ -37,7 +39,15 @@ func serveWireApp(ctx context.Context, executable string, document []byte, stdou
 	if runtime.GOOS != "windows" {
 		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	}
-	err = cmd.Run()
+	// The app and what it starts stop when it does, and with fw.
+	tree, err := proctree.New(cmd)
+	if err != nil {
+		return errWireServeUnavailable
+	}
+	defer tree.Close()
+	if err = tree.Start(); err == nil {
+		err = cmd.Wait()
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
 
 // ErrMissingDependency indicates a required external runtime dependency (such as
@@ -646,7 +648,16 @@ if (typeof globalThis.collectMetrics === "undefined") globalThis.collectMetrics 
 		cmd := exec.CommandContext(runCtx, nodeBin, "--import", preloadURL, script)
 		cmd.Dir = projectDir
 		cmd.Env = baseEnv
-		out, runErr := cmd.CombinedOutput()
+		var output bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &output, &output
+		// A process the script leaves behind must not keep the output open;
+		// proctree.Run kills it.
+		cmd.WaitDelay = browserScriptWaitDelay
+		runErr := proctree.Run(cmd)
+		if errors.Is(runErr, exec.ErrWaitDelay) {
+			runErr = nil // the script itself succeeded
+		}
+		out := output.Bytes()
 		timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 		cancel()
 
@@ -691,6 +702,10 @@ if (typeof globalThis.collectMetrics === "undefined") globalThis.collectMetrics 
 		Diagnostics: diags,
 	}
 }
+
+// browserScriptWaitDelay is how long the output of a finished browser test
+// script may stay open.
+const browserScriptWaitDelay = 10 * time.Second
 
 func discoverBrowserTestScripts(projectDir, explicitScript string) (scripts []string, skipNote string, err error) {
 	if strings.TrimSpace(explicitScript) != "" {

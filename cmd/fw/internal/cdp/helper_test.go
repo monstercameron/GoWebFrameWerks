@@ -19,6 +19,9 @@ import (
 const (
 	fakeBrowserEnv  = "FW_CDP_FAKE_BROWSER"
 	fakeStubbornEnv = "FW_CDP_FAKE_STUBBORN"
+	// fakeExitDelayEnv is how long the browser takes to exit after it has
+	// answered Browser.close.
+	fakeExitDelayEnv = "FW_CDP_FAKE_EXIT_DELAY"
 )
 
 type stderrReporter struct{}
@@ -93,6 +96,9 @@ func fakeBrowserMain() {
 				f.result(c.ID, res)
 			}
 			if quit {
+				if d, err := time.ParseDuration(os.Getenv(fakeExitDelayEnv)); err == nil {
+					<-time.After(d)
+				}
 				os.Exit(0)
 			}
 		}

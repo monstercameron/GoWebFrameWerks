@@ -413,13 +413,16 @@ func (m *BrowserManager) CloseAll() error {
 		delete(m.browsers, key)
 	}
 	m.mu.Unlock()
-	var errs []error
-	for _, mb := range all {
-		if err := mb.browser.Stop(); err != nil {
-			errs = append(errs, err)
-		}
-		mb.stopTelemetry()
+	// Together, so that shutdown waits for the slowest browser, not for their sum.
+	errs := make([]error, len(all))
+	var wg sync.WaitGroup
+	for i, mb := range all {
+		wg.Go(func() {
+			errs[i] = mb.browser.Stop()
+			mb.stopTelemetry()
+		})
 	}
+	wg.Wait()
 	m.stopping.Wait()
 	return errors.Join(errs...)
 }

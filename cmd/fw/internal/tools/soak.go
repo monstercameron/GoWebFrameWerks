@@ -11,13 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
 
 // SoakOptions configures `fw soak`.
@@ -1098,16 +1098,15 @@ func RunSoak(ctx context.Context, opts SoakOptions) (SoakResult, error) {
 	defer func() { _ = browser.Stop() }()
 
 	cmd := exec.CommandContext(runCtx, nodeBin, args...)
-	// Cancellation kills the Node driver and its children; the browser is
-	// stopped by PID by the deferred Stop above.
-	cmd.Cancel = func() error { return killSoakProcessTree(cmd.Process) }
+	// proctree.Run kills the Node driver and its children on cancellation, and
+	// with fw; the browser is stopped by PID by the deferred Stop above.
 	cmd.WaitDelay = 10 * time.Second
 	cmd.Env = append(os.Environ(), "FW_SOAK_CDP_PORT="+strconv.Itoa(browser.Port()))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	runErr := cmd.Run()
+	runErr := proctree.Run(cmd)
 	if res, parseErr := ParseSoakResult(stdout.Bytes()); parseErr == nil {
 		if !res.OK {
 			if len(res.InvariantFailures) > 0 {
@@ -1186,19 +1185,6 @@ func soakStderrTail(stderr []byte) string {
 		s = s[i+1:]
 	}
 	return s
-}
-
-// killSoakProcessTree stops a soak Node process and the Chromium processes it
-// started. Windows has no process groups here, so taskkill /T walks the tree;
-// elsewhere only the direct process is killed.
-func killSoakProcessTree(p *os.Process) error {
-	if p == nil {
-		return nil
-	}
-	if runtime.GOOS == "windows" {
-		_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(p.Pid)).Run()
-	}
-	return p.Kill()
 }
 
 // removeSoakTempDir deletes a run's temp directory. Windows keeps browser files

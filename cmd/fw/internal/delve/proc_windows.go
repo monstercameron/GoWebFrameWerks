@@ -28,18 +28,6 @@ func ProcessAlive(pid int) bool {
 	return code == stillActiveExitCode
 }
 
-// configureProcess is a no-op on Windows: killTree walks the tree by PID.
-func configureProcess(cmd *exec.Cmd) {}
-
-// killTree force-stops pid and its child processes. taskkill /T selects the
-// tree by PID, never by image name.
-func killTree(pid int) {
-	if pid <= 0 {
-		return
-	}
-	_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run()
-}
-
 // killPID force-stops one process by its PID.
 func killPID(pid int) {
 	if pid <= 0 {

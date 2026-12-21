@@ -5,41 +5,8 @@ import (
 	"os"
 	"strconv"
 	"testing"
-	"testing/synctest"
 	"time"
 )
-
-// fakeTree stays alive until it has been killed survives times.
-type fakeTree struct{ survives, kills int }
-
-func (f *fakeTree) kill()       { f.kills++ }
-func (f *fakeTree) alive() bool { return f.kills <= f.survives }
-
-func TestReapTree(t *testing.T) {
-	tests := []struct {
-		name     string
-		survives int
-		wantErr  bool
-	}{
-		{"nothing left to wait for", 0, false},
-		{"processes take a while to exit", 20, false},
-		{"a process never exits", 1 << 30, true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				tree := &fakeTree{survives: tc.survives}
-				err := reapTree(tree, time.Second)
-				if (err != nil) != tc.wantErr {
-					t.Fatalf("got error %v, want error %v", err, tc.wantErr)
-				}
-				if !tc.wantErr && tree.kills != tc.survives+1 {
-					t.Errorf("got %d kills, want %d", tree.kills, tc.survives+1)
-				}
-			})
-		})
-	}
-}
 
 // useFakeHelpers makes the fake browser start helpers. The returned function
 // lists them, watched from then on.
@@ -119,8 +86,7 @@ func TestStopReapsHelpers(t *testing.T) {
 			helpers := useFakeHelpers(t)
 			if tc.stubborn {
 				t.Setenv(fakeStubbornEnv, "1")
-				quitTimeout, exitGrace = 200*time.Millisecond, 300*time.Millisecond
-				t.Cleanup(func() { quitTimeout, exitGrace = 2*time.Second, 3*time.Second })
+				shortStopTimings(t, 200*time.Millisecond, 300*time.Millisecond)
 			}
 			b, err := Launch(context.Background(), opts)
 			if err != nil {
@@ -189,8 +155,9 @@ func TestStopReportsAProfileItCannotRemove(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = b.Stop() })
 	release := holdProfile(t, b.ProfileDir())
+	tries := removeTries
 	removeTries = 3
-	t.Cleanup(func() { removeTries = 100 })
+	t.Cleanup(func() { removeTries = tries })
 
 	err = b.Stop()
 	release()

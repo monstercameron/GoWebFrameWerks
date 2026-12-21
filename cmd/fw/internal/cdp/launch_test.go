@@ -92,24 +92,62 @@ func TestLaunchPortModeLifecycle(t *testing.T) {
 	}
 }
 
-func TestStopKillsBrowserThatIgnoresClose(t *testing.T) {
-	opts := useFakeBrowser(t)
-	opts.Mode = ModePort
-	t.Setenv(fakeStubbornEnv, "1")
-	quitTimeout, exitGrace = 200*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { quitTimeout, exitGrace = 2*time.Second, 3*time.Second })
-	b, err := Launch(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Launch: %v", err)
+// shortStopTimings shortens the waits of Stop for one test.
+func shortStopTimings(t *testing.T, quit, grace time.Duration) {
+	t.Helper()
+	oldQuit, oldGrace := quitTimeout, exitGrace
+	quitTimeout, exitGrace = quit, grace
+	t.Cleanup(func() { quitTimeout, exitGrace = oldQuit, oldGrace })
+}
+
+// Stop escalates from asking to killing, and a browser that had to be killed is
+// not an error: only something that is left afterwards is.
+func TestStopEscalation(t *testing.T) {
+	tests := []struct {
+		name string
+		// delay is how long the browser takes to exit once asked; stubborn
+		// means it never does.
+		delay      string
+		stubborn   bool
+		grace      time.Duration
+		wantKilled bool
+	}{
+		{name: "exits within the grace", delay: "200ms", grace: 20 * time.Second},
+		{name: "exits only after the grace", delay: "1m", grace: 300 * time.Millisecond, wantKilled: true},
+		{name: "never exits", stubborn: true, grace: 300 * time.Millisecond, wantKilled: true},
 	}
-	if err := b.Stop(); err != nil {
-		t.Fatalf("Stop: %v", err)
-	}
-	if isProcessAlive(b.PID()) {
-		t.Errorf("stubborn browser %d survived Stop", b.PID())
-	}
-	if names := profilesIn(t, opts.ProfileRoot); len(names) != 0 {
-		t.Errorf("profiles left after Stop: %v", names)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := useFakeBrowser(t)
+			opts.Mode = ModePort
+			helpers := useFakeHelpers(t)
+			t.Setenv(fakeExitDelayEnv, tc.delay)
+			if tc.stubborn {
+				t.Setenv(fakeStubbornEnv, "1")
+			}
+			shortStopTimings(t, 5*time.Second, tc.grace)
+			b, err := Launch(context.Background(), opts)
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			t.Cleanup(func() { _ = b.Stop() })
+			procs := helpers()
+			assertRunning(t, procs, fakeHelperDepth)
+			procs[b.PID()] = watchProcess(t, b.PID())
+
+			if err := b.Stop(); err != nil {
+				t.Fatalf("Stop: %v", err)
+			}
+			within(t, b.Done(), "browser exit")
+			// A browser that quits by itself exits 0; a killed one does not.
+			if killed := b.cmd.ProcessState.ExitCode() != 0; killed != tc.wantKilled {
+				t.Errorf("got killed %v (%v), want %v", killed, b.cmd.ProcessState, tc.wantKilled)
+			}
+			waitStopped(t, procs)
+			if names := profilesIn(t, opts.ProfileRoot); len(names) != 0 {
+				t.Errorf("profiles left after Stop: %v", names)
+			}
+		})
 	}
 }
 
