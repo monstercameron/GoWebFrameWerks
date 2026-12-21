@@ -23,6 +23,9 @@ type BrowserOpenRequest struct {
 	ReducedMotion bool             `json:"reducedMotion,omitempty"`
 	// TimeoutMs bounds waiting for the page to connect to the agent hub (default 30000).
 	TimeoutMs int `json:"timeoutMs,omitempty"`
+	// SameContext is the session of a managed browser; the new page opens as a
+	// second tab of that browser, sharing its cookies and storage.
+	SameContext string `json:"sameContext,omitempty"`
 }
 
 // BrowserInfo describes one headless browser the dev server owns.
@@ -37,6 +40,9 @@ type BrowserInfo struct {
 	Product   string           `json:"product,omitempty"`
 	StartedAt string           `json:"startedAt"`
 	Viewport  *BrowserViewport `json:"viewport,omitempty"`
+	// SameContext is the session whose browser this tab shares; closing that
+	// session closes this tab too.
+	SameContext string `json:"sameContext,omitempty"`
 }
 
 // Starting and stopping a browser needs the write lease like any other tool
@@ -70,7 +76,7 @@ func browserToolErr(fallback string, err error) mcpToolCallResult {
 func (s *Server) registerBrowserTools() {
 	s.registerTool(toolDef{
 		Name:        "fw_browser_open",
-		Description: "Start a headless Chrome or Edge owned by the dev server, open the app in it and return its sessionId once the page has connected to the agent hub. Use that sessionId with fw_inspect, fw_snapshot (includeScreenshot works here), fw_drive and the other live tools, and close it with fw_browser_close",
+		Description: "Start a headless Chrome or Edge owned by the dev server, open the app in it and return its sessionId once the page has connected to the agent hub. Use that sessionId with fw_inspect, fw_snapshot (includeScreenshot works here), fw_drive and the other live tools, and close it with fw_browser_close. sameContext opens a second tab in an open managed browser for cross-tab tests (same cookies and storage); closing the first session closes its tabs too. Use a http://localhost:<port>/ url for passkeys, which refuse IP addresses",
 		InputSchema: objSchema(map[string]any{
 			"leaseId": strProp("Active write leaseId"),
 			"url":     strProp("Path on the dev server such as /about, or an absolute URL on the dev server origin (default /)"),
@@ -86,6 +92,7 @@ func (s *Server) registerBrowserTools() {
 			"colorScheme":   map[string]any{"type": "string", "enum": []string{"light", "dark"}, "description": "Emulated prefers-color-scheme"},
 			"reducedMotion": boolProp("Emulate prefers-reduced-motion: reduce"),
 			"timeoutMs":     intProp("How long to wait for the page to connect (default 30000)"),
+			"sameContext":   strProp("Session ID of a managed browser to open a second tab in"),
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
 			if s.opts.Runtime == nil {
@@ -104,6 +111,7 @@ func (s *Server) registerBrowserTools() {
 				URL:           strings.TrimSpace(strArg(args, "url")),
 				TimeoutMs:     intArg(args, "timeoutMs", 0),
 				ReducedMotion: boolArg(args, "reducedMotion"),
+				SameContext:   strings.TrimSpace(strArg(args, "sameContext")),
 			}
 			if req.ColorScheme != "" && req.ColorScheme != "light" && req.ColorScheme != "dark" {
 				return toolErr("FW-MCP-INVALID-PARAMS", "colorScheme must be light or dark", "", false, nil), nil

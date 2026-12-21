@@ -117,6 +117,20 @@ For example, `{"rules":[{"rpc":"flaky","status":503,"times":2}]}` shows a query'
 
 ---
 
+### Workers, tabs, storage, permissions and passkeys
+
+In managed browsers, Web Workers (including the `parallel` pool) and service workers are attached automatically: their console output and requests carry a `target` label such as `worker-1`.
+
+| Tool | What it does |
+| --- | --- |
+| `fw_targets` | Lists the session's pages, iframes, workers and service workers with their labels. |
+| `fw_browser_open` with `sameContext` | Opens a second tab that shares cookies and storage, for cross-tab tests. Closing the first session closes its tabs. |
+| `fw_storage` | `list`, `get` or `clear` for `localStorage`, `sessionStorage`, `indexedDB`, `cacheStorage`, `cookies` and `serviceWorkers`. Values are redacted like `fw_network`; cookie values need `includeValues`. |
+| `fw_permissions` | Grants or denies `geolocation`, `notifications`, `camera`, `microphone`, `clipboard`, `midi` and `persistent-storage`, and emulates `geolocation` and `orientation`. `reset` undoes it. |
+| `fw_webauthn` | Adds a virtual passkey authenticator, lists its credentials without private keys, makes verification fail with `userVerified: false`, and removes it. Open the app on `http://localhost:<port>/`: passkeys refuse IP addresses. |
+
+Everything these tools change ends with the session. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`. `fw_stack`, `fw_breaks` and `fw_probes` still cover the page only, not workers.
+
 ## 5. Symbolicating Stripped Production Wasm Panics (`fw symbolicate`)
 
 Production Wasm binaries built with `-ldflags="-s -w"` (and `wasm-opt`) lose the `name` section that holds Go function names (about 35 KB on a small probe module), turning browser panic traces into raw Wasm function indices (`wasm-function[1482]:0x4a2f1`).

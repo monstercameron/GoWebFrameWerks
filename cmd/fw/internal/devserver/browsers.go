@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -68,6 +69,17 @@ type ManagedBrowser struct {
 	inputMu sync.Mutex
 	// faults injects network faults into the page; its state ends with the browser.
 	faults *netfault.Injector
+	// parent is the browser's first session when this one is a second tab of it;
+	// nil for the session that owns the process.
+	parent   *ManagedBrowser
+	targetID string
+	// targets follows the tab's workers and frames.
+	targets *targetTracker
+	// stateMu guards what fw_permissions and fw_webauthn changed, so that
+	// closing the session can undo it.
+	stateMu        sync.Mutex
+	permissions    map[string]string
+	authenticators []string
 }
 
 // stopTelemetry ends protocol collection. It is safe to call after the browser
@@ -75,6 +87,9 @@ type ManagedBrowser struct {
 func (m *ManagedBrowser) stopTelemetry() {
 	if m.faults != nil {
 		m.faults.Stop()
+	}
+	if m.targets != nil {
+		m.targets.stop()
 	}
 	if m.collector != nil {
 		m.collector.Stop()
@@ -178,6 +193,17 @@ func (m *BrowserManager) Open(ctx context.Context, req mcpserver.BrowserOpenRequ
 		timeout = time.Duration(req.TimeoutMs) * time.Millisecond
 	}
 
+	var parent *ManagedBrowser
+	if req.SameContext != "" {
+		p, ok := m.BySession(req.SameContext)
+		if !ok {
+			return mcpserver.BrowserInfo{}, newBrowserError(codeBrowserUnknown, "no managed browser has session "+strconv.Quote(req.SameContext)+" to open a tab in; list them with fw_browser_list", nil)
+		}
+		if parent = p; p.parent != nil {
+			parent = p.parent
+		}
+	}
+
 	m.mu.Lock()
 	switch {
 	case m.closed:
@@ -202,39 +228,58 @@ func (m *BrowserManager) Open(ctx context.Context, req mcpserver.BrowserOpenRequ
 	}
 	defer release()
 
-	b, err := m.launch(ctx, cdp.LaunchOptions{Executable: m.exe, ProfileRoot: m.root})
-	if err != nil {
+	var b *cdp.Browser
+	if parent != nil {
+		b = parent.browser
+	} else if b, err = m.launch(ctx, cdp.LaunchOptions{Executable: m.exe, ProfileRoot: m.root}); err != nil {
 		return mcpserver.BrowserInfo{}, err
 	}
-	mb, err := m.attach(ctx, b, target, req, timeout)
+	mb, err := m.attach(ctx, b, parent, target, req, timeout)
 	if err != nil {
-		m.stop(b)
+		if parent == nil {
+			m.stop(b)
+		}
 		return mcpserver.BrowserInfo{}, err
 	}
 
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || (parent != nil && m.browsers[parent.id] != parent) {
 		m.mu.Unlock()
-		m.stop(b)
+		if parent == nil {
+			m.stop(b)
+		}
 		mb.stopTelemetry()
 		return mcpserver.BrowserInfo{}, newBrowserError(codeBrowserLaunch, "the dev server is shutting down", nil)
 	}
 	m.browsers[mb.id] = mb
 	m.mu.Unlock()
 	release()
-	go m.watch(mb)
+	if parent == nil {
+		go m.watch(mb)
+	}
 	m.emit(Event{Type: "browser-open", Message: mb.sessionID})
 	return mb.info, nil
 }
 
 // attach prepares the page, navigates and waits for the dev client to connect.
-func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, target string, req mcpserver.BrowserOpenRequest, timeout time.Duration) (*ManagedBrowser, error) {
+func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, parent *ManagedBrowser, target string, req mcpserver.BrowserOpenRequest, timeout time.Duration) (mb *ManagedBrowser, err error) {
 	setupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	page, err := b.AttachFirstPage(setupCtx)
+	page, targetID, err := openTab(setupCtx, b, parent != nil)
 	if err != nil {
 		return nil, err
 	}
+	var tracker *targetTracker
+	defer func() {
+		if err != nil {
+			if tracker != nil {
+				tracker.stop()
+			}
+			if parent != nil {
+				closeTarget(b, targetID)
+			}
+		}
+	}()
 	emu := cdp.EmulationOptions{Locale: req.Locale, ColorScheme: req.ColorScheme, ReducedMotion: req.ReducedMotion}
 	if req.Viewport != nil {
 		emu.Width, emu.Height = req.Viewport.Width, req.Viewport.Height
@@ -256,6 +301,12 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, target stri
 	store.SetAlertHandler(func(a telemetry.Alert) { m.broadcastAlert(a, id, sidForAlerts.Load()) })
 	collector, err := telemetry.Start(setupCtx, page, store)
 	if err != nil {
+		return nil, err
+	}
+	// Workers are attached paused, so their first output is captured.
+	tracker, err = trackTargets(setupCtx, b.Client(), page, store, parent == nil)
+	if err != nil {
+		collector.Stop()
 		return nil, err
 	}
 	nav, err := page.Navigate(setupCtx, target)
@@ -283,7 +334,10 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, target stri
 		StartedAt: time.Now().UTC().Format(time.RFC3339),
 		Viewport:  req.Viewport,
 	}
-	return &ManagedBrowser{id: id, sessionID: sid, info: info, browser: b, page: page, store: store, collector: collector, faults: netfault.New(page)}, nil
+	if parent != nil {
+		info.SameContext = parent.sessionID
+	}
+	return &ManagedBrowser{id: id, sessionID: sid, info: info, browser: b, page: page, store: store, collector: collector, faults: netfault.New(page), parent: parent, targetID: targetID, targets: tracker}, nil
 }
 
 // waitForHubSession returns the agent-hub session ID of the page. The dev
@@ -329,16 +383,20 @@ func (m *BrowserManager) stop(b *cdp.Browser) {
 	}
 }
 
-// watch frees a browser's slot and profile when its process exits on its own.
+// watch frees a browser's slots and profile when its process exits on its own.
 func (m *BrowserManager) watch(mb *ManagedBrowser) {
 	<-mb.browser.Done()
 	m.mu.Lock()
 	_, owned := m.browsers[mb.id]
 	delete(m.browsers, mb.id)
+	tabs := m.takeTabsLocked(mb)
 	if owned {
 		m.stopping.Add(1)
 	}
 	m.mu.Unlock()
+	for _, tab := range tabs {
+		tab.stopTelemetry()
+	}
 	mb.stopTelemetry()
 	if owned {
 		defer m.stopping.Done()
@@ -347,11 +405,26 @@ func (m *BrowserManager) watch(mb *ManagedBrowser) {
 	}
 }
 
-// Close stops the browser with the given agent-hub session ID (or browser ID)
-// and removes its profile.
+// takeTabsLocked removes and returns the second tabs of root's browser.
+func (m *BrowserManager) takeTabsLocked(root *ManagedBrowser) []*ManagedBrowser {
+	var tabs []*ManagedBrowser
+	for key, cand := range m.browsers {
+		if cand.parent == root {
+			tabs = append(tabs, cand)
+			delete(m.browsers, key)
+		}
+	}
+	return tabs
+}
+
+// Close ends the session with the given agent-hub session ID (or browser ID).
+// Closing a browser's first session stops the process, with any second tabs,
+// and removes its profile; closing a second tab undoes what that session
+// changed and closes only the tab.
 func (m *BrowserManager) Close(ctx context.Context, id string) error {
 	m.mu.Lock()
 	var mb *ManagedBrowser
+	var tabs []*ManagedBrowser
 	for key, cand := range m.browsers {
 		if key == id || cand.sessionID == id {
 			mb = cand
@@ -360,13 +433,26 @@ func (m *BrowserManager) Close(ctx context.Context, id string) error {
 			break
 		}
 	}
+	if mb != nil && mb.parent == nil {
+		tabs = m.takeTabsLocked(mb)
+	}
 	m.mu.Unlock()
 	if mb == nil {
 		return newBrowserError(codeBrowserUnknown, "no managed browser has session "+strconv.Quote(id)+"; list them with fw_browser_list", nil)
 	}
 	defer m.stopping.Done()
-	err := mb.browser.Stop()
-	mb.stopTelemetry()
+	var err error
+	if mb.parent != nil {
+		err = m.closeTab(ctx, mb)
+	} else {
+		err = mb.browser.Stop()
+		for _, tab := range tabs {
+			tab.stopTelemetry()
+			m.waitHubSessionGone(ctx, tab.sessionID)
+			m.emit(Event{Type: "browser-close", Message: tab.sessionID})
+		}
+		mb.stopTelemetry()
+	}
 	m.waitHubSessionGone(ctx, mb.sessionID)
 	m.emit(Event{Type: "browser-close", Message: mb.sessionID})
 	return err
@@ -404,8 +490,10 @@ func (m *BrowserManager) CloseAll() error {
 	m.mu.Unlock()
 	var errs []error
 	for _, mb := range all {
-		if err := mb.browser.Stop(); err != nil {
-			errs = append(errs, err)
+		if mb.parent == nil {
+			if err := mb.browser.Stop(); err != nil {
+				errs = append(errs, err)
+			}
 		}
 		mb.stopTelemetry()
 	}
@@ -462,13 +550,24 @@ func (m *BrowserManager) resolveURL(raw string) (string, error) {
 		return "", newBrowserError(codeBrowserLaunch, "invalid url "+strconv.Quote(raw), err)
 	}
 	if u.IsAbs() || u.Host != "" {
-		if (u.Scheme != "http" && u.Scheme != "https") || u.Host != base.Host || u.User != nil {
+		if (u.Scheme != "http" && u.Scheme != "https") || !sameDevHost(u, base) || u.User != nil {
 			return "", newBrowserError(codeBrowserLaunch, "url must be a path on the dev server or an absolute URL on "+base.Host, nil)
 		}
 	} else if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
 		return "", newBrowserError(codeBrowserLaunch, "url must start with a single / (a path on the dev server)", nil)
 	}
 	return base.ResolveReference(u).String(), nil
+}
+
+// sameDevHost reports whether u names the dev server: its own address, or
+// "localhost" on the same port when it listens on loopback. Passkeys need the
+// name, because an IP address is not a valid relying party ID.
+func sameDevHost(u, base *url.URL) bool {
+	if u.Host == base.Host {
+		return true
+	}
+	ip := net.ParseIP(base.Hostname())
+	return ip != nil && ip.IsLoopback() && u.Hostname() == "localhost" && u.Port() == base.Port()
 }
 
 func randomID() (string, error) {

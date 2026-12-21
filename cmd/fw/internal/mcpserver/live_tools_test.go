@@ -39,6 +39,7 @@ var liveToolCalls = map[string]struct{ args, forwards string }{
 	"fw_network":         {`{}`, "fw_network"},
 	"fw_offline":         {`{"offline":true}`, "fw_offline"},
 	"fw_owner_tree":      {`{}`, "fw_owner_tree"},
+	"fw_permissions":     {`{"grant":["geolocation"]}`, "fw_permissions"},
 	"fw_probes":          {`{}`, "fw_probes"},
 	"fw_profile":         {`{"actions":[{"type":"click","selector":"#a"}]}`, "fw_profile"},
 	"fw_recording_start": {`{}`, "fw_session_list"},
@@ -51,8 +52,11 @@ var liveToolCalls = map[string]struct{ args, forwards string }{
 	"fw_signal_set":      {`{"key":"count","value":1}`, "fw_signal_set"},
 	"fw_snapshot":        {`{}`, "fw_snapshot"},
 	"fw_stack":           {`{}`, "fw_stack"},
+	"fw_storage":         {`{"op":"list","area":"localStorage"}`, "fw_storage"},
+	"fw_targets":         {`{}`, "fw_targets"},
 	"fw_trace_causal":    {`{}`, "fw_trace_causal"},
 	"fw_wait_for":        {`{"condition":"textPresent","text":"a"}`, "fw_wait_for"},
+	"fw_webauthn":        {`{"op":"add"}`, "fw_webauthn"},
 	"fw_why":             {`{"ref":"e1"}`, "fw_why"},
 }
 
