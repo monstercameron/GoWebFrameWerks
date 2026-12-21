@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/delve"
 )
 
 // DepStatus describes one toolchain dependency checked by `fw doctor`.
@@ -36,6 +38,7 @@ func RunDoctor(ctx context.Context) DoctorReport {
 		checkBinary(ctx, "tinygo", false, "version"),
 		checkBinary(ctx, "wasm-opt", false, "--version"),
 		checkChromium(ctx),
+		checkDlv(ctx),
 	}
 
 	ok := true
@@ -157,4 +160,28 @@ func checkChromium(ctx context.Context) DepStatus {
 		}
 	}
 	return DepStatus{Name: "chromium", Required: false, Note: "not found in PATH (optional for browser lane)"}
+}
+
+// checkDlv reports whether Delve is installed for fw debug and the fw_debug_*
+// MCP tools. It is optional; when missing the note carries the install command.
+func checkDlv(ctx context.Context) DepStatus {
+	st := DepStatus{Name: "dlv", Required: false}
+	p, err := delve.FindDlv()
+	if err != nil {
+		st.Note = "install with: " + delve.InstallHint + " (needed for fw debug and fw_debug_*)"
+		if runtime.GOOS == "windows" && runtime.GOARCH == "arm64" {
+			st.Note += "; Delve does not support windows/arm64"
+		}
+		return st
+	}
+	st.Found, st.Path = true, p
+	if out, err := exec.CommandContext(ctx, p, "version").CombinedOutput(); err == nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "Version:"); ok {
+				st.Version = strings.TrimSpace(v)
+				break
+			}
+		}
+	}
+	return st
 }

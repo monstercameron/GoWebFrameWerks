@@ -35,6 +35,10 @@ type ReplayTarget struct {
 	// generated test file in, which lets AppFactory use unexported names such as
 	// a package main constructor. Empty means a fresh package under .fw/debug.
 	Pkg string `json:"pkg,omitempty"`
+	// ID names the generated package and test (hex, up to 16 digits). Empty
+	// means a random one; a launch.json target sets it so a rerun rewrites the
+	// same package instead of adding another.
+	ID string `json:"id,omitempty"`
 }
 
 // Target selects what to debug; exactly one field is set.
@@ -151,7 +155,12 @@ func (r *ReplayTarget) prepare(projectDir string, render ReplayRenderer, keep bo
 		return nil, errorf(CodeTarget, err, "read replay file: %v", err)
 	}
 
-	id := newID()
+	id := r.ID
+	if id == "" {
+		id = newID()
+	} else if len(id) > 16 || strings.Trim(id, "0123456789abcdefABCDEF") != "" {
+		return nil, errorf(CodeTarget, nil, "invalid replay id %q: want up to 16 hex digits", id)
+	}
 	testName := replayTestName(id)
 	var dir, rel, pkgName, file string
 	if r.Pkg == "" {
