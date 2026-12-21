@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/parser"
+	"go/token"
 	"strings"
 )
 
@@ -12,6 +13,7 @@ import (
 type mockPlan struct {
 	line   string
 	proc   string
+	call   string
 	reason string
 }
 
@@ -43,6 +45,13 @@ func (g *testGen) planRPCMock(st replayStep) mockPlan {
 	switch kind := strings.TrimSpace(st.Meta["kind"]); kind {
 	case "", "query":
 		g.needsQueryMock = true
+		if st.Meta["deferred"] == "true" {
+			call := strings.TrimSpace(st.Meta["call"])
+			if !validGoIdent(call) {
+				return fail("deferred query needs a valid Meta call identifier")
+			}
+			return mockPlan{proc: proc, call: call, line: fmt.Sprintf("%s := testkit.DeferredQuery(env, %s)", call, proc)}
+		}
 		return mockPlan{proc: proc, line: fmt.Sprintf("mockQueryJSON(t, env, %s, %q)", proc, st.Value)}
 	case "task":
 		g.needsTaskMock = true
@@ -50,6 +59,10 @@ func (g *testGen) planRPCMock(st replayStep) mockPlan {
 	default:
 		return fail("procedure kind %q has no testkit mock (only query and task)", kind)
 	}
+}
+
+func validGoIdent(s string) bool {
+	return token.IsIdentifier(s)
 }
 
 // payloadFitsType reports why raw cannot decode into the Go type named by
@@ -91,6 +104,8 @@ func (g *testGen) mockHelpers() string {
 	return out, nil
 `
 	if g.needsQueryMock {
+		b.WriteString("// resolveQueryJSON resolves a deferred query with its recorded response.\n")
+		b.WriteString("func resolveQueryJSON[In, Out any](t *testing.T, call *testkit.DeferredCall[In, Out], payload string) {\n\tt.Helper()\n\tvar out Out\n\tdec := json.NewDecoder(strings.NewReader(payload))\n\tdec.DisallowUnknownFields()\n\tif err := dec.Decode(&out); err != nil {\n\t\tt.Fatalf(\"recorded query response does not decode: %v\", err)\n\t}\n\tcall.Resolve(out)\n}\n\n")
 		b.WriteString("// mockQueryJSON mocks proc with a recorded JSON response decoded into its output type.\n")
 		b.WriteString("func mockQueryJSON[In, Out any](t *testing.T, env *testkit.Env, proc *rpc.QueryDef[In, Out], payload string) {\n\tt.Helper()\n")
 		b.WriteString("\ttestkit.MockQuery(env, proc, func(context.Context, In) (Out, error) {\n")

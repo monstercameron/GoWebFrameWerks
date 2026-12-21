@@ -78,7 +78,7 @@ func (s *Server) registerReplayTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_replay_to_test",
-		Description: "Generate a formatted Go testkit regression test from a .fwreplay.json file or inline sessionJson (read-only preview)",
+		Description: "Generate a formatted Go testkit regression test from a .fwreplay.json file or inline sessionJson (read-only preview). To reproduce a late response, mark one rpc_response with meta.deferred=true and a valid Go identifier in meta.call; the generated test registers a DeferredQuery before hydration and resolves it at that recorded step.",
 		InputSchema: objSchema(map[string]any{
 			"path":        strProp("Project-scoped path to a .fwreplay.json session file (optional if sessionJson is set)"),
 			"sessionJson": strProp("Inline .fwreplay.json session JSON payload (optional if path is set)"),
@@ -249,6 +249,9 @@ func renderReplayRegressionTest(packageName, testName string, sess replaySession
 			switch {
 			case p.reason != "":
 				g.unsupport("%s", p.reason)
+			case p.call != "":
+				g.line("resolveQueryJSON(t, %s, %q)", p.call, st.Value)
+				g.flush()
 			case p.line != "":
 				g.line("%s", p.line)
 			}
