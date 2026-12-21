@@ -188,6 +188,8 @@ const (
 	BrowserUnknown Code = "FW-BROWSER-UNKNOWN"
 	// BrowserNotManaged reports: The operation needs a browser the dev server started, and the session is a manual tab.
 	BrowserNotManaged Code = "FW-BROWSER-NOT-MANAGED"
+	// BrowserCleanup reports: A stopped managed browser left a process or its profile directory behind.
+	BrowserCleanup Code = "FW-BROWSER-CLEANUP"
 
 	// Replay JSON decoding (replay)
 	ReplayDecode Code = "FW-REPLAY-DECODE"
@@ -310,6 +312,7 @@ var catalog = []Spec{
 	{BrowserConnectTimeout, "browser", "A managed browser opened its page but the page never connected to the agent hub", "Check that the URL is served by this dev server with the dev client injected and that the page loads without errors.", true, "always-error"},
 	{BrowserUnknown, "browser", "No managed browser has the requested id", "List the sessions with fw_browser_list; a closed browser's id is not reused.", true, "always-error"},
 	{BrowserNotManaged, "browser", "The operation needs a browser the dev server started, and the session is a manual tab", "Open a session with fw_browser_open; screenshots and other protocol features work only in browsers fw dev owns.", true, "always-error"},
+	{BrowserCleanup, "browser", "A stopped managed browser left a process or its profile directory behind", "Close what still holds a file in the profile directory named in the message, then delete the directory.", true, "always-error"},
 }
 
 // All returns a copy of the complete canonical error catalog.

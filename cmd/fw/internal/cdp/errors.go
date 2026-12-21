@@ -32,6 +32,8 @@ const (
 	CodeBrowserNotFound = "FW-BROWSER-NOT-FOUND"
 	// CodeBrowserLaunch marks a browser that failed to start.
 	CodeBrowserLaunch = "FW-BROWSER-LAUNCH"
+	// CodeBrowserCleanup marks a stopped browser that left a process or its profile behind.
+	CodeBrowserCleanup = "FW-BROWSER-CLEANUP"
 )
 
 // Error is a coded error from this package. It satisfies the structural

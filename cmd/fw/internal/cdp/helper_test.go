@@ -39,6 +39,12 @@ func fakeBrowserMain() {
 			pipe = true
 		}
 	}
+	if os.Getenv(fakeHelpersEnv) != "" {
+		if err := startFakeHelper(profile, fakeHelperDepth); err != nil {
+			fmt.Fprintln(os.Stderr, "fake browser: start helper:", err)
+			os.Exit(2)
+		}
+	}
 	if os.Getenv("FW_CDP_FAKE_EXIT_EARLY") != "" {
 		fmt.Fprintln(os.Stderr, "fake browser: refusing to start")
 		os.Exit(3)

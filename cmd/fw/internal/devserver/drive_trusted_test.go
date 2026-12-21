@@ -72,7 +72,9 @@ func startFixtureServer(t *testing.T) *startedServer {
 		case <-time.After(30 * time.Second):
 			t.Errorf("dev server did not stop within 30s of cancel")
 		}
-		removeAllEventually(t, root)
+		if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+			t.Errorf("got profiles %v (err %v) after the dev server stopped, want none", left, err)
+		}
 	})
 	deadline := time.After(10 * time.Second)
 	for {
@@ -630,25 +632,4 @@ func TestDriveThroughMCPDoesNotRebuild(t *testing.T) {
 		t.Errorf("connectedAt changed from %s to %s: the session reconnected", before, after)
 	}
 
-}
-
-// removeAllEventually deletes dir, retrying while a stopped browser's helper
-// process still holds a file in it. Windows refuses to delete open files.
-func removeAllEventually(t *testing.T, dir string) {
-	t.Helper()
-	deadline := time.After(15 * time.Second)
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		err := os.RemoveAll(dir)
-		if err == nil {
-			return
-		}
-		select {
-		case <-deadline:
-			t.Errorf("remove %s: %v", dir, err)
-			return
-		case <-tick.C:
-		}
-	}
 }
