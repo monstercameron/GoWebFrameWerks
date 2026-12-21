@@ -6,23 +6,62 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/testkit"
 )
 
+// streamTrace records what a subscription delivered. A canceled run reports
+// its result from a context.AfterFunc goroutine, so every access goes through
+// mu and a test that needs the result waits on resultCh first.
 type streamTrace struct {
+	mu      sync.Mutex
 	msgs    []string
 	errs    []error
 	results []rpc.StreamResult
+	done    chan struct{}
+}
+
+// resultCh returns a channel closed after the first terminal result.
+func (tr *streamTrace) resultCh() chan struct{} {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.done == nil {
+		tr.done = make(chan struct{})
+	}
+	return tr.done
+}
+
+func (tr *streamTrace) snapshot() (msgs []string, errs []error, results []rpc.StreamResult) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return slices.Clone(tr.msgs), slices.Clone(tr.errs), slices.Clone(tr.results)
 }
 
 func subscribeTrace(ctx context.Context, def *rpc.StreamDef[string, string], in string, tr *streamTrace) func() {
+	done := tr.resultCh()
 	return def.SubscribeWith(ctx, in,
-		func(s string) { tr.msgs = append(tr.msgs, s) },
-		func(err error) { tr.errs = append(tr.errs, err) },
-		rpc.OnDone(func(r rpc.StreamResult) { tr.results = append(tr.results, r) }))
+		func(s string) {
+			tr.mu.Lock()
+			tr.msgs = append(tr.msgs, s)
+			tr.mu.Unlock()
+		},
+		func(err error) {
+			tr.mu.Lock()
+			tr.errs = append(tr.errs, err)
+			tr.mu.Unlock()
+		},
+		rpc.OnDone(func(r rpc.StreamResult) {
+			tr.mu.Lock()
+			tr.results = append(tr.results, r)
+			first := len(tr.results) == 1
+			tr.mu.Unlock()
+			if first {
+				close(done)
+			}
+		}))
 }
 
 func TestDeferredStreamOutcomes(t *testing.T) {
@@ -53,17 +92,19 @@ func TestDeferredStreamOutcomes(t *testing.T) {
 				t.Fatalf("calls got %v, want [prompt]", got)
 			}
 			tc.drive(fx.Run(0))
-			if len(tr.results) != 1 || tr.results[0].Outcome != tc.want {
-				t.Fatalf("results got %+v, want one %v", tr.results, tc.want)
+			<-tr.resultCh()
+			msgs, errs, results := tr.snapshot()
+			if len(results) != 1 || results[0].Outcome != tc.want {
+				t.Fatalf("results got %+v, want one %v", results, tc.want)
 			}
-			if !slices.Equal(tr.msgs, tc.wantMsgs) {
-				t.Fatalf("messages got %v, want %v", tr.msgs, tc.wantMsgs)
+			if !slices.Equal(msgs, tc.wantMsgs) {
+				t.Fatalf("messages got %v, want %v", msgs, tc.wantMsgs)
 			}
-			if len(tr.errs) != tc.wantErrs {
-				t.Fatalf("errors got %v, want %d", tr.errs, tc.wantErrs)
+			if len(errs) != tc.wantErrs {
+				t.Fatalf("errors got %v, want %d", errs, tc.wantErrs)
 			}
-			if tc.want == rpc.StreamFailed && !errors.Is(tr.results[0].Err, boom) {
-				t.Fatalf("result error got %v, want %v", tr.results[0].Err, boom)
+			if tc.want == rpc.StreamFailed && !errors.Is(results[0].Err, boom) {
+				t.Fatalf("result error got %v, want %v", results[0].Err, boom)
 			}
 		})
 	}
@@ -109,8 +150,8 @@ func TestDeferredStreamComponentCancel(t *testing.T) {
 	cancel()
 	fx.Run(0).Send("late")
 	fx.Run(0).Complete()
-	if len(tr.msgs) != 0 {
-		t.Fatalf("messages after cancel got %v, want none", tr.msgs)
+	if msgs, _, _ := tr.snapshot(); len(msgs) != 0 {
+		t.Fatalf("messages after cancel got %v, want none", msgs)
 	}
 	if !fx.Run(0).Done() {
 		t.Fatal("run not done after the component canceled")
@@ -127,11 +168,13 @@ func TestMockStreamScript(t *testing.T) {
 	})
 	var tr streamTrace
 	subscribeTrace(env.Ctx(), def, "q", &tr)
-	if want := []string{"q-1", "q-2"}; !slices.Equal(tr.msgs, want) {
-		t.Fatalf("messages got %v, want %v", tr.msgs, want)
+	<-tr.resultCh()
+	msgs, _, results := tr.snapshot()
+	if want := []string{"q-1", "q-2"}; !slices.Equal(msgs, want) {
+		t.Fatalf("messages got %v, want %v", msgs, want)
 	}
-	if len(tr.results) != 1 || tr.results[0].Outcome != rpc.StreamTruncated {
-		t.Fatalf("results got %+v, want one truncated", tr.results)
+	if len(results) != 1 || results[0].Outcome != rpc.StreamTruncated {
+		t.Fatalf("results got %+v, want one truncated", results)
 	}
 }
 
@@ -140,8 +183,9 @@ func TestUnmockedStreamFails(t *testing.T) {
 	def := rpc.Stream[string, string](rpc.NewRegistry(), "fx.unmocked")
 	var tr streamTrace
 	subscribeTrace(env.Ctx(), def, "x", &tr)
-	if len(tr.results) != 1 || tr.results[0].Outcome != rpc.StreamFailed {
-		t.Fatalf("results got %+v, want one failed", tr.results)
+	<-tr.resultCh()
+	if _, _, results := tr.snapshot(); len(results) != 1 || results[0].Outcome != rpc.StreamFailed {
+		t.Fatalf("results got %+v, want one failed", results)
 	}
 }
 
@@ -173,24 +217,36 @@ func TestDeferredStreamCancelInCallback(t *testing.T) {
 			)
 			cancel = def.SubscribeWith(env.Ctx(), "x",
 				func(s string) {
+					tr.mu.Lock()
 					tr.msgs = append(tr.msgs, s)
+					tr.mu.Unlock()
 					cancel()
 				},
-				func(err error) { tr.errs = append(tr.errs, err) },
-				rpc.OnDone(func(r rpc.StreamResult) { tr.results = append(tr.results, r); close(done) }))
+				func(err error) {
+					tr.mu.Lock()
+					tr.errs = append(tr.errs, err)
+					tr.mu.Unlock()
+				},
+				rpc.OnDone(func(r rpc.StreamResult) {
+					tr.mu.Lock()
+					tr.results = append(tr.results, r)
+					tr.mu.Unlock()
+					close(done)
+				}))
 			fx.Run(0).Send("a")
 			tc.after(fx.Run(0))
 			// Why: cancellation reaches the stream through context.AfterFunc on another
 			// goroutine, so the canceled result may arrive after cancel returns.
 			<-done
-			if !slices.Equal(tr.msgs, []string{"a"}) {
-				t.Fatalf("messages got %v, want [a]", tr.msgs)
+			msgs, errs, results := tr.snapshot()
+			if !slices.Equal(msgs, []string{"a"}) {
+				t.Fatalf("messages got %v, want [a]", msgs)
 			}
-			if len(tr.errs) != 0 {
-				t.Fatalf("errors got %v, want none", tr.errs)
+			if len(errs) != 0 {
+				t.Fatalf("errors got %v, want none", errs)
 			}
-			if len(tr.results) != 1 || tr.results[0].Outcome != rpc.StreamCanceled {
-				t.Fatalf("results got %+v, want one canceled", tr.results)
+			if len(results) != 1 || results[0].Outcome != rpc.StreamCanceled {
+				t.Fatalf("results got %+v, want one canceled", results)
 			}
 		})
 	}
@@ -213,13 +269,17 @@ func TestDeferredStreamCancelThenTerminal(t *testing.T) {
 	fx.Run(0).Fail(errors.New("late failure"))
 	fx.Run(1).Send("new-1")
 	fx.Run(1).Complete()
-	if !slices.Equal(old.msgs, []string{"old-1"}) || len(old.results) != 1 || old.results[0].Outcome != rpc.StreamCanceled {
-		t.Fatalf("old run got msgs %v results %+v, want [old-1] and one canceled", old.msgs, old.results)
+	<-old.resultCh()
+	<-cur.resultCh()
+	oldMsgs, oldErrs, oldResults := old.snapshot()
+	curMsgs, _, curResults := cur.snapshot()
+	if !slices.Equal(oldMsgs, []string{"old-1"}) || len(oldResults) != 1 || oldResults[0].Outcome != rpc.StreamCanceled {
+		t.Fatalf("old run got msgs %v results %+v, want [old-1] and one canceled", oldMsgs, oldResults)
 	}
-	if len(old.errs) != 0 {
-		t.Fatalf("old run errors got %v, want none", old.errs)
+	if len(oldErrs) != 0 {
+		t.Fatalf("old run errors got %v, want none", oldErrs)
 	}
-	if !slices.Equal(cur.msgs, []string{"new-1"}) || len(cur.results) != 1 || cur.results[0].Outcome != rpc.StreamCompleted {
-		t.Fatalf("new run got msgs %v results %+v, want [new-1] and one completed", cur.msgs, cur.results)
+	if !slices.Equal(curMsgs, []string{"new-1"}) || len(curResults) != 1 || curResults[0].Outcome != rpc.StreamCompleted {
+		t.Fatalf("new run got msgs %v results %+v, want [new-1] and one completed", curMsgs, curResults)
 	}
 }

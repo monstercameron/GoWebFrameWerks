@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.17.0",
+  "currentVersion": "1.17.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -4095,6 +4095,16 @@
       "version": "1.17.0",
       "date": "2026-12-20",
       "summary": "overlays that follow right-to-left text, zoom, sticky headers and modals, rpc streams that stop calling back once cancelled, SSR admission deadlines and timing, gRPC-WebSocket socket retirement and build options, and grpc-go interop tests",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.17.1",
+      "date": "2026-12-20",
+      "summary": "stream tests that no longer race under the Linux race detector, so the fw binaries publish again",
       "added": [],
       "deprecated": [],
       "renamed": [],
