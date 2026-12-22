@@ -389,6 +389,11 @@ func WithOnError(fn func(ctx context.Context, err error)) Option {
 func WithI18n(cfg i18n.Config) Option {
 	return optionFunc(func(a *App) {
 		a.setI18nConfig(cfg)
+		// The configured DefaultLocale is what i18n.Path leaves unprefixed. Binding
+		// it in the setup chain covers every SSR and streamed render.
+		a.addSetup(func(ctx context.Context) context.Context {
+			return i18n.WithDefaultLocale(ctx, cfg.DefaultLocale)
+		})
 		a.bindI18n = func(ctx context.Context, bootLocale string) context.Context {
 			locale := "en"
 			if bootLocale != "" {
@@ -397,6 +402,7 @@ func WithI18n(cfg i18n.Config) Option {
 				locale = cfg.DefaultLocale
 			}
 			ctx = i18n.WithLocale(ctx, locale)
+			ctx = i18n.WithDefaultLocale(ctx, cfg.DefaultLocale)
 			if cfg.Bundle != nil {
 				ctx = i18n.WithBundle(ctx, cfg.Bundle)
 			}
@@ -468,25 +474,28 @@ func WithBuildHash(hash string) Option {
 // subsequent setup hooks, routes, layouts, guards, loaders, and WithOnMount.
 // Multiple WithSetup options compose in registration order.
 func WithSetup(fn func(context.Context) context.Context) Option {
-	return optionFunc(func(a *App) {
-		if fn == nil {
-			return
+	return optionFunc(func(a *App) { a.addSetup(fn) })
+}
+
+// addSetup chains fn after the setup hooks already registered on a.
+func (a *App) addSetup(fn func(context.Context) context.Context) {
+	if fn == nil {
+		return
+	}
+	prev := a.setupFn
+	if prev == nil {
+		a.setupFn = fn
+		return
+	}
+	a.setupFn = func(ctx context.Context) context.Context {
+		if next := prev(ctx); next != nil {
+			ctx = next
 		}
-		prev := a.setupFn
-		if prev == nil {
-			a.setupFn = fn
-			return
+		if next := fn(ctx); next != nil {
+			ctx = next
 		}
-		a.setupFn = func(ctx context.Context) context.Context {
-			if next := prev(ctx); next != nil {
-				ctx = next
-			}
-			if next := fn(ctx); next != nil {
-				ctx = next
-			}
-			return ctx
-		}
-	})
+		return ctx
+	}
 }
 
 // WithProvide registers an app-scoped dependency via rx.Provide using WithSetup,
