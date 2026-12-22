@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -207,5 +208,43 @@ func TestExternalCSSStreamingHeadLinksSheet(t *testing.T) {
 	}
 	if strings.Contains(head, "--accent") {
 		t.Fatalf("streamed head still inlines the globals:\n%s", head)
+	}
+}
+
+// TestExternalCSSThroughRouteCache checks that a page served from the route
+// cache still links the external sheet, and that the sheet itself is served
+// through the same cache middleware.
+func TestExternalCSSThroughRouteCache(t *testing.T) {
+	app := externalTestApp(t, WithExternalCSS())
+	cache := NewRouteCache(RouteCacheConfig{DefaultTTL: time.Minute})
+	handler := cache.Middleware(app.Handler())
+
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/", nil))
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := second.Header().Get("X-FW-Cache"); got != "HIT" {
+		t.Fatalf("second page X-FW-Cache = %q, want HIT", got)
+	}
+	// A cached page may differ from the rendered one only in its per-request
+	// parts: the request id and the CSP nonce. The nonce must match the CSP header
+	// the cached response sends, so the inline style still passes the policy.
+	per := regexp.MustCompile(`fw-request-id" content="[^"]*"|nonce="[^"]*"`)
+	if got, want := per.ReplaceAllString(second.Body.String(), ""), per.ReplaceAllString(first.Body.String(), ""); got != want {
+		t.Fatalf("cached page differs beyond request id and nonce:\n got %q\nwant %q", got, want)
+	}
+	nonce := regexp.MustCompile(`nonce="([^"]*)"`).FindStringSubmatch(second.Body.String())
+	if nonce == nil || !strings.Contains(second.Header().Get("Content-Security-Policy"), "'nonce-"+nonce[1]+"'") {
+		t.Fatalf("cached inline style nonce %v does not match the CSP header %q", nonce, second.Header().Get("Content-Security-Policy"))
+	}
+	href := externalSheetHref.FindStringSubmatch(second.Body.String())
+	if href == nil {
+		t.Fatalf("cached page has no link to the external sheet:\n%s", second.Body.String())
+	}
+
+	sheet := httptest.NewRecorder()
+	handler.ServeHTTP(sheet, httptest.NewRequest(http.MethodGet, href[1], nil))
+	if sheet.Code != http.StatusOK || !strings.Contains(sheet.Body.String(), "--accent:#111") {
+		t.Fatalf("sheet through the cache: status %d, body %q", sheet.Code, sheet.Body.String())
 	}
 }
