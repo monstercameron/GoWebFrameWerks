@@ -90,7 +90,9 @@ func (sc *scopeCursor) hydrateNode(ctx context.Context, node view.Node, isLast b
 			if !ok {
 				continue
 			}
-			childIsLast := isLast && i == lastActive
+			// The last child leaves the cursor on its own markers. In a dev build
+			// trailing static elements still follow, and they need it moved on.
+			childIsLast := isLast && i == lastActive && (!devhook.Enabled || i == limit-1)
 			if isStaticSubtree(child, 0) {
 				if !childIsLast || devhook.Enabled {
 					sc.skipStaticNode(child)

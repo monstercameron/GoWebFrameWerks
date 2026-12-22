@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "app": {
+    "serverPkg": "./server",
+    "clientPkg": "./client"
+  },
+  "build": {
+    "compiler": "go",
+    "wasmOpt": "off",
+    "compress": []
+  }
+}

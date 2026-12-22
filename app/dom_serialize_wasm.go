@@ -448,10 +448,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			childNodeIdx, prevWasText = st.serializeChildNode(ctx, cn, elemIdx, childSVG, owner, childNodeIdx, prevWasText)
 		}
 	}
-	if !st.hasChildMut {
-		st.textAnchors = st.textAnchors[:textStart]
-	}
-	st.hasChildMut = prevHasChildMut
+	st.endTextAnchors(textStart, prevHasChildMut)
 
 	b.closeElement(el.Tag, openEnd)
 	if capture && st.sideEffects == startSide {
@@ -590,10 +587,18 @@ func (st *serializeState) serializeSingleFallbackChild(ctx context.Context, owne
 	textStart := len(st.textAnchors)
 	st.hasChildMut = false
 	st.serializeChildNode(ctx, child, elemIdx, childSVG, owner, 0, false)
+	st.endTextAnchors(textStart, prevHasChildMut)
+}
+
+// endTextAnchors drops the text anchors recorded since textStart when nothing can
+// shift the nodes around them: no child mount and no text slot that starts
+// empty. An element inside this one may have such a child, and its anchors are
+// in the same range, so the flag stays set for the enclosing element too.
+func (st *serializeState) endTextAnchors(textStart int, prevHasChildMut bool) {
 	if !st.hasChildMut {
 		st.textAnchors = st.textAnchors[:textStart]
 	}
-	st.hasChildMut = prevHasChildMut
+	st.hasChildMut = st.hasChildMut || prevHasChildMut
 }
 
 //go:noinline

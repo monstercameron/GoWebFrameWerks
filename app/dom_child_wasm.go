@@ -158,6 +158,9 @@ func (st *serializeState) serializeChildNode(
 				if next != "" {
 					writeEscapedText(initB, next)
 					childNodeIdx++
+				} else {
+					// The first value adds a text node, which shifts later siblings.
+					st.hasChildMut = true
 				}
 				initB.writeString("<!--/$t-->")
 				childNodeIdx++
