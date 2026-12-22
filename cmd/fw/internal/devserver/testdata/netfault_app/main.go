@@ -131,7 +131,7 @@ func main() {
 		cancel = ticks.Subscribe(ctx, tickRequest{From: cursor}, func(t tick) {
 			cursor = t.Value
 			log("tick " + strconv.Itoa(t.Value))
-		}, func(error) { log("tick stream error") })
+		}, func(err error) { log("tick stream error: " + err.Error()) })
 	}
 	button("stream", subscribe)
 	on("offline", func() {

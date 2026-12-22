@@ -67,6 +67,10 @@ func newAppProxyHandler(upstreamURLFn func() string, upstreamStartingFn func() b
 				proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 					retryUpstreamAfterRestart(w, r, upstreamURLFn, upstreamURL, rewrite)
 				}
+				// An HTTP/1 server closes the request body once the response starts. An app
+				// that answers before the proxy has passed the body on would then lose its
+				// connection, and a new stream would fail. HTTP/2 needs no such call.
+				_ = http.NewResponseController(w).EnableFullDuplex()
 				proxy.ServeHTTP(w, r)
 				return
 			}

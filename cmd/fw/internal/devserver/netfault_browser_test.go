@@ -445,7 +445,14 @@ func TestNetFaultManagedBrowser(t *testing.T) {
 		f.tool(t, "fw_offline", map[string]any{"offline": false})
 		f.wait(t, "online cursor=3")
 		f.wait(t, "tick 6")
-		got := strings.Join(f.lines(t, "tick "), ",")
+		var ticks []string
+		for _, line := range f.lines(t, "tick ") {
+			// Going offline may end the stream before the app's offline handler cancels it.
+			if !strings.HasPrefix(line, "tick stream error") {
+				ticks = append(ticks, line)
+			}
+		}
+		got := strings.Join(ticks, ",")
 		if want := "tick 1,tick 2,tick 3,tick 4,tick 5,tick 6"; got != want {
 			t.Errorf("ticks = %q, want %q", got, want)
 		}
