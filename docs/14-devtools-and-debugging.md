@@ -239,7 +239,9 @@ For Go source-level stepping, use **native** Delve on a reproduction. Native bui
 
 `fw build --fast-no-dwarf` adds `-ldflags=-w` and does **not** remove the `name` section on `js/wasm`, so it does not cost you function names. Production `-ldflags="-s -w"` does remove the `name` section, which is why production panics show `wasm-function[N]` indices; translate them with `fw symbolicate`.
 
-Because Go locals and source breakpoints are not available in Chrome, **`-tags fwdev` (`devtools.Install`, `devtools.MountOverlay` + Scale tab, Performance `GoWebFrameWerks` tracks, `window.__FW_DEVTOOLS__`), `replay.FlightRecorder`, `fw symbolicate`, `fw soak`, and headless `testkit` + `go test -race` with Delve remain the primary debugging workflow.**
+**TinyGo is different (spike #134, TinyGo 0.45.0, 2026-12-21).** `tinygo build -target=wasm` writes DWARF by default (`-no-debug` turns it off), and Chrome reports such a module as `debugSymbols: EmbeddedDWARF`. Chrome accepted a breakpoint at a DWARF line-table address and paused there, but the function it reported was an asyncify wrapper, not the Go function that the DWARF names at that address. Without the extension, Chrome shows the wasm locals only as `$var0`, `$var1` and so on. Mapping to `.go` lines and Go-typed locals needs the C/C++ DWARF extension, which we did not run, so that part is unverified. The `-tags fwdev` build does not compile under TinyGo 0.45.0 (`runtime.MemStats.PauseNs` is missing). `fw dev` has no compiler option and always builds with the standard toolchain, so there is no TinyGo debug path in `fw dev`. `fw build --profile tinygo` builds without `fwdev`, and `fw test --lane tinygo` runs a `tinygo build -target=wasm -opt=z` of the client package when `tinygo` is on `PATH`.
+
+For the standard toolchain, Go locals and source breakpoints are not available in Chrome, so **`-tags fwdev` (`devtools.Install`, `devtools.MountOverlay` + Scale tab, Performance `GoWebFrameWerks` tracks, `window.__FW_DEVTOOLS__`), `replay.FlightRecorder`, `fw symbolicate`, `fw soak`, and headless `testkit` + `go test -race` with Delve remain the primary debugging workflow.**
 
 ---
 
