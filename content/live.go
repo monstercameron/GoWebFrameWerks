@@ -2,9 +2,12 @@ package content
 
 import (
 	"context"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -134,6 +137,10 @@ func (c *LiveCollection[T]) Replace(entries []Entry[T]) {
 // StartPolling periodically calls load at interval and replaces the collection
 // entries on success. Polling stops cleanly when the returned stop function is
 // called, when ctx cancels, or when the collection's owning rx.Owner disposes.
+//
+// stop returns once polling has ended. Called on the polling goroutine, from
+// load or from a watcher that runs as the loaded entries are set, it cannot
+// wait for itself: it cancels and returns, and polling ends after that poll.
 func (c *LiveCollection[T]) StartPolling(
 	ctx context.Context,
 	interval time.Duration,
@@ -151,13 +158,15 @@ func (c *LiveCollection[T]) StartPolling(
 	// Also cancel when the collection's constructor/owner context ends.
 	stopOwnerWatch := context.AfterFunc(c.ctx, cancel)
 
-	var once sync.Once
+	// The polling goroutine's id, so that stop knows when it is called on it.
+	var poller atomic.Uint64
 	stop = func() {
-		once.Do(func() {
-			stopOwnerWatch()
-			cancel()
-			<-done
-		})
+		stopOwnerWatch()
+		cancel()
+		if id := poller.Load(); id != 0 && id == goroutineID() {
+			return
+		}
+		<-done
 	}
 
 	if owner, ok := rx.OwnerFromContext(ctx); ok && owner != nil {
@@ -167,6 +176,7 @@ func (c *LiveCollection[T]) StartPolling(
 	go func() {
 		defer close(done)
 		defer stopOwnerWatch()
+		poller.Store(goroutineID())
 
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -189,4 +199,19 @@ func (c *LiveCollection[T]) StartPolling(
 	}()
 
 	return stop
+}
+
+// goroutineID returns the calling goroutine's id, read from the first line of
+// its stack trace ("goroutine 7 [running]:"), or 0 where the runtime gives none.
+func goroutineID() uint64 {
+	var buf [32]byte
+	fields := strings.Fields(string(buf[:runtime.Stack(buf[:], false)]))
+	if len(fields) < 2 {
+		return 0
+	}
+	id, err := strconv.ParseUint(fields[1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
 }
