@@ -170,7 +170,7 @@ reload hint when they differ.
 | timeout and self-resume | built | the contract test's `timeoutMs: 300` case: no pause, breakpoints removed, `resumed: false` |
 | `step` by Go line | built, block-granular | the contract test steps `stepThree` over three lines, steps into `stepOne`, and steps in a one-line loop |
 | `memory {addr, len}` | built | the contract test reads 32 bytes at a pause and refuses a range outside the memory |
-| locals | **not possible from this data** | The Go line table holds code positions only. `funcdata` holds pointer maps, stack objects and the inline tree, with no variable names or locations. This was read from the format; no test shows a variable |
+| locals | **not possible from this data** | The line table has no variable names, types or locations. The pointer maps in `funcdata` name frame slots, not variables (see Pointer liveness maps) |
 
 ### Stepping
 
@@ -213,6 +213,36 @@ A line with no code is refused, not silently skipped. For example line 110
 of the fixture's `burnCPU`, the statement inside the loop, has no entry in the
 line table, because the table has no position for that line: the code
 is reported as line 109, the loop's line.
+
+## Pointer liveness maps
+
+`funcdata` holds what the garbage collector needs, and it was read from a
+go1.27.5 module for a function that keeps three `*T` results across calls and
+has a `[4]*T` array passed by address:
+
+| Data | What was read |
+| --- | --- |
+| `LocalsPointerMaps` | 5 bitmaps of 7 bits, one bit for each pointer-sized word of the frame's locals |
+| `PCDATA_StackMapIndex` | the bitmap in force for each block: none (-1) before the first call, then one for each call's block |
+| `ArgsPointerMaps` | 5 bitmaps of 0 bits: the function has no arguments |
+| `StackObjects` | 1 record: the array, at frame offset -40, 32 bytes, all of them pointers |
+
+So the answer for pointers is narrow. At a call, the data says **which words of
+a frame hold live pointers**, and for a variable whose address is taken, its
+offset and size. With the frame's stack pointer and the `memory` read, those
+words give raw addresses. It does not give:
+
+- which variable a word is: there are no names or types, and the compiler reuses
+  a word for other values;
+- what an address points to, or how long the value is;
+- any variable that holds no pointer, or a pointer that is dead, or that lives
+  only in a WebAssembly local, which is not in linear memory;
+- anything at a pause that is not at a call: the bitmap in force is that of an
+  earlier call.
+
+`fw_wasm_debug` does not use it. Reading a slot also needs the stack pointer, a
+WebAssembly global of the instance, and reading it from the browser was not
+tried.
 
 ## Results of #142 (fw_cpu_profile)
 
