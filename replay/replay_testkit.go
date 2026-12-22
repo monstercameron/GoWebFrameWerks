@@ -26,8 +26,6 @@ type StepTrace struct {
 	DOMHash  string    `json:"domHash"`
 	// Expected is the step's recorded DOM hash, empty when the session has none.
 	Expected string `json:"expectedDOMHash,omitempty"`
-	// DurationMs is the wall time the step took, handler and flush included.
-	DurationMs int64 `json:"durationMs"`
 	// Diverged reports that the DOM hash differs from Expected.
 	Diverged bool `json:"diverged,omitempty"`
 	// Error is the step's error: a missing target, an unsupported kind or a
@@ -44,7 +42,10 @@ type ReplayResult struct {
 	FinalHTML    string
 	FinalDOMHash string
 	Trace        []StepTrace
-	Error        error
+	// StepDurations is the wall time of each step, handler and flush included,
+	// parallel to Trace. Timing varies between runs, so it is kept out of Trace.
+	StepDurations []time.Duration
+	Error         error
 	// Divergence is the first step whose DOM differs from its recorded hash.
 	Divergence *Divergence
 }
@@ -208,15 +209,14 @@ func (p *Player) Run(t testing.TB, s Session) ReplayResult {
 
 		html := dom.HTML()
 		tr := StepTrace{
-			Seq:        seq,
-			Kind:       step.Kind,
-			Selector:   step.Selector,
-			Target:     step.Target,
-			Value:      step.Value,
-			DOMHash:    HashDOM(html),
-			Expected:   step.Meta[MetaDOMHash],
-			DurationMs: time.Since(started).Milliseconds(),
-			html:       html,
+			Seq:      seq,
+			Kind:     step.Kind,
+			Selector: step.Selector,
+			Target:   step.Target,
+			Value:    step.Value,
+			DOMHash:  HashDOM(html),
+			Expected: step.Meta[MetaDOMHash],
+			html:     html,
 		}
 		if stepErr != nil {
 			tr.Error = stepErr.Error()
@@ -231,6 +231,7 @@ func (p *Player) Run(t testing.TB, s Session) ReplayResult {
 			}
 		}
 		res.Trace = append(res.Trace, tr)
+		res.StepDurations = append(res.StepDurations, time.Since(started))
 	}
 
 	env.Flush()

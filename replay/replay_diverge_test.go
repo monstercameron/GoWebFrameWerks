@@ -130,7 +130,7 @@ func TestStampedReplayMatchesEveryStepAndBrokenHandlerDiverges(t *testing.T) {
 		if tr.Expected == "" || tr.Expected != tr.DOMHash || tr.Diverged {
 			t.Fatalf("step %d: expected %q, got %q, diverged=%v", i+1, tr.Expected, tr.DOMHash, tr.Diverged)
 		}
-		if tr.DurationMs < 0 {
+		if again.StepDurations[i] < 0 {
 			t.Fatalf("step %d: negative duration", i+1)
 		}
 	}

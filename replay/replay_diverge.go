@@ -45,23 +45,43 @@ type Divergence struct {
 // Report is the JSON-friendly outcome of a replay, shared by the testkit runner
 // and the fw_replay_run and fw replay run commands.
 type Report struct {
-	OK           bool        `json:"ok"`
-	Steps        []StepTrace `json:"steps"`
-	FinalDOMHash string      `json:"finalDOMHash"`
-	Divergence   *Divergence `json:"divergence,omitempty"`
-	Error        string      `json:"error,omitempty"`
+	OK           bool         `json:"ok"`
+	Steps        []ReportStep `json:"steps"`
+	FinalDOMHash string       `json:"finalDOMHash"`
+	Divergence   *Divergence  `json:"divergence,omitempty"`
+	Error        string       `json:"error,omitempty"`
+}
+
+// ReportStep is a StepTrace with the wall time of its step. The trace itself is
+// deterministic; the duration is reported beside it.
+type ReportStep struct {
+	StepTrace
+	DurationMs int64 `json:"durationMs"`
+}
+
+// reportSteps pairs each trace step with its duration.
+func reportSteps(res ReplayResult) []ReportStep {
+	out := make([]ReportStep, 0, len(res.Trace))
+	for i, tr := range res.Trace {
+		rs := ReportStep{StepTrace: tr}
+		if i < len(res.StepDurations) {
+			rs.DurationMs = res.StepDurations[i].Milliseconds()
+		}
+		out = append(out, rs)
+	}
+	return out
 }
 
 // ReportOf converts a ReplayResult into a Report.
 func ReportOf(res ReplayResult) Report {
 	rep := Report{
 		OK:           res.Error == nil && res.Divergence == nil,
-		Steps:        res.Trace,
+		Steps:        reportSteps(res),
 		FinalDOMHash: res.FinalDOMHash,
 		Divergence:   res.Divergence,
 	}
 	if rep.Steps == nil {
-		rep.Steps = []StepTrace{}
+		rep.Steps = []ReportStep{}
 	}
 	if res.Error != nil {
 		rep.Error = res.Error.Error()
