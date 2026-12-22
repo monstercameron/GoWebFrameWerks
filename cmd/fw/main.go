@@ -401,6 +401,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		if !jsonOut {
 			fmt.Fprintf(stderr, "built %s (%d bytes raw)\n", res.WasmFile, res.RawBytes)
+			for _, note := range res.Notes {
+				fmt.Fprintln(stderr, note)
+			}
 		}
 		return emit(exitOK, res, res.Diagnostics, res.Warnings)
 
@@ -433,6 +436,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		if !jsonOut {
 			fmt.Fprintf(stderr, "release built: %s + %s\n", res.Wasm.WasmFile, res.ServerBin)
+			for _, note := range res.Wasm.Notes {
+				fmt.Fprintln(stderr, note)
+			}
 			fmt.Fprintf(stderr, "release output %s: %d files, %d bytes embedded in the server binary\n", report.Dir, report.Files, report.Bytes)
 		}
 		return emit(exitOK, struct {

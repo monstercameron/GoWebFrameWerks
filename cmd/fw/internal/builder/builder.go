@@ -64,6 +64,7 @@ type BuildResult struct {
 	SIMDBrotliBytes   int64             `json:"simdBrotliBytes,omitempty"`
 	SIMDGzipBytes     int64             `json:"simdGzipBytes,omitempty"`
 	Warnings          []string          `json:"warnings,omitempty"`
+	Notes             []string          `json:"notes,omitempty"`
 	Diagnostics       []diag.Diagnostic `json:"diagnostics,omitempty"`
 }
 
@@ -154,11 +155,13 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 
 	// Optional 2-pass wasm-opt -Oz pipeline.
 	simdEnabled := primaryOpts.SIMD || primaryOpts.Config.Build.SIMD
-	finalWasmBytes, symJSONBytes, optWarns, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, simdEnabled, rawWasmPath, outDir)
-	res.Warnings = append(res.Warnings, optWarns...)
+	opt, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, simdEnabled, rawWasmPath, outDir)
+	res.Warnings = append(res.Warnings, opt.Warnings...)
+	res.Notes = append(res.Notes, opt.Notes...)
 	if err != nil {
 		return res, err
 	}
+	finalWasmBytes, symJSONBytes := opt.Bytes, opt.Sym
 
 	sum := sha256.Sum256(finalWasmBytes)
 	buildHash := hex.EncodeToString(sum[:])[:12]
@@ -206,13 +209,14 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 			return res, err
 		}
 
-		finalSIMDBytes, _, simdOptWarns, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, true, rawSIMDPath, outDir)
-		res.Warnings = append(res.Warnings, simdOptWarns...)
+		simdOpt, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, true, rawSIMDPath, outDir)
+		res.Warnings = append(res.Warnings, simdOpt.Warnings...)
+		res.Notes = append(res.Notes, simdOpt.Notes...)
 		if err != nil {
 			return res, err
 		}
 
-		simdWasmBytes = finalSIMDBytes
+		simdWasmBytes = simdOpt.Bytes
 		simdName = fmt.Sprintf("app.%s.simd.wasm", buildHash)
 		simdPath := filepath.Join(outDir, simdName)
 		if err := os.WriteFile(simdPath, simdWasmBytes, 0o644); err != nil {
@@ -577,18 +581,25 @@ func ValidateTinyGoSchedulerNone(ctx context.Context, projectDir, clientPkg stri
 	return nil
 }
 
-func runWasmOptPipeline(ctx context.Context, mode string, simdEnabled bool, rawWasmPath, outDir string) ([]byte, []byte, []string, error) {
+// runWasmOptPipeline returns the Wasm to ship for rawWasmPath. With wasm-opt it
+// runs the -Oz pipeline and keeps the output only when it compresses smaller
+// than the raw module (see chooseWasm). Without wasm-opt, or with mode "off",
+// it ships the raw module.
+func runWasmOptPipeline(ctx context.Context, mode string, simdEnabled bool, rawWasmPath, outDir string) (wasmOptResult, error) {
 	if mode == "off" {
 		b, err := os.ReadFile(rawWasmPath)
-		return b, nil, nil, err
+		return wasmOptResult{Bytes: b}, err
 	}
 	wasmOptBin, err := exec.LookPath("wasm-opt")
 	if err != nil {
 		if mode == "on" {
-			return nil, nil, nil, errors.New("build.wasmOpt=\"on\" but wasm-opt was not found in PATH")
+			return wasmOptResult{}, errors.New("build.wasmOpt=\"on\" but wasm-opt was not found in PATH")
 		}
 		b, readErr := os.ReadFile(rawWasmPath)
-		return b, nil, []string{"wasm-opt not found in PATH; skipping Binaryen -Oz pass"}, readErr
+		return wasmOptResult{
+			Bytes:    b,
+			Warnings: []string{"wasm-opt not found in PATH; the Wasm is shipped without the optional Binaryen -Oz pass. The pass can shrink the raw module, but it does not always shrink the brotli download, so nothing is lost by skipping it"},
+		}, readErr
 	}
 
 	optDebugPath := filepath.Join(outDir, "app.opt.debug.wasm")
@@ -607,26 +618,30 @@ func runWasmOptPipeline(ctx context.Context, mode string, simdEnabled bool, rawW
 	// Pass 1: Optimize + emit exact post-opt symbolmap.
 	pass1 := exec.CommandContext(ctx, wasmOptBin, pass1Args...)
 	if out, err := pass1.CombinedOutput(); err != nil {
-		return nil, nil, nil, fmt.Errorf("wasm-opt pass 1 failed: %w: %s", err, strings.TrimSpace(string(out)))
+		return wasmOptResult{}, fmt.Errorf("wasm-opt pass 1 failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	if err := diag.BuildSymbolMapJSON(symPath, symJSONPath); err != nil {
-		return nil, nil, nil, err
+		return wasmOptResult{}, err
 	}
 	symJSONBytes, err := os.ReadFile(symJSONPath)
 	if err != nil {
-		return nil, nil, nil, err
+		return wasmOptResult{}, err
 	}
 
 	// Pass 2: Strip debug/producers only (preserves function indices).
 	pass2 := exec.CommandContext(ctx, wasmOptBin, pass2Args...)
 	if out, err := pass2.CombinedOutput(); err != nil {
-		return nil, nil, nil, fmt.Errorf("wasm-opt pass 2 failed: %w: %s", err, strings.TrimSpace(string(out)))
+		return wasmOptResult{}, fmt.Errorf("wasm-opt pass 2 failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	finalBytes, err := os.ReadFile(optFinalPath)
+	optimized, err := os.ReadFile(optFinalPath)
 	if err != nil {
-		return nil, nil, nil, err
+		return wasmOptResult{}, err
 	}
-	return finalBytes, symJSONBytes, nil, nil
+	raw, err := os.ReadFile(rawWasmPath)
+	if err != nil {
+		return wasmOptResult{}, err
+	}
+	return chooseWasm(raw, optimized, symJSONBytes)
 }
 
 func wasmOptArgs(simdEnabled bool, symPath, rawWasmPath, optDebugPath, optFinalPath string) (pass1Args, pass2Args []string) {

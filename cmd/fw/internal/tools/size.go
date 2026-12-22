@@ -164,7 +164,7 @@ func AnalyzeSizeWithOptions(ctx context.Context, projectDir string, cfg config.C
 			Severity: "error",
 			File:     displayWasmFile,
 			Message:  msg,
-			Hint:     "Trim heavy imports, enable wasm-opt, or adjust budgets.maxWasmRawBytes in fw.json.",
+			Hint:     "Trim heavy imports, or adjust budgets.maxWasmRawBytes in fw.json. wasm-opt shrinks the raw module, which does not always shrink the brotli download.",
 			Docs:     "docs/error-codes.md#fw-size-budget",
 		})
 	}
@@ -181,7 +181,7 @@ func AnalyzeSizeWithOptions(ctx context.Context, projectDir string, cfg config.C
 			Severity: "error",
 			File:     brFile,
 			Message:  msg,
-			Hint:     "Trim heavy imports, enable wasm-opt/brotli compression, or adjust budgets.maxWasmBrotliBytes in fw.json.",
+			Hint:     "Trim heavy imports, or adjust budgets.maxWasmBrotliBytes in fw.json. The release keeps whichever of the raw and wasm-opt builds is smaller after brotli.",
 			Docs:     "docs/error-codes.md#fw-size-budget",
 		})
 	}
@@ -319,7 +319,7 @@ func analyzeRouteBudgets(projectDir string, cfg config.Config, opts SizeOptions,
 					Severity: "error",
 					File:     diagFile,
 					Message:  msg,
-					Hint:     fmt.Sprintf("Trim heavy imports in route %q, enable wasm-opt/brotli precompression, or adjust budgets.routeBudgets[%q] in fw.json.", entry.Route, entry.Route),
+					Hint:     fmt.Sprintf("Trim heavy imports in route %q, or adjust budgets.routeBudgets[%q] in fw.json. The release keeps whichever of the raw and wasm-opt builds is smaller after brotli.", entry.Route, entry.Route),
 					Docs:     "docs/error-codes.md#fw-size-budget",
 				})
 			}

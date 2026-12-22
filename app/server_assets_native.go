@@ -37,6 +37,12 @@ func serveAssetWithFallback(w http.ResponseWriter, r *http.Request, primary fs.F
 		http.NotFound(w, r)
 		return
 	}
+	// Symbol and source maps stay on disk for fw symbolicate and the dev tools.
+	// They map the client's internals, so no URL serves them.
+	if isServedSymbolArtifact(cleaned) {
+		http.NotFound(w, r)
+		return
+	}
 	if serveAssetFromFS(w, r, primary, cleaned) {
 		return
 	}
@@ -44,6 +50,19 @@ func serveAssetWithFallback(w http.ResponseWriter, r *http.Request, primary fs.F
 		return
 	}
 	http.NotFound(w, r)
+}
+
+// isServedSymbolArtifact reports whether an asset name is a source map or a symbol
+// map, including its precompressed sidecars (.br, .gz, .zst).
+func isServedSymbolArtifact(rel string) bool {
+	lower := strings.ToLower(rel)
+	for _, ext := range []string{".br", ".gz", ".zst"} {
+		lower = strings.TrimSuffix(lower, ext)
+	}
+	return strings.HasSuffix(lower, ".map") ||
+		strings.HasSuffix(lower, ".sym") ||
+		strings.HasSuffix(lower, ".sym.json") ||
+		strings.HasSuffix(lower, ".debug.wasm")
 }
 
 func serveAssetFromAnyFS(w http.ResponseWriter, r *http.Request, fsysList []fs.FS, cleaned string) bool {

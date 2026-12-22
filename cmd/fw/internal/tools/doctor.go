@@ -29,6 +29,16 @@ type DoctorReport struct {
 	Fixes        []string    `json:"fixes,omitempty"`
 }
 
+// wasmOptStatus adds what a missing wasm-opt costs. It is optional: the release
+// build ships the raw module when it is absent, and with it the build keeps the
+// smaller of the two after brotli.
+func wasmOptStatus(st DepStatus) DepStatus {
+	if !st.Found {
+		st.Note = "optional; not found in PATH. The release build ships the raw Wasm without it, and with it keeps whichever build is smaller after brotli"
+	}
+	return st
+}
+
 // RunDoctor inspects required and optional toolchain dependencies.
 func RunDoctor(ctx context.Context) DoctorReport {
 	deps := []DepStatus{
@@ -36,7 +46,7 @@ func RunDoctor(ctx context.Context) DoctorReport {
 		checkWasmExec(ctx),
 		checkBinary(ctx, "node", false, "--version"),
 		checkBinary(ctx, "tinygo", false, "version"),
-		checkBinary(ctx, "wasm-opt", false, "--version"),
+		wasmOptStatus(checkBinary(ctx, "wasm-opt", false, "--version")),
 		checkChromium(ctx),
 		checkDlv(ctx),
 	}
