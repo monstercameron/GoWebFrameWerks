@@ -1191,11 +1191,6 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		if hasBoot && !versionSkew && len(boot.routeLoaders) > 0 {
 			if a.bootCodec != nil {
 				rc.SetCodec(a.bootCodec)
-			} else if devhook.Enabled {
-				a.bootCodecMsg.Do(func() {
-					emitIslandDevWarn(js.Global(), errcode.AppInvalidConfig,
-						"loader data present but WithBootCodec unset; loaders re-run on hydration")
-				})
 			}
 			rc.SetBootData(boot.routeLoaders)
 		}
