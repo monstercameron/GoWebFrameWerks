@@ -332,3 +332,40 @@ func TestEarlyHintsOffByDefault(t *testing.T) {
 		t.Errorf("without WithEarlyHints: 1xx %+v, Link %v", got, resp.Header.Values("Link"))
 	}
 }
+
+// TestInformationalPassesThroughWrappers checks that each response wrapper on
+// the document path forwards a 1xx without taking it as the final status, so the
+// 200 that follows is still the status the client sees and the wrapper records.
+func TestInformationalPassesThroughWrappers(t *testing.T) {
+	wrappers := map[string]func(w http.ResponseWriter) http.ResponseWriter{
+		"status recorder": func(w http.ResponseWriter) http.ResponseWriter {
+			return &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		},
+		"micro cache capture": func(w http.ResponseWriter) http.ResponseWriter {
+			return &microCacheCaptureWriter{w: w, maxBodyBytes: 1 << 20}
+		},
+		"route cache capture": func(w http.ResponseWriter) http.ResponseWriter {
+			return &routeCacheCaptureWriter{w: w, maxBodyBytes: 1 << 20}
+		},
+		"cache control": func(w http.ResponseWriter) http.ResponseWriter {
+			return &cacheControlWriter{ResponseWriter: w}
+		},
+		"trusted types": func(w http.ResponseWriter) http.ResponseWriter {
+			return &trustedTypesResponseWriter{ResponseWriter: w}
+		},
+		"rolling deploy fallback": func(w http.ResponseWriter) http.ResponseWriter {
+			return &assetFallbackWriter{ResponseWriter: w, header: http.Header{}}
+		},
+	}
+	for name, wrap := range wrappers {
+		t.Run(name, func(t *testing.T) {
+			rec := &statusTrace{header: http.Header{}}
+			w := wrap(rec)
+			w.WriteHeader(http.StatusEarlyHints)
+			w.WriteHeader(http.StatusOK)
+			if len(rec.codes) != 2 || rec.codes[0] != http.StatusEarlyHints || rec.codes[1] != http.StatusOK {
+				t.Errorf("codes reaching the client = %v, want [103 200]", rec.codes)
+			}
+		})
+	}
+}
