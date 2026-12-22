@@ -288,18 +288,31 @@ func addAuthenticator(ctx context.Context, mb *ManagedBrowser, req mcpserver.Web
 	if transport == "" {
 		transport = "internal"
 	}
-	if err := mb.page.WebAuthnEnable(ctx, false); err != nil {
-		return "", err
-	}
 	ctap2 := protocol == "ctap2"
-	id, err := mb.page.WebAuthnAddVirtualAuthenticator(ctx, cdp.VirtualAuthenticator{
+	opts := cdp.VirtualAuthenticator{
 		Protocol:                    protocol,
 		Transport:                   transport,
 		HasResidentKey:              ctap2,
 		HasUserVerification:         ctap2,
 		IsUserVerified:              ctap2 && (req.UserVerified == nil || *req.UserVerified),
 		AutomaticPresenceSimulation: true,
-	})
+	}
+	switch req.PRF {
+	case "", mcpserver.PRFNone:
+	case mcpserver.PRFSignIn, mcpserver.PRFCreate:
+		if !ctap2 {
+			return "", newBrowserError("FW-MCP-INVALID-PARAMS", "prf needs the ctap2 protocol", nil)
+		}
+		opts.CTAP2Version = "ctap2_1"
+		opts.HasPRF = req.PRF == mcpserver.PRFCreate
+		opts.HasHMACSecret = req.PRF == mcpserver.PRFSignIn
+	default:
+		return "", newBrowserError("FW-MCP-INVALID-PARAMS", "prf must be none, signin or create", nil)
+	}
+	if err := mb.page.WebAuthnEnable(ctx, false); err != nil {
+		return "", err
+	}
+	id, err := mb.page.WebAuthnAddVirtualAuthenticator(ctx, opts)
 	if err != nil {
 		return "", err
 	}

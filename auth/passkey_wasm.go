@@ -364,6 +364,11 @@ func CreatePasskey(ctx context.Context, opts PasskeyCreateOptions) (*PasskeyAtte
 		}
 	}
 
+	extensionsJS, err := prfExtensionToJS(objCtor, opts.PRF, nil)
+	if err != nil {
+		return nil, err
+	}
+
 	abortCtrl, abortSignal, hasAbort := newAbortController()
 
 	createOpts, err := jsCallRecover(func() js.Value {
@@ -413,6 +418,9 @@ func CreatePasskey(ctx context.Context, opts PasskeyCreateOptions) (*PasskeyAtte
 				sel.Set("userVerification", opts.UserVerification)
 			}
 			pk.Set("authenticatorSelection", sel)
+		}
+		if !extensionsJS.IsUndefined() {
+			pk.Set("extensions", extensionsJS)
 		}
 
 		root := objCtor.New()
@@ -484,12 +492,20 @@ func CreatePasskey(ctx context.Context, opts PasskeyCreateOptions) (*PasskeyAtte
 		return nil, ErrPasskeyInvalid
 	}
 
+	var prfEnabled bool
+	var prf *PasskeyPRF
+	if !extensionsJS.IsUndefined() {
+		prfEnabled, prf = readPRFOutputs(cred)
+	}
+
 	return &PasskeyAttestation{
 		ID:                idStr,
 		RawID:             rawID,
 		ClientDataJSON:    clientData,
 		AttestationObject: attObj,
 		Transports:        transports,
+		PRFEnabled:        prfEnabled,
+		PRF:               prf,
 	}, nil
 }
 
@@ -528,6 +544,11 @@ func RequestPasskey(ctx context.Context, opts PasskeyRequestOptions) (*PasskeyAs
 		}
 	}
 
+	extensionsJS, err := prfExtensionToJS(objCtor, opts.PRF, opts.PRFByCredential)
+	if err != nil {
+		return nil, err
+	}
+
 	abortCtrl, abortSignal, hasAbort := newAbortController()
 
 	getOpts, err := jsCallRecover(func() js.Value {
@@ -544,6 +565,9 @@ func RequestPasskey(ctx context.Context, opts PasskeyRequestOptions) (*PasskeyAs
 		}
 		if opts.UserVerification != "" {
 			pk.Set("userVerification", opts.UserVerification)
+		}
+		if !extensionsJS.IsUndefined() {
+			pk.Set("extensions", extensionsJS)
 		}
 
 		root := objCtor.New()
@@ -605,6 +629,11 @@ func RequestPasskey(ctx context.Context, opts PasskeyRequestOptions) (*PasskeyAs
 		return nil, ErrPasskeyInvalid
 	}
 
+	var prf *PasskeyPRF
+	if !extensionsJS.IsUndefined() {
+		_, prf = readPRFOutputs(cred)
+	}
+
 	return &PasskeyAssertion{
 		ID:                idStr,
 		RawID:             rawID,
@@ -612,5 +641,7 @@ func RequestPasskey(ctx context.Context, opts PasskeyRequestOptions) (*PasskeyAs
 		AuthenticatorData: authData,
 		Signature:         sig,
 		UserHandle:        userHandle,
+		PRFEnabled:        prf != nil,
+		PRF:               prf,
 	}, nil
 }

@@ -100,6 +100,7 @@ var wasmTestPackages = []string{
 	"./devtools",
 	"./router",
 	"./rpc/grpcws",
+	"./auth",
 	"./a11y",
 	"./anim",
 	"./virtual",

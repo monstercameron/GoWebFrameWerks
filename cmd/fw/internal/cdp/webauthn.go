@@ -10,6 +10,13 @@ type VirtualAuthenticator struct {
 	HasUserVerification         bool   `json:"hasUserVerification"`
 	IsUserVerified              bool   `json:"isUserVerified"`
 	AutomaticPresenceSimulation bool   `json:"automaticPresenceSimulation"`
+	// CTAP2Version is ctap2_0 (the browser's default) or ctap2_1.
+	CTAP2Version string `json:"ctap2Version,omitempty"`
+	// HasPRF adds the prf extension, with results at creation and at sign-in.
+	HasPRF bool `json:"hasPrf,omitempty"`
+	// HasHMACSecret adds the hmac-secret extension, which gives prf results
+	// at sign-in only.
+	HasHMACSecret bool `json:"hasHmacSecret,omitempty"`
 }
 
 // WebAuthnCredential is one credential a virtual authenticator holds.

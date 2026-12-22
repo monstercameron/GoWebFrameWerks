@@ -189,7 +189,7 @@ In managed browsers, Web Workers (including the `parallel` pool) and service wor
 | `fw_browser_open` with `sameContext` | Opens a second tab that shares cookies and storage, for cross-tab tests. Closing the first session closes its tabs. |
 | `fw_storage` | `list`, `get` or `clear` for `localStorage`, `sessionStorage`, `indexedDB`, `cacheStorage`, `cookies` and `serviceWorkers`. Values are redacted like `fw_network`; cookie values need `includeValues`. |
 | `fw_permissions` | Grants or denies `geolocation`, `notifications`, `camera`, `microphone`, `clipboard`, `midi` and `persistent-storage`, and emulates `geolocation` and `orientation`. `reset` undoes it. |
-| `fw_webauthn` | Adds a virtual passkey authenticator, lists its credentials without private keys, makes verification fail with `userVerified: false`, and removes it. Open the app on `http://localhost:<port>/`: passkeys refuse IP addresses. |
+| `fw_webauthn` | Adds a virtual passkey authenticator, lists its credentials without private keys, makes verification fail with `userVerified: false`, and removes it. `prf` on `add` picks when it answers the WebAuthn prf extension: `none` (default), `signin` (results only at sign-in) or `create` (also at creation). Open the app on `http://localhost:<port>/`: passkeys refuse IP addresses. |
 
 Everything these tools change ends with the session. Tabs a person opened fail with `FW-BROWSER-NOT-MANAGED`. `fw_stack`, `fw_breaks` and `fw_probes` still cover the page only, not workers.
 

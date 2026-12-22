@@ -62,6 +62,11 @@ type PasskeyCreateOptions struct {
 	ExcludeCredentials []PasskeyDescriptor `json:"excludeCredentials,omitempty"`
 	ResidentKey        string              `json:"residentKey,omitempty"`
 	UserVerification   string              `json:"userVerification,omitempty"`
+
+	// PRF asks for the WebAuthn prf extension. Set First to ask for a result
+	// at once, or leave PRF empty (&PasskeyPRF{}) to learn only whether the
+	// new passkey has a PRF. Many authenticators give results only at sign-in.
+	PRF *PasskeyPRF `json:"prf,omitempty"`
 }
 
 // PasskeyRequestOptions configures a WebAuthn authentication ceremony
@@ -72,6 +77,14 @@ type PasskeyRequestOptions struct {
 	TimeoutMS        int                 `json:"timeout,omitempty"`
 	AllowCredentials []PasskeyDescriptor `json:"allowCredentials,omitempty"`
 	UserVerification string              `json:"userVerification,omitempty"`
+
+	// PRF is the WebAuthn prf input for any passkey that has no entry in
+	// PRFByCredential. First is required. WebAuthn verifies the user for a
+	// PRF, even if UserVerification is "discouraged".
+	PRF *PasskeyPRF `json:"prf,omitempty"`
+	// PRFByCredential holds inputs for single passkeys. Each key is the
+	// EncodeBase64URL form of an ID in AllowCredentials.
+	PRFByCredential map[string]PasskeyPRF `json:"prfByCredential,omitempty"`
 }
 
 // PasskeyAttestation holds the browser response from a WebAuthn registration ceremony.
@@ -81,6 +94,14 @@ type PasskeyAttestation struct {
 	ClientDataJSON    []byte   `json:"clientDataJSON"`
 	AttestationObject []byte   `json:"attestationObject"`
 	Transports        []string `json:"transports,omitempty"`
+
+	// PRFEnabled reports that the new passkey has a PRF. It is false when
+	// PasskeyCreateOptions.PRF was nil. The authenticator does not sign it.
+	PRFEnabled bool `json:"prfEnabled,omitempty"`
+	// PRF holds the PRF results. It is nil when the authenticator gave none.
+	// If PRFEnabled is true, RequestPasskey can still get them. The results
+	// are key material, so they are never part of the JSON form.
+	PRF *PasskeyPRF `json:"-"`
 }
 
 // PasskeyAssertion holds the browser response from a WebAuthn authentication ceremony.
@@ -91,6 +112,13 @@ type PasskeyAssertion struct {
 	AuthenticatorData []byte `json:"authenticatorData"`
 	Signature         []byte `json:"signature"`
 	UserHandle        []byte `json:"userHandle,omitempty"`
+
+	// PRFEnabled reports that the passkey gave a PRF result. WebAuthn has no
+	// separate answer at sign-in, so it is true exactly when PRF is not nil.
+	PRFEnabled bool `json:"prfEnabled,omitempty"`
+	// PRF holds the PRF results, or nil when the passkey has no PRF. The
+	// results are key material, so they are never part of the JSON form.
+	PRF *PasskeyPRF `json:"-"`
 }
 
 // EncodeBase64URL encodes b using unpadded base64url (RFC 4648 §5), the wire
@@ -132,6 +160,9 @@ func ValidatePasskeyCreateOptions(opts PasskeyCreateOptions) error {
 	if !isValidWebAuthnRequirement(opts.UserVerification) {
 		return ErrPasskeyInvalid
 	}
+	if opts.PRF != nil && len(opts.PRF.First) == 0 && len(opts.PRF.Second) > 0 {
+		return ErrPasskeyInvalid
+	}
 	return validatePasskeyDescriptors(opts.ExcludeCredentials)
 }
 
@@ -146,6 +177,14 @@ func ValidatePasskeyRequestOptions(opts PasskeyRequestOptions) error {
 	}
 	if !isValidWebAuthnRequirement(opts.UserVerification) {
 		return ErrPasskeyInvalid
+	}
+	if opts.PRF != nil {
+		if err := validatePasskeyPRF(*opts.PRF); err != nil {
+			return err
+		}
+	}
+	if err := validatePasskeyPRFByCredential(opts.PRFByCredential, opts.AllowCredentials); err != nil {
+		return err
 	}
 	return validatePasskeyDescriptors(opts.AllowCredentials)
 }

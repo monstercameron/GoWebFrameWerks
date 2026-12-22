@@ -836,4 +836,122 @@ Defaults and limits:
 
 ---
 
+## Recipe 13: Unlock Encrypted Data with a Passkey (`auth.PasskeyPRF`)
+
+A passkey signature proves who someone is, but it is not a key. The WebAuthn `prf` extension gives a secret that only this passkey can compute. Use it to wrap the key that encrypts the data on the device. No server is needed.
+
+```go
+package example
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+
+	"github.com/monstercameron/GoWebFrameWerks/auth"
+)
+
+var errNoPRF = errors.New("this passkey cannot unlock data; keep the passcode")
+
+// lock is what the app stores next to the encrypted data. Nothing in it is secret.
+type lock struct {
+	CredentialID []byte
+	Salt         []byte
+	Wrapped      []byte
+}
+
+// addPasskey makes a passkey and wraps dataKey with it.
+func addPasskey(ctx context.Context, user auth.PasskeyUser, dataKey []byte) (*lock, error) {
+	salt, challenge := make([]byte, 32), make([]byte, 32)
+	_, _ = rand.Read(salt) // crypto/rand.Read never returns an error
+	_, _ = rand.Read(challenge)
+	made, err := auth.CreatePasskey(ctx, auth.PasskeyCreateOptions{
+		RP:               auth.PasskeyRP{Name: "Notes"},
+		User:             user,
+		Challenge:        challenge,
+		ResidentKey:      "required",
+		UserVerification: "required",
+		PRF:              &auth.PasskeyPRF{First: salt},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !made.PRFEnabled {
+		return nil, errNoPRF
+	}
+	l := &lock{CredentialID: made.RawID, Salt: salt}
+	prf := made.PRF
+	if prf == nil {
+		// Many authenticators answer only at sign-in, so ask once more.
+		if prf, err = l.ask(ctx); err != nil {
+			return nil, err
+		}
+	}
+	gcm, err := wrapper(prf)
+	if err != nil {
+		return nil, err
+	}
+	l.Wrapped = gcm.Seal(nil, nil, dataKey, nil)
+	return l, nil
+}
+
+// unlock returns the data key after a fingerprint, face or PIN check.
+func (l *lock) unlock(ctx context.Context) ([]byte, error) {
+	prf, err := l.ask(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := wrapper(prf)
+	if err != nil {
+		return nil, err
+	}
+	return gcm.Open(nil, nil, l.Wrapped, nil)
+}
+
+func (l *lock) ask(ctx context.Context) (*auth.PasskeyPRF, error) {
+	challenge := make([]byte, 32)
+	_, _ = rand.Read(challenge)
+	got, err := auth.RequestPasskey(ctx, auth.PasskeyRequestOptions{
+		Challenge:        challenge,
+		AllowCredentials: []auth.PasskeyDescriptor{{ID: l.CredentialID}},
+		UserVerification: "required",
+		PRF:              &auth.PasskeyPRF{First: l.Salt},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if got.PRF == nil {
+		return nil, errNoPRF
+	}
+	return got.PRF, nil
+}
+
+// wrapper derives the wrapping key. The nonce is random and part of the output.
+func wrapper(prf *auth.PasskeyPRF) (cipher.AEAD, error) {
+	key, err := hkdf.Key(sha256.New, prf.First, nil, "notes data key v1", 32)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+```
+
+- `PRFEnabled` and `PRF` are separate. After creation there are three cases: no PRF at all (`false`, `nil`), a PRF that answers only at sign-in (`true`, `nil`), and a result at once (`true`, not `nil`).
+- **`PRF` results are key material.** Never log them, store them or send them to a server. The JSON of `PasskeyAttestation` and `PasskeyAssertion` leaves them out, encoding a result on its own is an error, and printing one shows `[redacted]`. Bytes that you copy out of `First` or `Second` have none of that protection.
+- Do not post the browser's own `credential.toJSON()` to a server: that form includes the results.
+- The salt is not secret, but without it the data stays locked. Keep it with the data. `Second` takes a second salt in the same sign-in, for changing to a new key.
+- With several passkeys that have different salts, set `PRFByCredential` with `auth.EncodeBase64URL(id)` as the key, and list the same IDs in `AllowCredentials`.
+- Keep another way in, such as the passcode. A deleted passkey takes its PRF with it.
+- To test all three cases without hardware, use `fw_webauthn` with `prf` set to `none`, `signin` or `create`.
+
+---
+
 **Previous:** [&larr; 15 — Component Patterns &amp; Architecture](15-component-patterns.md) &middot; **Next:** [17 — Production Deployment Guide &rarr;](17-deployment-guide.md) &middot; **Up:** [Documentation Index](README.md)

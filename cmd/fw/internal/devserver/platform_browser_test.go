@@ -481,6 +481,37 @@ func TestPlatformToolsInBrowser(t *testing.T) {
 		}
 	})
 
+	// The three kinds of authenticator of issue #222.
+	t.Run("passkey prf", func(t *testing.T) {
+		for _, tc := range []struct{ prf, want string }{
+			{"", `{"enabled":false,"created":false,"signedIn":false,"sameAsCreated":false,"stable":false,"saltMatters":false,"byCredential":false,"unasked":false,"leaked":false}`},
+			{mcpserver.PRFSignIn, `{"enabled":true,"created":false,"signedIn":true,"sameAsCreated":false,"stable":true,"saltMatters":true,"byCredential":true,"unasked":false,"leaked":false}`},
+			{mcpserver.PRFCreate, `{"enabled":true,"created":true,"signedIn":true,"sameAsCreated":true,"stable":true,"saltMatters":true,"byCredential":true,"unasked":false,"leaked":false}`},
+		} {
+			t.Run("authenticator "+tc.prf, func(t *testing.T) {
+				p.t = t
+				added, err := p.hub.WebAuthn(ctx, sid, mcpserver.WebAuthnRequest{Op: "add", PRF: tc.prf})
+				if err != nil {
+					t.Fatalf("fw_webauthn add: %v", err)
+				}
+				if got := p.eval(sid, "fx.passkeyPRF().then((s) => s.replaceAll('\"', ''))"); got != strings.ReplaceAll(tc.want, `"`, "") {
+					t.Errorf("got  %s\nwant %s", got, tc.want)
+				}
+				if _, err := p.hub.WebAuthn(ctx, sid, mcpserver.WebAuthnRequest{Op: "remove", AuthenticatorID: added.AuthenticatorID}); err != nil {
+					t.Fatalf("fw_webauthn remove: %v", err)
+				}
+			})
+		}
+		for _, req := range []mcpserver.WebAuthnRequest{
+			{Op: "add", PRF: "always"},
+			{Op: "add", PRF: mcpserver.PRFSignIn, Protocol: "u2f"},
+		} {
+			if res, err := p.hub.WebAuthn(ctx, sid, req); err == nil || len(res.Authenticators) != 0 {
+				t.Errorf("fw_webauthn %+v: got %+v, %v; want an error", req, res, err)
+			}
+		}
+	})
+
 	p.t = t
 	// Closing the first session takes its tabs and the profile with it, and a
 	// manual tab has no protocol connection.
