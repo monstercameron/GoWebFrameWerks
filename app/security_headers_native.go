@@ -16,8 +16,10 @@ import (
 // no common app uses. It deliberately leaves geolocation, camera, microphone,
 // sensors, fullscreen, clipboard, notifications and payment alone, because
 // web/device, web/media, web/push and web/graphics ask for them at runtime and
-// a header default would silently break them.
-const defaultPermissionsPolicy = "browsing-topics=(), bluetooth=(), hid=(), midi=(), serial=(), usb=(), xr-spatial-tracking=()"
+// a header default would silently break them. browsing-topics and bluetooth are
+// also left out: Chrome 159 does not recognize them and logs "Unrecognized
+// feature" on every page, which fails the clean-console check.
+const defaultPermissionsPolicy = "hid=(), midi=(), serial=(), usb=(), xr-spatial-tracking=()"
 
 // defaultHSTSMaxAge is one year, the minimum the HSTS preload list accepts. It
 // is sent only over HTTPS, and without includeSubDomains or preload.
@@ -66,8 +68,8 @@ func defaultSecurityHeaders() securityHeaders {
 }
 
 // WithPermissionsPolicy sets the Permissions-Policy header on SSR pages. The
-// default turns off browsing-topics, bluetooth, hid, midi, serial, usb and
-// xr-spatial-tracking. Pass "" to omit the header. An invalid value panics with
+// default turns off hid, midi, serial, usb and xr-spatial-tracking. It leaves out
+// browsing-topics and bluetooth, which Chrome 159 reports as unrecognized. Pass "" to omit the header. An invalid value panics with
 // FW-APP-INVALID-CONFIG when the option is applied.
 func WithPermissionsPolicy(policy string) HandlerOption {
 	checkHeaderValue("Permissions-Policy", policy)

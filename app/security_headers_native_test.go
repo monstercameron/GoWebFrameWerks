@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -245,5 +246,21 @@ func TestSecurityHeadersHSTSSkipsLoopbackAndIPHosts(t *testing.T) {
 				t.Errorf("host %q: HSTS = %q, want present=%v", tc.host, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestSecurityHeadersDefaultPermissionsPolicyNamesOnlyKnownFeatures pins the
+// default list. Chrome 159 logs "Unrecognized feature" for browsing-topics and
+// bluetooth, which broke the clean-console contract of the agent bridge, so
+// neither may come back without a browser check.
+func TestSecurityHeadersDefaultPermissionsPolicyNamesOnlyKnownFeatures(t *testing.T) {
+	const want = "hid=(), midi=(), serial=(), usb=(), xr-spatial-tracking=()"
+	if defaultPermissionsPolicy != want {
+		t.Fatalf("default Permissions-Policy = %q, want %q", defaultPermissionsPolicy, want)
+	}
+	for _, unknown := range []string{"browsing-topics", "bluetooth"} {
+		if strings.Contains(defaultPermissionsPolicy, unknown) {
+			t.Errorf("default Permissions-Policy names %q, which Chrome 159 reports as unrecognized", unknown)
+		}
 	}
 }

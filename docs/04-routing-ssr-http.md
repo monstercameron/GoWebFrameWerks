@@ -247,7 +247,7 @@ handler := a.Handler(
 |---|---|---|---|
 | `X-Content-Type-Options` | `nosniff` | Stops MIME sniffing | none |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | Keeps paths out of cross-site referrers | none |
-| `Permissions-Policy` | `browsing-topics=(), bluetooth=(), hid=(), midi=(), serial=(), usb=(), xr-spatial-tracking=()` | No `web/*` package and no common app uses these features. Geolocation, camera, microphone, sensors, fullscreen, clipboard, notifications and payment are left enabled, because `web/device`, `web/media`, `web/push` and `web/graphics` ask for them | `app.WithPermissionsPolicy` |
+| `Permissions-Policy` | `hid=(), midi=(), serial=(), usb=(), xr-spatial-tracking=()` | No `web/*` package and no common app uses these features. `browsing-topics` and `bluetooth` are left out on purpose: Chrome 159 does not recognize them and logs `Unrecognized feature` on every page, so they would break a clean console. Geolocation, camera, microphone, sensors, fullscreen, clipboard, notifications and payment are left enabled, because `web/device`, `web/media`, `web/push` and `web/graphics` ask for them | `app.WithPermissionsPolicy` | Geolocation, camera, microphone, sensors, fullscreen, clipboard, notifications and payment are left enabled, because `web/device`, `web/media`, `web/push` and `web/graphics` ask for them | `app.WithPermissionsPolicy` |
 | `Cross-Origin-Resource-Policy` | `same-origin` on the HTML page | Stops another site from loading the page as a no-cors subresource. Browsers do not apply CORP to iframe navigations, so embedding still works. Public files from `WithPublicFiles` are not sent CORP, so other origins can keep using them | `app.WithCrossOriginResourcePolicy` |
 | `Cross-Origin-Opener-Policy` | Not sent, unless cross-origin isolation is on (then `same-origin`, which browsers require) | `same-origin` cuts the `window.opener` link that OAuth and payment popups use to return a result. Choose `same-origin-allow-popups` to keep that link | `app.WithCrossOriginOpenerPolicy` |
 | `Content-Language` | The locale the render negotiated, sent only when `app.WithI18n` is configured | Without i18n the app has no way to know the language of its content, so the header is left out. The value is the same locale the `html lang` attribute uses | `app.WithContentLanguage(false)` |
@@ -257,7 +257,7 @@ handler := a.Handler(
 handler := a.Handler(
 	app.WithCrossOriginOpenerPolicy("same-origin-allow-popups"), // OAuth and payment popups keep their opener
 	app.WithHSTS(2*time.Hour, false, false),
-	app.WithPermissionsPolicy("camera=(), geolocation=(self), browsing-topics=(), usb=(), serial=(), hid=(), bluetooth=(), midi=(), xr-spatial-tracking=()"),
+	app.WithPermissionsPolicy("camera=(), geolocation=(self), usb=(), serial=(), hid=(), midi=(), xr-spatial-tracking=()"),
 	app.WithContentLanguage(true),
 )
 ```
