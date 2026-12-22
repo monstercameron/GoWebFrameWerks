@@ -217,6 +217,49 @@ func virtualRows(ctx context.Context, list *rx.KeyedList[int, string]) h.Node {
 }
 ```
 
+#### Rows whose height is only known once drawn (`Measure`)
+
+Chat messages, comments, wrapped log lines and cards with pictures have no height until the browser lays them out. Set `Measure`, and `ItemHeight` or `ItemHeightFn` becomes the first guess:
+
+```go
+package example
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/virtual"
+)
+
+func chat(ctx context.Context, messages *rx.KeyedList[int, string]) h.Node {
+	ctrl := virtual.NewScrollController()
+	list := virtual.List(ctx, messages, virtual.Options{
+		Measure:    true,
+		StickToEnd: true,
+		ItemHeight: 72, // the first guess
+		Height:     css.Vh(80),
+		Controller: ctrl,
+	}, func(_ context.Context, text rx.Read[string], _ rx.Read[int]) h.Node {
+		return h.P(h.Text(text.Get))
+	})
+	ctrl.ScrollToEnd() // open at the latest message
+	return list
+}
+```
+
+- Rows are in normal flow, so a wrong guess never makes two rows overlap. Each row is wrapped in a `div`, and margins inside it count as height.
+- The rows the reader sees stay in place when rows above them turn out taller or shorter, when the width changes, and when items are added, removed or moved. The correction is made before the browser paints.
+- A row keeps its first guess until it is measured, and its last height after it leaves the window.
+- `StickToEnd` stays at the end while content is added or grows there, and stops when the reader scrolls up. A list that is empty or fits its container is at its end. A longer one starts at the top, so call `Controller.ScrollToEnd()` to open it at the end.
+- `Controller.ScrollToIndex` keeps its row at the top while the rows around it are measured.
+- The row with the focus stays drawn when it is scrolled out of view, and so do drawn rows with selected text.
+- The server renders the first rows with the guessed heights. Hydration keeps them, and keeps the place of a reader who scrolled before the client ran.
+- Static content of your own above the rows belongs outside the container: the list takes scroll offset 0 as the top of row 0.
+
+`web/observers.ObserveResizeGroup` is the observer behind it: it watches many elements with one `ResizeObserver` and reports all changes of a frame together.
+
 See [examples/07-animations-flip-virtual/ui.go](../examples/07-animations-flip-virtual/ui.go) for a complete showcase of `SpringSignal`, `Presence`, `ForFLIP`, and a 10,000-row `virtual.List`.
 
 ---

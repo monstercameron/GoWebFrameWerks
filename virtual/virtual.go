@@ -40,11 +40,17 @@ var (
 )
 
 // ScrollController provides programmatic scrolling (ScrollToIndex, ScrollToTop,
-// ScrollToOffset) for a virtual.List instance.
+// ScrollToEnd, ScrollToOffset) for a virtual.List instance.
 type ScrollController struct {
-	mu       sync.Mutex
-	scrollFn func(offset float64)
-	indexFn  func(index int) float64
+	mu      sync.Mutex
+	targets scrollTargets
+}
+
+// scrollTargets holds the scroll functions of one list.
+type scrollTargets struct {
+	offset func(px float64)
+	row    func(index int)
+	end    func()
 }
 
 // NewScrollController creates an unbound ScrollController to pass in Options.Controller.
@@ -52,24 +58,40 @@ func NewScrollController() *ScrollController {
 	return &ScrollController{}
 }
 
-func (c *ScrollController) bind(scrollFn func(float64), indexFn func(int) float64) {
+func (c *ScrollController) bind(targets scrollTargets) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
-	c.scrollFn = scrollFn
-	c.indexFn = indexFn
+	c.targets = targets
 	c.mu.Unlock()
 }
 
 func (c *ScrollController) unbind() {
+	c.bind(scrollTargets{})
+}
+
+func (c *ScrollController) bound() scrollTargets {
+	if c == nil {
+		return scrollTargets{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.targets
+}
+
+// bindController binds c until the Owner of ctx is disposed.
+func bindController(ctx context.Context, c *ScrollController, targets scrollTargets) {
 	if c == nil {
 		return
 	}
-	c.mu.Lock()
-	c.scrollFn = nil
-	c.indexFn = nil
-	c.mu.Unlock()
+	c.bind(targets)
+	if ctx == nil {
+		return
+	}
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+		o.OnCleanup(c.unbind)
+	}
 }
 
 // ScrollToOffset scrolls the bound virtual.List to the given pixel offset.
@@ -80,10 +102,7 @@ func (c *ScrollController) ScrollToOffset(px float64) {
 	if px < 0 || math.IsNaN(px) || math.IsInf(px, 0) {
 		px = 0
 	}
-	c.mu.Lock()
-	fn := c.scrollFn
-	c.mu.Unlock()
-	if fn != nil {
+	if fn := c.bound().offset; fn != nil {
 		fn(px)
 	}
 }
@@ -93,8 +112,17 @@ func (c *ScrollController) ScrollToTop() {
 	c.ScrollToOffset(0)
 }
 
+// ScrollToEnd scrolls the bound virtual.List to its last row. With
+// Options.Measure it stays at the end while the rows there are measured.
+func (c *ScrollController) ScrollToEnd() {
+	if fn := c.bound().end; fn != nil {
+		fn()
+	}
+}
+
 // ScrollToIndex scrolls the bound virtual.List so row index appears at the top
-// of the viewport. Works for both fixed-height and variable-height lists.
+// of the viewport. Works for both fixed-height and variable-height lists. With
+// Options.Measure the row stays at the top while the rows around it are measured.
 func (c *ScrollController) ScrollToIndex(index int) {
 	if c == nil {
 		return
@@ -102,14 +130,9 @@ func (c *ScrollController) ScrollToIndex(index int) {
 	if index < 0 {
 		index = 0
 	}
-	c.mu.Lock()
-	idxFn := c.indexFn
-	scrollFn := c.scrollFn
-	c.mu.Unlock()
-	if idxFn == nil || scrollFn == nil {
-		return
+	if fn := c.bound().row; fn != nil {
+		fn(index)
 	}
-	scrollFn(idxFn(index))
 }
 
 // Options configures windowed list virtualization in List.
@@ -147,6 +170,21 @@ type Options struct {
 	// ref to a testkit or observer can target the container it resizes. When
 	// nil, List uses an internal ref.
 	ContainerRef *h.ElRef
+	// Measure is for rows whose height is only known once they are drawn, such
+	// as chat messages or cards with pictures. ItemHeightFn and ItemHeight are
+	// then only the first guess for a row. The list measures every row it draws
+	// and corrects the scroll offset before the browser paints, so the rows the
+	// reader sees stay in place when rows above them turn out taller or shorter,
+	// or are added or removed. The row with the focus and rows with selected text
+	// stay drawn when they are scrolled out of view. Each row is wrapped in a div.
+	Measure bool
+	// StickToEnd keeps a list with Measure at its end while content is added or
+	// grows there, for chats and logs. It stops when the reader scrolls up and
+	// starts again when they are back at the end. A list that is empty or fits
+	// its container is at its end. A longer one starts at the top: call
+	// Controller.ScrollToEnd to open it at the end. It has no effect without
+	// Measure.
+	StickToEnd bool
 }
 
 // Range describes the half-open visible slice [Start:End] and pixel offsets
@@ -314,6 +352,19 @@ func buildVariableOffsets(n int, fallback float64, fn func(index int) float64) [
 	return offsets
 }
 
+// initialViewport returns the viewport height to assume before the container is
+// measured.
+func initialViewport(opts Options) float64 {
+	px := opts.ViewportHeight
+	if px < 0 || math.IsNaN(px) || math.IsInf(px, 0) {
+		px = 0
+	}
+	if px == 0 && opts.Height != "" {
+		px = parsePxLength(string(opts.Height))
+	}
+	return px
+}
+
 type listState struct {
 	scrollTop      *rx.Signal[float64]
 	viewportHeight *rx.Signal[float64]
@@ -328,17 +379,10 @@ func newListState[K comparable, T any](ctx context.Context, list *rx.KeyedList[K
 	if overscan <= 0 {
 		overscan = defaultOverscan
 	}
-	initVH := opts.ViewportHeight
-	if initVH < 0 || math.IsNaN(initVH) || math.IsInf(initVH, 0) {
-		initVH = 0
-	}
-	if initVH == 0 && opts.Height != "" {
-		initVH = parsePxLength(string(opts.Height))
-	}
 
 	st := &listState{
 		scrollTop:      rx.New(0.0),
-		viewportHeight: rx.New(initVH),
+		viewportHeight: rx.New(initialViewport(opts)),
 		itemHeight:     opts.ItemHeight,
 		overscan:       overscan,
 	}
@@ -446,7 +490,8 @@ func newListState[K comparable, T any](ctx context.Context, list *rx.KeyedList[K
 // List renders only the visible window [Start:End] (plus overscan) of list
 // inside a scrollable container, tracking container resize via
 // web/observers.ObserveResize and updating layout offsets via strict-CSP-safe
-// css.BindPx custom properties.
+// css.BindPx custom properties. With Options.Measure the rows are in normal flow
+// and their heights are measured as they are drawn.
 func List[K comparable, T any](
 	ctx context.Context,
 	list *rx.KeyedList[K, T],
@@ -457,28 +502,29 @@ func List[K comparable, T any](
 		return h.None()
 	}
 
-	st := newListState(ctx, list, opts)
 	containerRef := opts.ContainerRef
 	if containerRef == nil {
 		containerRef = new(h.ElRef)
 	}
-	if opts.Controller != nil {
-		opts.Controller.bind(func(px float64) {
-			if px < 0 || math.IsNaN(px) || math.IsInf(px, 0) {
-				px = 0
-			}
-			st.scrollTop.Set(px)
-			writeScrollTop(containerRef, px)
-		}, st.offsetForIndex)
-		if ctx != nil {
-			if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
-				ctrl := opts.Controller
-				o.OnCleanup(func() {
-					ctrl.unbind()
-				})
-			}
-		}
+	if opts.Measure {
+		return measuredList(ctx, list, opts, containerRef, render)
 	}
+	st := newListState(ctx, list, opts)
+	scrollTo := func(px float64) {
+		if px < 0 || math.IsNaN(px) || math.IsInf(px, 0) {
+			px = 0
+		}
+		st.scrollTop.Set(px)
+		writeScrollTop(containerRef, px)
+	}
+	bindController(ctx, opts.Controller, scrollTargets{
+		offset: scrollTo,
+		row:    func(index int) { scrollTo(st.offsetForIndex(index)) },
+		end: func() {
+			total := st.rangeAt(rx.Untracked()).TotalHeight
+			scrollTo(math.Max(0, total-st.viewportHeight.Peek()))
+		},
+	})
 
 	totalHeight := func(t *rx.Track) float64 {
 		return st.rangeAt(t).TotalHeight

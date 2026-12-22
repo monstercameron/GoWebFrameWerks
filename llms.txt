@@ -21,7 +21,7 @@ Start here for everyday web apps (full copy-paste guide: [docs/AVERAGE_APP.md](.
 | **App State & DI** | `app.WithProvideFactory(key, func(ctx) *AppState)` + `rx.MustUse(ctx, key)` |
 | **Typed Forms & Validation** | `validate.NewTypedForm` + `validate.RegisterField` + `h.BindField` + `h.FieldError` + `form.Submit` |
 | **Fetching & Mutations** | `rpc.ProvideQueryCache` + `rpc.UseQuery` + `rpc.UseMutation` (`WithInvalidates`, `WithOptimistic`) |
-| **Conditions & Lists** | `h.If`; `h.ForEach` (keyed) / `h.ForValues` (plain slice); `rx.NewDerivedListWithState`; `virtual.List` (`Height: css.Px(...)`, 1,000+ rows); `column.NewTable` (100k–1M tabular rows) |
+| **Conditions & Lists** | `h.If`; `h.ForEach` (keyed) / `h.ForValues` (plain slice); `rx.NewDerivedListWithState`; `virtual.List` (`Height: css.Px(...)`, 1,000+ rows; `Measure: true` when row heights are only known once drawn, `StickToEnd` for chats and logs); `column.NewTable` (100k–1M tabular rows) |
 | **Reactive Text & Projections** | `h.Text(fn)`, `h.Text(sig.Get)`, `h.Text(rx.View(item.Get, get))` (Go 1.27 generic methods under `-tags fwexp`) |
 | **Overlays (Dialogs, Menus, Selects)** | `a11y.NewDialog` + `dlg.Panel(...)`, `a11y.NewMenu` + `menu.Panel(...)` / `a11y.MenuButton`, `a11y.NewCombobox` + `cb.Panel(...)` / `a11y.Select` (`PanelAttrs`) |
 | **Undo / Redo** | `rx.NewCommandHistory(ctx)` (default 1,000 entries, `WithMaxHistory(0)` unlimited, `Batch(label, fn)`, `CanUndo(t)`/`CanRedo(t)`) |
