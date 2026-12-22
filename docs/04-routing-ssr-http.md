@@ -196,6 +196,33 @@ func main() {
 }
 ```
 
+### Security Response Headers on SSR Pages
+
+`a.Handler` sends these headers on every SSR page. Each one can be changed or switched off with an option in `app` (`app/security_headers_native.go`). An empty string omits a header.
+
+| Header | Default | Why this default | Option |
+|---|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | Stops MIME sniffing | none |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | Keeps paths out of cross-site referrers | none |
+| `Permissions-Policy` | `browsing-topics=(), bluetooth=(), hid=(), midi=(), serial=(), usb=(), xr-spatial-tracking=()` | No `web/*` package and no common app uses these features. Geolocation, camera, microphone, sensors, fullscreen, clipboard, notifications and payment are left enabled, because `web/device`, `web/media`, `web/push` and `web/graphics` ask for them | `app.WithPermissionsPolicy` |
+| `Cross-Origin-Resource-Policy` | `same-origin` on the HTML page | Stops another site from loading the page as a no-cors subresource. Browsers do not apply CORP to iframe navigations, so embedding still works. Public files from `WithPublicFiles` are not sent CORP, so other origins can keep using them | `app.WithCrossOriginResourcePolicy` |
+| `Cross-Origin-Opener-Policy` | Not sent, unless cross-origin isolation is on (then `same-origin`, which browsers require) | `same-origin` cuts the `window.opener` link that OAuth and payment popups use to return a result. Choose `same-origin-allow-popups` to keep that link | `app.WithCrossOriginOpenerPolicy` |
+| `Content-Language` | The locale the render negotiated, sent only when `app.WithI18n` is configured | Without i18n the app has no way to know the language of its content, so the header is left out. The value is the same locale the `html lang` attribute uses | `app.WithContentLanguage(false)` |
+| `Strict-Transport-Security` | `max-age=31536000`, without `includeSubDomains` or `preload` | One year is the minimum for the preload list. Both flags are left off because browsers keep them until `max-age` runs out, and preload needs a removal request, so they are hard to undo. The header is sent only over TLS: `r.TLS`, or an `https` scheme that `app.ResolvePeer` validated from a trusted proxy. A raw `X-Forwarded-Proto` is never used | `app.WithHSTS(maxAge, includeSubDomains, preload)`. A negative `maxAge` omits it. `maxAge` of `0` sends `max-age=0`, which clears a policy that browsers stored |
+
+```go
+handler := a.Handler(
+	app.WithCrossOriginOpenerPolicy("same-origin-allow-popups"), // OAuth and payment popups keep their opener
+	app.WithHSTS(2*time.Hour, false, false),
+	app.WithPermissionsPolicy("camera=(), geolocation=(self), browsing-topics=(), usb=(), serial=(), hid=(), bluetooth=(), midi=(), xr-spatial-tracking=()"),
+	app.WithContentLanguage(true),
+)
+```
+
+A value with a control character panics with `FW-APP-INVALID-CONFIG` when the option is applied. An unknown COOP or CORP keyword also panics with that code. Behind a TLS-terminating proxy, HSTS is sent only when `app.ResolvePeer(trustedCIDRs...)` wraps the handler and the proxy's address is in the trusted list. Without that, the app sees plain HTTP and sends no HSTS.
+
+The maintenance page (`app.WithMaintenanceMode`) gets the default security headers. It is a fixed page, so it does not carry any per-app changes.
+
 ### Modern HTTP Features Built In
 
 - **Slowloris-safe defaults:** `app.NewServer` / `app.ListenAndServe` configure bounded `ReadHeaderTimeout`, `IdleTimeout`, and graceful shutdown via `app.WithShutdownTimeout`.
