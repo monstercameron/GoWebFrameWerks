@@ -30,7 +30,7 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw debug test\|replay` | Step through a test or a `.fwreplay.json` session with Delve (`-run`, `--break`, `--app-factory`, `--import`, `--pkg`, `--vscode`, `--dry-run`). |
 | `fw build` | Build client `.wasm` bundle (`--profile` `dev` / `release` / `tinygo`, `--fast-no-dwarf`, `--simd`, `--out`). |
 | `fw release` | Build production `.wasm` (with 2-pass `wasm-opt` + Brotli q11 / Gzip L9 / Zstd precompression) + static native server binary (`--docker`, `--force`, `--out`). |
-| `fw export` | Export static/CDN bundle (`--out`, `--target`, `--precompressed-edge`, `--allow-csr-fallback`, `--api-origin`). `--target static --ssr` prerenders the server-rendered pages: see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md#build-time-prerender-fw-export---target-static---ssr). |
+| `fw export` | Export static/CDN bundle (`--out`, `--target`, `--precompressed-edge`, `--allow-csr-fallback`, `--api-origin`). `--target static --ssr` prerenders the server-rendered pages: see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md#build-time-prerender-fw-export-ssr-pages-on-the-static-target). |
 | `fw test` | Execute test lanes (`--lane` `unit,race,wasm,tinygo,hydration,browser,perf`). `--watch` is refused; use `fw dev`. `browser` and `perf` run in managed browsers of a running `fw dev`; see docs/14. Windows and macOS are not verified for these lanes. |
 | `fw vet` | Run GoWebFrameWerks static AST checks (8 rules below). |
 | `fw doclint` | Run the 5-pillar documentation linter across repository Markdown files. |

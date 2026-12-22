@@ -181,7 +181,7 @@ func (rows *BookRows) Title(t *rx.Track, row Book) string {
 }
 ```
 
-The convention needs no generator. `fw gen view` is not part of it.
+The convention needs no generator. Generating a view is not part of it.
 
 ## Vocabulary
 

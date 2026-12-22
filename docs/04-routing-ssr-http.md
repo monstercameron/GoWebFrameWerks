@@ -216,7 +216,7 @@ where a stale copy for that long is acceptable. The public files are not fingerp
 so a changed file under the same URL is served from the browser cache until the
 `max-age` runs out.
 
-### Build-time prerender (`fw export --target static --ssr`)
+### Build-time prerender (`fw export`, SSR pages on the static target)
 
 A site with no per-visitor data can be rendered once at build time. Build the client first, then export:
 

@@ -221,7 +221,7 @@ app.example.com {
 
 A public path with characters outside `A-Z a-z 0-9 . _ -` gets no rule, and the export warns about it.
 
-A host config file in the public folder (`_headers`, `vercel.json`, `nginx.conf`, `Caddyfile`) is yours: it wins, fw does not merge into it, skips the file it would have generated for that target and prints a warning. Copy the asset, isolation and cache rules you need into your file. `_redirects` and other files fw never generates are copied as they are.
+A host config file in the public folder (`_headers`, `vercel.json`, `nginx.conf`, `Caddyfile`) is yours: it wins, the framework does not merge into it, skips the file it would have generated for that target and prints a warning. Copy the asset, isolation and cache rules you need into your file. `_redirects` and other files the framework never generates are copied as they are.
 
 Any other generated file (`404.html`, `upload-plan.json`, `functions/_middleware.js`) that shares a path with a public file fails the export with `FW-EXPORT-COLLISION`, naming both paths. Rename or remove the public file.
 
