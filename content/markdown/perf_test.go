@@ -11,8 +11,7 @@ import (
 // adversarial builds inputs that break naive Markdown parsers: long delimiter
 // runs, unmatched brackets, deep nesting and long unclosed constructs. Each is
 // about 200 KB.
-func adversarial() map[string]string {
-	const n = 50000
+func adversarial(n int) map[string]string {
 	return map[string]string{
 		"emphasis run":        strings.Repeat("*", n) + "a" + strings.Repeat("*", n),
 		"underscore pairs":    strings.Repeat("_a ", n),
@@ -34,33 +33,56 @@ func adversarial() map[string]string {
 		"ordered markers":     strings.Repeat("1. ", n),
 		"many headings":       strings.Repeat("# h\n", n/2),
 		"long unclosed fence": "```\n" + strings.Repeat("x\n", n),
-		"long link title":     "[a](/x \"" + strings.Repeat("t", 200000) + "\")",
-		"long line of spaces": "a" + strings.Repeat(" ", 200000) + "b",
-		"blank line flood":    strings.Repeat("\n", 200000),
+		"long link title":     "[a](/x \"" + strings.Repeat("t", 4*n) + "\")",
+		"long line of spaces": "a" + strings.Repeat(" ", 4*n) + "b",
+		"blank line flood":    strings.Repeat("\n", 4*n),
 	}
 }
 
 // TestAdversarialInputsStayNearLinear renders each adversarial input and fails
-// when one takes more than a few seconds. Quadratic behaviour would take far
-// longer than that at this size, so the bound catches it without timing
-// precision.
+// when the time grows much faster than the input. An input that renders within
+// budget passes at once. A slow one is only suspect, because the race detector,
+// coverage and a busy CI runner can slow linear code past any fixed limit, so
+// it is compared with an input a quarter of the size: linear work takes about 4
+// times as long, quadratic work about 16.
 func TestAdversarialInputsStayNearLinear(t *testing.T) {
-	const budget = 5 * time.Second
-	for name, src := range adversarial() {
+	const (
+		n         = 50000
+		budget    = 5 * time.Second
+		maxGrowth = 9.0
+		attempts  = 3
+	)
+	render := func(t *testing.T, src string) time.Duration {
+		start := time.Now()
+		h, _, err := Render([]byte(src))
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := safetyViolations(h.String()); v != "" {
+			t.Fatalf("unsafe output: %s", v)
+		}
+		return elapsed
+	}
+	quarter := adversarial(n / 4)
+	for name, src := range adversarial(n) {
 		t.Run(name, func(t *testing.T) {
-			start := time.Now()
-			h, _, err := Render([]byte(src))
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatal(err)
+			full := render(t, src)
+			t.Logf("%d bytes in %v", len(src), full)
+			if full <= budget {
+				return
 			}
-			if v := safetyViolations(h.String()); v != "" {
-				t.Fatalf("unsafe output: %s", v)
+			// The fastest run of each size is the one least disturbed by other
+			// work on the machine.
+			small := render(t, quarter[name])
+			for range attempts - 1 {
+				small = min(small, render(t, quarter[name]))
+				full = min(full, render(t, src))
 			}
-			if elapsed > budget {
-				t.Fatalf("took %v for %d bytes, want under %v", elapsed, len(src), budget)
+			if growth := float64(full) / float64(small); growth > maxGrowth {
+				t.Fatalf("took %v for %d bytes and %v for %d: %.1f times as long, want under %v",
+					full, len(src), small, len(quarter[name]), growth, maxGrowth)
 			}
-			t.Logf("%d bytes in %v", len(src), elapsed)
 		})
 	}
 }
