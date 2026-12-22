@@ -12,11 +12,11 @@ import (
 // saturatedGate returns a gate with one slot whose holder is parked until the
 // returned release function is called. entered is closed once the holder owns
 // the slot, so the caller knows the gate is full without sleeping.
-func saturatedGate(t *testing.T, cfg ConcurrencyGateConfig) *ConcurrencyGate {
+func saturatedGate(t *testing.T, cfg ConcurrencyGateConfig, opts ...GateOption) *ConcurrencyGate {
 	t.Helper()
 	cfg.MaxInFlight = 1
 	cfg.MaxQueue = 0
-	g := NewConcurrencyGate(cfg)
+	g := NewConcurrencyGateWith(cfg, opts...)
 	enteredCh := make(chan struct{})
 	releaseCh := make(chan struct{})
 	holder := g.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,9 +37,9 @@ func saturatedGate(t *testing.T, cfg ConcurrencyGateConfig) *ConcurrencyGate {
 }
 
 func TestConcurrencyGateExemptBypassesGate(t *testing.T) {
-	g := saturatedGate(t, ConcurrencyGateConfig{
-		Exempt: func(r *http.Request) bool { return r.URL.Path == "/readyz" || strings.HasPrefix(r.URL.Path, "/_fw/") },
-	})
+	g := saturatedGate(t, ConcurrencyGateConfig{}, GateExempt(func(r *http.Request) bool {
+		return r.URL.Path == "/readyz" || strings.HasPrefix(r.URL.Path, "/_fw/")
+	}))
 	ok := g.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -82,16 +82,14 @@ func TestConcurrencyGateOnShedFuncRunsOutsideLocks(t *testing.T) {
 	var pathSeen string
 	var inFlightSeen int
 	var shedSeen int64
-	gate = saturatedGate(t, ConcurrencyGateConfig{
-		OnShedFunc: func(r *http.Request) {
-			calls++
-			pathSeen = r.URL.Path
-			// InFlight and ShedCount take the gate lock. The hook would deadlock
-			// here if acquire were still holding it.
-			inFlightSeen = gate.InFlight()
-			shedSeen = gate.ShedCount()
-		},
-	})
+	gate = saturatedGate(t, ConcurrencyGateConfig{}, GateOnShedFunc(func(r *http.Request) {
+		calls++
+		pathSeen = r.URL.Path
+		// InFlight and ShedCount take the gate lock. The hook would deadlock
+		// here if acquire were still holding it.
+		inFlightSeen = gate.InFlight()
+		shedSeen = gate.ShedCount()
+	}))
 	rec := httptest.NewRecorder()
 	gate.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
 		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/page", nil))
@@ -117,7 +115,7 @@ func TestConcurrencyGateOnShedHandlerReplacesDefault(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte("<p>busy</p>"))
 	})
-	g := saturatedGate(t, ConcurrencyGateConfig{OnShed: busy})
+	g := saturatedGate(t, ConcurrencyGateConfig{}, GateOnShed(busy))
 	rec := httptest.NewRecorder()
 	g.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
 		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/page", nil))
