@@ -151,7 +151,7 @@ The context a component renders with derives from the request context passed to 
 
 All of these report false or empty outside a request. The buffered and streamed renders and the RPC dispatch read the same request data.
 
-**Route cache:** `app.RouteCache` keys anonymous responses by host and URI only. A render that reads a cookie or header through any helper above is therefore not stored, so one visitor's page is never served to another. Such a render is still returned to the visitor who made it. Routes that read nothing stay cacheable. A custom `keyFunc` must include whatever the page reads: the cache cannot see reads made through `r.Header` directly.
+**Route cache:** `app.RouteCache` keys anonymous responses by host and URI only. A render that reads a cookie or header through `app.Cookie`, `app.Header`, `rpc.Cookie`, `rpc.RequestHeader` or `rpc.CallFromContext` is not stored, so one visitor's page is never served to another. Such a render is still returned to the visitor who made it, and routes that read nothing stay cacheable. Reads through `storage.Cookie` and the cookie signals are not tracked. They are safe with the default key, because anonymous requests carry no cookies and cookie-bearing requests are keyed by their cookies or not cached. A custom `keyFunc` must therefore include the cookies the page reads. The cache cannot see reads made through `r.Header` directly, so a custom key must cover those too.
 
 ---
 
