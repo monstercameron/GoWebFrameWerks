@@ -235,3 +235,18 @@ func TestListenAndServeHTTP3RetryStopsOnCancel(t *testing.T) {
 		t.Errorf("got %d attempts, want 1", l.calls)
 	}
 }
+
+// Max caps every delay, including an Initial larger than it. Without the cap
+// the first retry would wait an hour.
+func TestListenAndServeHTTP3RetryMaxCapsInitial(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	l := &fakeH3{failFirst: 1}
+	err := app.ListenAndServeHTTP3(ctx, ":8443", http.NotFoundHandler(), app.HTTP3Options{
+		Listener: l,
+		Retry:    &app.HTTP3RetryPolicy{Initial: time.Hour, Max: time.Nanosecond},
+	})
+	if err != nil || l.calls != 2 {
+		t.Fatalf("got err %v after %d attempts, want a retry that succeeds", err, l.calls)
+	}
+}

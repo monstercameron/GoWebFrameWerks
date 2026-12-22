@@ -172,7 +172,7 @@ func serveHTTP3WithRetry(ctx context.Context, addr string, handler http.Handler,
 	if p.Max <= 0 {
 		p.Max = 30 * time.Second
 	}
-	delay := p.Initial
+	delay := min(p.Initial, p.Max)
 	for attempt := 1; ; attempt++ {
 		err := l.ListenAndServeHTTP3(ctx, addr, handler)
 		if err == nil || ctx.Err() != nil {
