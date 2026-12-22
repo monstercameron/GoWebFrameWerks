@@ -92,9 +92,6 @@ On the server, cookies belong to the request. During SSR, a `CookieSignal` or `C
 ### Printing the Page (`device.Print`, `device.PrintWithOptions`)
 
 `device.Print(ctx)` opens the browser's print window and returns when it has closed. Updates made before the call are in the DOM first, so a page can show a version meant for paper, print it, and go back:
-Notifications That Open an Address (`device.NotificationOptions.URL`)
-
-Set `URL` to say where a press on a notification leads:
 
 ```go
 h.Button(h.T("Print or save as PDF"), h.Click(func() {
@@ -114,6 +111,12 @@ h.Button(h.T("Print or save as PDF"), h.Click(func() {
 - **Closing.** Desktop browsers stop the page until the window closes. Mobile browsers return at once, so there the call waits for `afterprint`. Some send that event early or never. Without it, the call returns when the user is back on the page, and after two minutes on a visible page at the latest.
 - **`ErrUnavailable`** means that no print window opened: on a server, or in a browser that ignores `window.print` (sandboxed frames, some in-app browsers). A `nil` result does not say that the user printed; browsers do not report that.
 - **Tests.** `device.NewMock()` records calls in `Prints`, returns `PrintErr`, and calls `OnPrint` with the page as it would be printed. Headless Chrome opens no window and never sends `afterprint`, so replace `window.print` in browser tests.
+
+### Notifications That Open an Address (`device.NotificationOptions.URL`)
+
+Set `URL` to say where a press on a notification leads:
+
+```go
 _, err := device.ShowNotificationWithOptions(ctx, device.NotificationOptions{
 	Title: "Reminder",
 	Body:  "Your order is ready",

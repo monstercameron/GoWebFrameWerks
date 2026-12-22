@@ -89,6 +89,7 @@ var wasmTestPackages = []string{
 	"./internal/devhook",
 	"./internal/simdfast",
 	"./internal/view",
+	"./internal/wasmel",
 	"./rx",
 	"./h",
 	"./css",
@@ -99,6 +100,7 @@ var wasmTestPackages = []string{
 	"./flags",
 	"./devtools",
 	"./router",
+	"./rpc",
 	"./rpc/grpcws",
 	"./auth",
 	"./a11y",
@@ -115,6 +117,7 @@ var wasmTestPackages = []string{
 	"./web/scheduler",
 	"./web/vitals",
 	"./column",
+	"./app",
 }
 
 var bannedWasmDeps = []string{

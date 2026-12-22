@@ -130,6 +130,10 @@ func (hc *historyController) routeForURL(raw string) (to string, ok bool) {
 			to = "/"
 		}
 	} else {
+		// The router would read "//host/x" as an address of another site.
+		if strings.HasPrefix(path, "//") {
+			return "", false
+		}
 		to = path + search + hash
 	}
 	if hc.mux != nil {

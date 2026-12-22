@@ -76,6 +76,7 @@ func TestWasmOpenRequestFromServiceWorker(t *testing.T) {
 		{"no route", openRequestType, openOrigin + "/report.pdf", "false", ""},
 		{"other origin", openRequestType, "https://evil.test/notifications", "false", ""},
 		{"blob of the same origin", openRequestType, "blob:" + openOrigin + "/notifications", "false", ""},
+		{"path that reads as another site", openRequestType, openOrigin + "//evil.test/x", "false", ""},
 		{"not an address", openRequestType, "https://", "false", ""},
 		{"other message", "fw-bg-sync", openOrigin + "/notifications", "none", ""},
 	}
