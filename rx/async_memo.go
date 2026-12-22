@@ -403,7 +403,8 @@ func (am *AsyncMemo[T]) startRun(expectedRunID uint64) {
 		if proxy.state == stateCheck && run.fetchDone {
 			// Safe to inspect proxy.depsHead: fetch goroutine finished and
 			// published run.fetchDone = true under rt.mu.
-			if !evalRT.checkDepsLocked(proxy) && proxy.state == stateClean {
+			changed := evalRT.checkDepsLocked(proxy)
+			if proxy.state == stateDisposed || !changed && proxy.state == stateClean {
 				return proxyCore.ver.Load()
 			}
 		}
