@@ -35,7 +35,9 @@ func readPreviousManifest(outDir string) config.Manifest {
 // pruneStaleBuilds deletes content-hashed bundle files in outDir that neither
 // the new manifest nor the previous one references. Keeping the previous build
 // lets a page loaded before this rebuild still fetch its own assets. Files that
-// do not match the hashed bundle names are never touched.
+// do not match the hashed bundle names are never touched, and symlinks, named
+// like a bundle or not, are left alone: removing one must never reach the file
+// it points at, and it is not a bundle this build wrote.
 func pruneStaleBuilds(outDir string, current, previous config.Manifest) error {
 	keep := make(map[string]bool)
 	for _, m := range []config.Manifest{current, previous} {
@@ -55,7 +57,7 @@ func pruneStaleBuilds(outDir string, current, previous config.Manifest) error {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || keep[bundleBaseName(name)] || !isHashedBundleName(name) {
+		if !e.Type().IsRegular() || keep[bundleBaseName(name)] || !isHashedBundleName(name) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(outDir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {

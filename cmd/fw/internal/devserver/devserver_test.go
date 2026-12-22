@@ -309,7 +309,8 @@ func TestDevServerDNSRebindingAndOriginProtection(t *testing.T) {
 
 func TestDevServerAssetsMimePrecompressedAndFallbackShell(t *testing.T) {
 	dir := t.TempDir()
-	distDir := filepath.Join(dir, "dist")
+	// The dev server serves its own build from .fw/dev, not the release dist (#174).
+	distDir := filepath.Join(dir, ".fw", "dev")
 	if err := os.MkdirAll(distDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

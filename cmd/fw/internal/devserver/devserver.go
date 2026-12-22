@@ -202,12 +202,9 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("/", s.appProxy(s.browserToken, s.addr, s.opts.Config.Dev.StateSnapshot))
 }
 
-// serveAssets serves files from the build output directory under /_fw/assets/.
+// serveAssets serves files from the dev build output directory under /_fw/assets/.
 func (s *Server) serveAssets(w http.ResponseWriter, r *http.Request) {
-	outDir := s.opts.Config.App.OutDir
-	if outDir == "" {
-		outDir = "./dist"
-	}
+	outDir := builder.DevOutDir(s.opts.ProjectDir)
 	serveDistAsset(w, r, s.opts.ProjectDir, outDir, strings.TrimPrefix(r.URL.Path, "/_fw/assets/"), s.opts.Config.Security.CrossOriginIsolation)
 }
 
@@ -235,7 +232,7 @@ func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http
 		s.upstreamStarting,
 		s.opts.ProjectDir,
 		s.opts.Config.App.PublicDir,
-		s.opts.Config.App.OutDir,
+		builder.DevOutDir(s.opts.ProjectDir),
 		browserToken,
 		devHost,
 		s.opts.Config.Security.StrictCSP,
@@ -404,6 +401,7 @@ func (s *Server) runBuild(ctx context.Context) {
 		} else {
 			res, err = builder.BuildWasm(ctx, builder.BuildOptions{
 				ProjectDir:  s.opts.ProjectDir,
+				OutDir:      builder.DevOutDir(s.opts.ProjectDir),
 				Config:      s.opts.Config,
 				Profile:     builder.ProfileDev,
 				FastNoDwarf: s.opts.FastNoDwarf,

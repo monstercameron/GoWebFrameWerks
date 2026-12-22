@@ -358,6 +358,10 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		} else if len(twVet.Diagnostics) > 0 {
 			return emit(exitFailure, nil, twVet.Diagnostics, nil)
 		}
+		if outDir == "" && builder.Profile(profileStr) == builder.ProfileDev {
+			// A dev build never writes app.outDir, which the release build owns (#174).
+			outDir = builder.DevOutDir(wd)
+		}
 		buildCfg := cfg
 		if islandsOnly {
 			modPath, err := builder.ResolveModulePath(wd)
@@ -422,10 +426,19 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if err != nil {
 			return emit(exitFailure, res, res.Wasm.Diagnostics, res.Wasm.Warnings)
 		}
+		report, reportWarns, repErr := builder.ReportRelease(res.Wasm.OutDir)
+		warns := append(res.Wasm.Warnings, reportWarns...)
+		if repErr != nil {
+			warns = append(warns, repErr.Error())
+		}
 		if !jsonOut {
 			fmt.Fprintf(stderr, "release built: %s + %s\n", res.Wasm.WasmFile, res.ServerBin)
+			fmt.Fprintf(stderr, "release output %s: %d files, %d bytes embedded in the server binary\n", report.Dir, report.Files, report.Bytes)
 		}
-		return emit(exitOK, res, res.Wasm.Diagnostics, res.Wasm.Warnings)
+		return emit(exitOK, struct {
+			builder.ReleaseResult
+			Dist builder.ReleaseReport `json:"dist"`
+		}{res, report}, res.Wasm.Diagnostics, warns)
 
 	case "export":
 		opts, pprOpts, ok := parseExportFlagsWithPPR(cmdArgs, wd, cfg)

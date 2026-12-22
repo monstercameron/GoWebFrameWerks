@@ -35,7 +35,7 @@ type fixtureBrowser struct {
 func copyFixture(t *testing.T, dir, name string) {
 	t.Helper()
 	for src, dst := range map[string]string{
-		"index.html":  filepath.Join("dist", "index.html"),
+		"index.html":  filepath.Join(".fw", "dev", "index.html"),
 		"fixture.js":  filepath.Join("public", "fixture.js"),
 		"fixture.css": filepath.Join("public", "fixture.css"),
 	} {

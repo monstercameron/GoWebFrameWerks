@@ -23,6 +23,7 @@ Run these steps in CI before shipping any release:
    # Equivalent manual Wasm compilation flags:
    GOOS=js GOARCH=wasm GOEXPERIMENT=nojsonv2 go build -tags production -trimpath -ldflags="-s -w" -o dist/app.wasm ./client
    ```
+   - **Output directories:** `fw release` and `fw build` write `app.outDir` (default `dist/`), which the server embeds. `fw dev` and `fw build --profile dev` write `.fw/dev/` instead, so a dev rebuild never replaces the release manifest. Each release prints how many files and bytes the server binary embeds and warns about every file in `dist/` that `fw-manifest.json` does not reference. Stale hashed bundles are pruned on each build; the current and the previous build are kept, and symlinks are never followed or removed.
    - **Default `wasm-opt -Oz` + Brotli `.wasm.br` pipeline (`PERF-20`):** `fw.json` defaults to `"build": { "wasmOpt": "auto", "compress": ["br", "gz"] }`. In release builds, `fw release` runs Binaryen 2-pass `wasm-opt -Oz --vacuum --dce` + `--strip-debug --strip-producers` automatically whenever `wasm-opt` is on `PATH` and writes precompressed `app.<hash>.wasm.br` (Brotli quality 11) and `app.<hash>.wasm.gz` (Gzip level 9) alongside `wasm_exec.<hash>.js.{br,gz}` and `loader.<hash>.js.{br,gz}`. Set `"wasmOpt": "on"` in `fw.json` for CI/release pipelines so a missing `wasm-opt` fails the build instead of silently shipping an unoptimized `.wasm` binary (and optionally append `"zst"` to `build.compress` when `zstd` is installed).
 3. **Verify compressed & raw binary budgets (`fw size`):**
    ```bash
