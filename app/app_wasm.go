@@ -21,7 +21,6 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
-	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
 
 const svgNamespace = "http://www.w3.org/2000/svg"
@@ -436,22 +435,7 @@ func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
 	case "jsonld":
 		hm.appendJSONLD(d.Value)
 	case "canonical":
-		safe, _ := sanitize.URL(d.Value)
-		if safe == "" {
-			return
-		}
-		head := hm.js.doc.Get("head")
-		if jsNil(head) {
-			return
-		}
-		link := hm.js.doc.Call("querySelector", `link[rel="canonical"][data-fw-head]`)
-		if jsNil(link) {
-			link = hm.js.newElement("link")
-			link.Call("setAttribute", "rel", "canonical")
-			link.Call("setAttribute", "data-fw-head", "")
-			head.Call("appendChild", link)
-		}
-		link.Call("setAttribute", "href", safe)
+		hm.applyCanonical(d.Value)
 	}
 }
 
@@ -1199,6 +1183,11 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		if hasBoot && !versionSkew && len(boot.routeLoaders) > 0 {
 			if a.bootCodec != nil {
 				rc.SetCodec(a.bootCodec)
+			} else if devhook.Enabled {
+				a.bootCodecMsg.Do(func() {
+					emitIslandDevWarn(js.Global(), errcode.AppInvalidConfig,
+						"loader data present but WithBootCodec unset; loaders re-run on hydration")
+				})
 			}
 			rc.SetBootData(boot.routeLoaders)
 		}

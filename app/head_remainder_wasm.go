@@ -11,7 +11,7 @@ import (
 
 // decodeHeadPreloadValue splits the value of a head.Preload directive into its
 // as, crossorigin, type and fetchpriority fields. It mirrors the decoder in
-// head/head.go, which the server side uses; the head package keeps the encoder
+// head/preload.go, which the server side uses; the head package keeps the encoder
 // and a test pins the two together, so the client does not import head.
 func decodeHeadPreloadValue(v string) (as, crossOrigin, mimeType, fetchPriority string) {
 	parts := strings.SplitN(v, "\x00", 4)
@@ -30,39 +30,82 @@ func decodeHeadPreloadValue(v string) (as, crossOrigin, mimeType, fetchPriority 
 	return as, crossOrigin, mimeType, fetchPriority
 }
 
+// linkAttr is one attribute of a managed <link>. A slice of them is written in
+// order, and the caller keeps href last.
+type linkAttr struct {
+	name  string
+	value string
+}
+
+// attrSelector returns the attribute selector [name="value"] with value escaped.
+func attrSelector(name, value string) string {
+	return `[` + name + `="` + escapeAttrSelector(value) + `"]`
+}
+
+// upsertManagedLink makes the document hold one managed <link> that matches
+// sel and has exactly attrs. It is never mutated in place: a <link rel=preload>
+// starts its fetch as soon as it is connected, so every attribute, including
+// as and crossorigin, must be set before appendChild. A node that does not
+// match is removed and a complete one is inserted. attrs must end with href.
+//
+// Every attribute name in attrs is compared, and an empty value means the
+// attribute must be absent, so a stale crossorigin or title is replaced too.
+func (hm *headManager) upsertManagedLink(sel string, attrs []linkAttr) {
+	head := hm.js.doc.Get("head")
+	if jsNil(head) {
+		return
+	}
+	nodes := hm.js.doc.Call("querySelectorAll", sel)
+	n := jsInt(nodes.Get("length"))
+	var stale []js.Value
+	for i := 0; i < n; i++ {
+		el := nodes.Index(i)
+		if linkHasAttrs(el, attrs) {
+			return
+		}
+		stale = append(stale, el)
+	}
+	for _, el := range stale {
+		if p := el.Get("parentNode"); !jsNil(p) {
+			p.Call("removeChild", el)
+		}
+	}
+	link := hm.js.newElement("link")
+	link.Call("setAttribute", "data-fw-head", "")
+	for _, a := range attrs {
+		setOptionalAttr(link, a.name, a.value)
+	}
+	head.Call("appendChild", link)
+}
+
+// linkHasAttrs reports whether el carries each attribute in attrs with its
+// value, and no value where attrs has "".
+func linkHasAttrs(el js.Value, attrs []linkAttr) bool {
+	for _, a := range attrs {
+		if jsString(el.Call("getAttribute", a.name)) != a.value {
+			return false
+		}
+	}
+	return true
+}
+
 // applyPreload upserts a managed <link rel="preload"> for href and as, the
-// same key the server collector deduplicates on.
+// same key the server collector deduplicates on. A preload whose crossorigin,
+// type or fetchpriority changed is replaced, not edited.
 func (hm *headManager) applyPreload(href, value string) {
 	safe, _ := sanitize.URL(href)
 	if safe == "" {
 		return
 	}
-	head := hm.js.doc.Get("head")
-	if jsNil(head) {
-		return
-	}
 	as, crossOrigin, mimeType, fetchPriority := decodeHeadPreloadValue(value)
-	var link js.Value
-	nodes := hm.js.doc.Call("querySelectorAll", `link[rel="preload"][data-fw-head]`)
-	n := jsInt(nodes.Get("length"))
-	for i := 0; i < n; i++ {
-		el := nodes.Index(i)
-		if jsString(el.Call("getAttribute", "href")) == safe && jsString(el.Call("getAttribute", "as")) == as {
-			link = el
-			break
-		}
-	}
-	if jsNil(link) {
-		link = hm.js.newElement("link")
-		link.Call("setAttribute", "rel", "preload")
-		link.Call("setAttribute", "href", safe)
-		link.Call("setAttribute", "data-fw-head", "")
-		head.Call("appendChild", link)
-	}
-	setOptionalAttr(link, "as", as)
-	setOptionalAttr(link, "crossorigin", crossOrigin)
-	setOptionalAttr(link, "type", mimeType)
-	setOptionalAttr(link, "fetchpriority", fetchPriority)
+	hm.upsertManagedLink(`link[rel="preload"][data-fw-head]`+attrSelector("href", safe)+attrSelector("as", as), []linkAttr{
+		{"rel", "preload"},
+		{"as", as},
+		{"crossorigin", crossOrigin},
+		{"type", mimeType},
+		{"fetchpriority", fetchPriority},
+		{"href", safe},
+	})
 }
 
 // applyAlternate upserts a managed <link rel="alternate"> for hreflang. An
@@ -75,20 +118,24 @@ func (hm *headManager) applyAlternate(hreflang, href string) {
 	if safe == "" {
 		return
 	}
-	head := hm.js.doc.Get("head")
-	if jsNil(head) {
+	hm.upsertManagedLink(`link[rel="alternate"][data-fw-head]`+attrSelector("hreflang", hreflang), []linkAttr{
+		{"rel", "alternate"},
+		{"hreflang", hreflang},
+		{"href", safe},
+	})
+}
+
+// applyCanonical upserts the managed <link rel="canonical">. There is one per
+// page, so a new href replaces the old node.
+func (hm *headManager) applyCanonical(href string) {
+	safe, _ := sanitize.URL(href)
+	if safe == "" {
 		return
 	}
-	sel := `link[rel="alternate"][data-fw-head][hreflang="` + escapeAttrSelector(hreflang) + `"]`
-	link := hm.js.doc.Call("querySelector", sel)
-	if jsNil(link) {
-		link = hm.js.newElement("link")
-		link.Call("setAttribute", "rel", "alternate")
-		link.Call("setAttribute", "hreflang", hreflang)
-		link.Call("setAttribute", "data-fw-head", "")
-		head.Call("appendChild", link)
-	}
-	link.Call("setAttribute", "href", safe)
+	hm.upsertManagedLink(`link[rel="canonical"][data-fw-head]`, []linkAttr{
+		{"rel", "canonical"},
+		{"href", safe},
+	})
 }
 
 // appendJSONLD appends a managed <script type="application/ld+json">. The value
