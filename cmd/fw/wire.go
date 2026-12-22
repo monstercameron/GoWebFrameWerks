@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
@@ -116,7 +117,56 @@ func inspectWire(ctx context.Context, path string) ([]byte, json.RawMessage, err
 		return nil, nil, err
 	}
 	report, err := callWire(ctx, "check", document)
+	if err == nil {
+		err = checkWireDeployment(document, report)
+	}
 	return document, report, err
+}
+
+var (
+	errWireMixed  = errors.New("wire document mixes gateway and in-app settings")
+	errWireDevMCP = errors.New("wire document targets the development MCP endpoint")
+)
+
+// checkWireDeployment rejects what fw-wire v1 check accepts but cannot honor. A
+// gateway process ignores the in-app settings drainDelay and secrets, so one
+// document carrying both leaves settings silently unused. A production document
+// must not route to the MCP endpoint that only fw dev serves. The mode comes
+// from the adapter's report, so the document format stays Wire's.
+func checkWireDeployment(document []byte, report json.RawMessage) error {
+	var effective struct {
+		Source            string          `json:"source"`
+		UnresolvedSecrets int             `json:"unresolvedSecrets"`
+		Gateway           json.RawMessage `json:"gateway"`
+	}
+	if err := json.Unmarshal(report, &effective); err != nil {
+		return wireadapter.ErrUnavailable
+	}
+	if len(effective.Gateway) > 0 && string(effective.Gateway) != "null" &&
+		(effective.Source == "json" || effective.UnresolvedSecrets > 0) {
+		return errWireMixed
+	}
+	var decoded any
+	if err := json.Unmarshal(document, &decoded); err == nil && mentionsDevMCP(decoded) {
+		return errWireDevMCP
+	}
+	return nil
+}
+
+func mentionsDevMCP(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.Contains(v, "/_fw/mcp")
+	case []any:
+		return slices.ContainsFunc(v, mentionsDevMCP)
+	case map[string]any:
+		for _, item := range v {
+			if mentionsDevMCP(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func readWireDocument(path string) ([]byte, error) {
@@ -150,7 +200,7 @@ func callWire(ctx context.Context, operation string, document []byte) (json.RawM
 }
 
 func wireFailure(ctx context.Context, err error, emit wireEmitter) int {
-	code, message := exitFailure, "Wire operation failed"
+	code, message, id := exitFailure, "Wire operation failed", "FW-CONFIG"
 	switch {
 	case ctx.Err() != nil:
 		code, message = exitInterrupted, "Wire operation interrupted"
@@ -158,6 +208,10 @@ func wireFailure(ctx context.Context, err error, emit wireEmitter) int {
 		code, message = exitMissingDep, "set FW_WIRE_ADAPTER to the absolute path of a trusted fw-wire executable"
 	case errors.Is(err, wireadapter.ErrInvalidRequest):
 		code, message = exitUsageOrConfig, "invalid Wire document, endpoint or credential configuration"
+	case errors.Is(err, errWireMixed):
+		code, id, message = exitUsageOrConfig, "FW-CHECK-DEPLOY", "Wire document mixes gateway settings with the in-app settings drainDelay or secrets; give each deployment mode its own document"
+	case errors.Is(err, errWireDevMCP):
+		code, id, message = exitUsageOrConfig, "FW-CHECK-DEPLOY", "Wire document refers to the development MCP endpoint /_fw/mcp, which no production target may route to"
 	}
-	return emit(code, nil, []diag.Diagnostic{{Code: "FW-CONFIG", Severity: "error", Message: message}}, nil)
+	return emit(code, nil, []diag.Diagnostic{{Code: id, Severity: "error", Message: message}}, nil)
 }

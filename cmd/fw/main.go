@@ -1755,6 +1755,7 @@ Commands:
 // the envelope would otherwise drop.
 func checkEnvelopeDiagnostics(rep tools.CheckResult) []diag.Diagnostic {
 	var all []diag.Diagnostic
+	all = append(all, rep.Framework.Diagnostics...)
 	all = append(all, rep.Vet.Diagnostics...)
 	all = append(all, rep.DocLint.Diagnostics...)
 	all = append(all, rep.DevBuildErr...)

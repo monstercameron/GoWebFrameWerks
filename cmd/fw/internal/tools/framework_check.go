@@ -85,7 +85,7 @@ func inspectFramework(projectDir string) FrameworkCheck {
 	})
 	sort.Strings(result.Procedures)
 	result.Wire = requires[wireModule]
-	result.Diagnostics = validateFrameworkModules(requires, replaced, providers)
+	result.Diagnostics = append(validateFrameworkModules(requires, replaced, providers), inspectBindings(projectDir)...)
 	return result
 }
 

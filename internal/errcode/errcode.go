@@ -129,6 +129,10 @@ const (
 	CheckVersion Code = "FW-CHECK-VERSION"
 	// CheckProvider reports: fw check found a Wire provider package imported without its module required in go.mod.
 	CheckProvider Code = "FW-CHECK-PROVIDER"
+	// CheckBinding reports: fw check found a typed procedure that is called but not served, or registered but never called, in the project source.
+	CheckBinding Code = "FW-CHECK-BINDING"
+	// CheckDeploy reports: fw check found deployment settings that cannot be used together, or a production build or Wire document that refers to the development MCP endpoint.
+	CheckDeploy Code = "FW-CHECK-DEPLOY"
 	// MCPAmbiguousTarget reports: Ambiguous Go AST edit target.
 	MCPAmbiguousTarget Code = "FW-MCP-AMBIGUOUS-TARGET"
 	// MCPASTVerify reports: Generated Go AST edit failed type verification.
@@ -357,6 +361,8 @@ var catalog = []Spec{
 	{ExportCollision, "export", "fw export would overwrite a public file with a generated file of the same name", "Rename or remove the public file named in the error; the export owns that path.", true, "always-error"},
 	{CheckVersion, "check", "fw check found a framework or Wire module requirement that names no release, or versions that cannot be used together", "Require a released GoWebFrameWerks version and a Wire version whose minimum framework version is no newer than the required one; run go mod tidy after changing go.mod.", true, "always-error"},
 	{CheckProvider, "check", "fw check found a Wire provider package imported without its module in go.mod", "Require the provider module at the same version as GoWebFrameWire, or remove the import.", true, "always-error"},
+	{CheckBinding, "check", "fw check found a typed procedure that is called but not served, or registered but never called, in the project source", "Register the handler with rpc.Handle, bind the procedure from the client, or remove the unused declaration.", true, "always-error"},
+	{CheckDeploy, "check", "fw check found mixed gateway and in-app deployment settings, or a production reference to the development MCP endpoint", "Keep one deployment mode per program and Wire document, and keep /_fw/mcp behind //go:build fwdev.", true, "always-error"},
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
 	{MCPA11y, "mcp", "fw_a11y_audit could not finish", "Check that the managed browser and its page are still open (fw_browser_list), then run the audit again.", true, "always-error"},
