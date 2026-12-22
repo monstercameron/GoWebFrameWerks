@@ -12,6 +12,9 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 - MCP tool calls: 23 `tools/call` requests, 2 before the lease and 21 after, including 2 recovery calls after a hot rebuild. Failed calls are counted.
 - Left behind: nothing. Browser sessions were closed, the lease released, and the dev server stopped by its PID.
 - Tool finding: after the dev server rebuilt the app, `fw_browser_list` still showed the old session but `fw_drive` returned `FW-MCP-DRIVE unknown session`. A new session worked. `fw_why` named the owner of the badge but not the signal behind it.
+- Independent run, 2026-12-22 03:00 UTC: a fresh `claude-haiku-5-5` agent got the protocol's task text, the tool bridge and nothing about the cause. The words "seeded-bug" and "grader" were taken out of the copy's comments. It found the cause, its fix passed the grader, and it confirmed `Cart (2)` on the live page. It made 22 `tools/call` requests in 33 seconds, 5 of them for the final clean-up. No browser, debug session, fault rule or lease was left.
+- What that run does and does not show: the tools narrowed the fault (`fw_trace_causal` showed the apple writes with no effect after them), but the agent then read all of `cart/` to find the line, and the fixture is small enough to solve by reading alone. It never opened the two skills. Its one real stumble was `fw_drive` with a snapshot ref after `fw_navigate` (`target not found: ref:e3`); a new `fw_snapshot` fixed it. The "unknown session" failure above did not recur: the session survived the rebuild.
+
 ---
 
 ## Spike #134 — DWARF From TinyGo, Not Shipped (`2026-12-21`)
