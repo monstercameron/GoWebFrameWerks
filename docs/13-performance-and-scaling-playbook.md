@@ -10,7 +10,7 @@ Be honest about Go-on-Wasm's trade-off up front:
 
 | Workload | First Cold Load (Uncached) | 30-Minute Interactive Session | Recommendation |
 | --- | --- | --- | --- |
-| **Marketing landing pages, blogs, content storefronts** | ~1.1 MiB gzipped Wasm download + compile (slower than small JS islands on cold mobile networks) | Minimal interaction | **Use static HTML / lightweight JS instead.** Do not ship a Go Wasm runtime for a brochure page. |
+| **Marketing landing pages, blogs, content storefronts** | ~1.2 MiB gzipped Wasm download + compile (slower than small JS islands on cold mobile networks) | Minimal interaction | **Use static HTML / lightweight JS instead.** Do not ship a Go Wasm runtime for a brochure page. |
 | **Admin consoles, internal tools, dashboards, editors, offline field apps** | Paid once (then `immutable` cached + instant streaming SSR shell) | **Flat 31–72 ms row interactions from 1,000 to 100,000 rows**, 22 rendered DOM rows via `virtual.List`, up to 4M records in memory, zero third-party state/sync libraries, strict CSP & single-language Go types from DB to DOM | **GoWebFrameWerks' core sweet spot.** |
 
 ---
@@ -168,9 +168,9 @@ CI measures raw production sizes (`GOOS=js GOARCH=wasm GOEXPERIMENT=nojsonv2 -ta
 
 | Target | Purpose | Typical Transferred Size (`.gz` / `.br`) |
 | --- | --- | --- |
-| `examples/01-counter/client` | Minimal core (`rx`, `h`, `css`, `router`, `app`) | `~1.1 MiB` gzip (smaller with `wasm-opt` + Brotli q11) |
-| `scale-demo` | Standalone 100k-row workbench (`parallel`, `virtual`, `web/*`) | `~1.5–1.8 MiB` gzip |
-| `site` | Full multi-demo showcase (all interactive demos + docs UI) | `~3 MiB` gzip |
+| `examples/01-counter/client` | Minimal core (`rx`, `h`, `css`, `router`, `app`) | `~1.2 MiB` gzip (4.39 MiB raw; smaller with `wasm-opt` + Brotli q11) |
+| `scale-demo` | Standalone 100k-row workbench (`parallel`, `virtual`, `web/*`) | `~1.6 MiB` gzip (6.14 MiB raw) |
+| `site` | Full multi-demo showcase (all interactive demos + docs UI) | `~3.8 MiB` gzip (16.61 MiB raw) |
 
 Run the exact CI size and per-package symbol attribution report locally:
 
