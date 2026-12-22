@@ -438,6 +438,7 @@ func (w *world) stepApprove(t *testing.T, page *tab) {
 		if time.Now().After(end) {
 			t.Fatal("the summary job was not completed")
 		}
+		// fw:realtime the job runs in a server process.
 		time.Sleep(100 * time.Millisecond)
 	}
 
@@ -549,6 +550,7 @@ func (w *world) stepRoll(t *testing.T, page *tab) {
 		}
 		page.wait(what+": the tab has every event once", sequences, func(s string) bool { return s == strings.Join(want, " ") })
 		var got []string
+		// fw:realtime events arrive from server processes.
 		for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 			got = got[:0]
 			for _, line := range watcher.output() {
@@ -656,6 +658,7 @@ func (w *world) settles(t *testing.T, i *instance) {
 	subscribe := func() {
 		p := startProcess(t, "settle", []string{"FEED_GRPC=" + i.addr.grpc, "FEED_CA=" + w.pki.caFile, "FEED_TOKEN=" + w.tokens["grpcReader"]},
 			w.builds.current.feedctl, "watch", "team", "0")
+		// fw:realtime the subscriber is a separate process.
 		for end := time.Now().Add(15 * time.Second); len(p.output()) == 0; time.Sleep(20 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatal("subscription delivered nothing")
@@ -664,6 +667,7 @@ func (w *world) settles(t *testing.T, i *instance) {
 		p.stop(t, syscall.SIGINT)
 	}
 	subscribe()
+	// fw:realtime connection goroutines of the server process end on its own clock.
 	time.Sleep(time.Second)
 	before := goroutines()
 	const rounds = 8
@@ -671,6 +675,7 @@ func (w *world) settles(t *testing.T, i *instance) {
 		subscribe()
 	}
 	var after int
+	// fw:realtime the goroutines are in the server process.
 	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		// Fewer than one per round: a leak adds at least one each time.
 		if after = goroutines(); after < before+rounds/2 {

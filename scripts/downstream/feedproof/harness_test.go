@@ -381,6 +381,7 @@ type instance struct {
 func startInstance(t *testing.T, name string, b build, env []string) *instance {
 	t.Helper()
 	p := startProcess(t, name, append(env, "INSTANCE="+name), b.server)
+	// fw:realtime the server is a separate process.
 	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if raw, ok := p.find("READY "); ok {
 			var ready map[string]string

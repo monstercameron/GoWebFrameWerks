@@ -244,6 +244,7 @@ func (p *tab) eval(expression string) string {
 func (p *tab) wait(what, expression string, ok func(string) bool) string {
 	p.t.Helper()
 	var last string
+	// fw:realtime Chrome runs in its own process.
 	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if last = p.eval(expression); ok(last) {
 			return last
