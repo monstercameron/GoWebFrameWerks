@@ -32,14 +32,14 @@ func (c *RouteCache) Middleware(next http.Handler) http.Handler {
 		switch state {
 		case routeCacheHit:
 			hdr, body := materializeRouteCacheEntry(r, entry)
-			writeRouteCacheResponse(w, r.Method == http.MethodHead, hdr, body, "HIT")
+			writeCachedResponse(w, r, entry, hdr, body, "HIT")
 			return
 		case routeCacheStale:
 			if shouldRefresh {
 				c.startBackgroundRefresh(next, r, key, entry)
 			}
 			hdr, body := materializeRouteCacheEntry(r, entry)
-			writeRouteCacheResponse(w, r.Method == http.MethodHead, hdr, body, "STALE")
+			writeCachedResponse(w, r, entry, hdr, body, "STALE")
 			return
 		}
 
@@ -53,6 +53,7 @@ func (c *RouteCache) Middleware(next http.Handler) http.Handler {
 		}
 		w.Header().Set(headerFWCache, "MISS")
 		next.ServeHTTP(cw, reqWithTags)
+		cw.finish()
 
 		// The output read the request's cookies or headers, so it belongs to
 		// this visitor alone and must not be stored under the URL key.
@@ -62,12 +63,12 @@ func (c *RouteCache) Middleware(next http.Handler) http.Handler {
 		if cw.status != http.StatusOK || cw.overflow {
 			return
 		}
-		if hasUncacheableResponseHeaders(w.Header()) {
+		if hasUncacheableResponseHeaders(cw.headers()) {
 			return
 		}
 
 		body := cw.bytes()
-		clonedHeaders := w.Header().Clone()
+		clonedHeaders := cw.headers().Clone()
 		clonedHeaders.Del(headerFWCache)
 		if !isCacheableHTMLResponse(clonedHeaders, body) {
 			return
@@ -88,6 +89,7 @@ func (c *RouteCache) Middleware(next http.Handler) http.Handler {
 			placeholders,
 			captureVarySnapshot(clonedHeaders, r.Header),
 			collector.snapshot(),
+			cw.policy,
 		)
 	})
 }
@@ -203,6 +205,7 @@ func (c *RouteCache) startBackgroundRefresh(next http.Handler, origReq *http.Req
 			placeholders,
 			captureVarySnapshot(clonedHeaders, bgReq.Header),
 			collector.snapshot(),
+			bw.policy,
 		)
 	}()
 }

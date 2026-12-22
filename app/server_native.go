@@ -40,6 +40,7 @@ func (f serverOptFn) serverOption() {}
 type handlerConfig struct {
 	assets            fs.FS
 	publicFiles       fs.FS
+	compression       compressionSettings
 	ssrMode           SSRMode
 	hasSSRMode        bool
 	nonceFn           func(*http.Request) string

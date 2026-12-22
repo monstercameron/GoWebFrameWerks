@@ -384,6 +384,17 @@ preloads it. Redirects, errors, HEAD requests and static assets get no hints. Hi
 off unless you pass the option, and a `PreloadHint` with a path that could break out of
 the Link header is ignored.
 
+**Compression.** `Handler` gzip-compresses text responses by default: server-rendered
+documents (buffered and streamed, each Suspense chunk flushed), text public files, and
+other text responses outside `/_fw/`. A client must send `Accept-Encoding` with gzip at a
+q-value above zero. Files with a `.br`, `.zst` or `.gz` sibling are sent as that sibling
+when the client accepts it. `app.WithCompression(level)` sets the gzip level, and
+`app.WithoutCompression()` turns compression and sibling negotiation off, for apps behind a
+CDN that already compresses. Responses that set a cookie are never compressed, which is the
+BREACH guard. A page that reflects request input next to a secret held in the body should be
+served with `WithoutCompression`. HEAD, Range, 204, 205, 206 and 304 responses are sent
+as identity.
+
 ---
 
 **Previous:** [&larr; 12 — Security Threat Model](12-security-threat-model.md) &middot; **Next:** [14 — Chrome DevTools, Replay &amp; Debugging Guide &rarr;](14-devtools-and-debugging.md) &middot; **Up:** [Documentation Index](README.md)

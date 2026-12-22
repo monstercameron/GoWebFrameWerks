@@ -99,6 +99,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		streamTimeout: defaultStreamTimeout,
 		preWasmSwap:   true,
 		security:      defaultSecurityHeaders(),
+		compression:   compressionDefaults,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -264,6 +265,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			return
 		}
 
+		if !cfg.compression.off && serveEncodedPublicFile(w, r, cfg.publicFiles, p, cfg.coiEnabled, cfg.coepMode, publicCache) {
+			return
+		}
 		if servePublicFile(w, r, cfg.publicFiles, p, cfg.coiEnabled, cfg.coepMode, publicCache) {
 			return
 		}
@@ -377,6 +381,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		if cfg.middlewares[i] != nil {
 			handler = cfg.middlewares[i](handler)
 		}
+	}
+	if !cfg.compression.off {
+		handler = compressResponses(cfg.compression.level)(handler)
 	}
 	return handler
 }

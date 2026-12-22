@@ -16,6 +16,7 @@ func (c *RouteCache) store(
 	noncePlaceholders []string,
 	varyHeaders []varyHeaderSnapshot,
 	tags map[string]struct{},
+	policy encodingPolicy,
 ) {
 	now := c.now()
 	freshUntil := now.Add(c.defaultTTL)
@@ -42,6 +43,7 @@ func (c *RouteCache) store(
 		tags:              tags,
 		freshUntil:        freshUntil,
 		staleUntil:        staleUntil,
+		policy:            policy,
 	}
 	entry.elem = c.order.PushFront(entry)
 	c.entries[key] = entry
@@ -57,6 +59,7 @@ func (c *RouteCache) storeIfStillMatching(
 	noncePlaceholders []string,
 	varyHeaders []varyHeaderSnapshot,
 	tags map[string]struct{},
+	policy encodingPolicy,
 ) {
 	now := c.now()
 	freshUntil := now.Add(c.defaultTTL)
@@ -85,6 +88,7 @@ func (c *RouteCache) storeIfStillMatching(
 		tags:              tags,
 		freshUntil:        freshUntil,
 		staleUntil:        staleUntil,
+		policy:            policy,
 	}
 	entry.elem = c.order.PushFront(entry)
 	c.entries[key] = entry
