@@ -196,6 +196,11 @@ func New(mux *router.Mux, opts ...Option) *App {
 			fn(a)
 		}
 	}
+	// An explicit WithBootCodec wins. Otherwise an RPC registry that can decode
+	// JSON supplies the codec, so apps with WithRPC need not wire one by hand.
+	if p, ok := a.rpcProv.(bootCodecProvider); ok && a.bootCodec == nil {
+		a.bootCodec = p.BootCodec()
+	}
 	if a.mux == nil {
 		a.mux = router.New()
 	}
@@ -397,12 +402,19 @@ func WithI18n(cfg i18n.Config) Option {
 	})
 }
 
+// bootCodecProvider is the optional interface an RPC provider implements to
+// supply the boot codec. *rpc.Registry does, so app does not import rpc.
+type bootCodecProvider interface {
+	BootCodec() rx.Codec
+}
+
 // WithBootCodec sets the codec the js/wasm client uses to decode route-loader
 // results that the server serialised into __fw_boot (the server always writes
 // JSON). Without it the client cannot decode them without reflection, so every
-// router.Loaded loader re-runs on hydration. Supply a codec whose Unmarshal
-// accepts JSON, for example a thin wrapper over encoding/json in client code
-// that already links it; the framework core stays reflect-free. A payload that
+// router.Loaded loader re-runs on hydration. When WithRPC is set and this option
+// is not, the RPC registry's codec (rpc.JSONCodec) is used, so most apps need
+// nothing here. An explicit codec always wins. Supply a codec whose Unmarshal
+// accepts JSON otherwise; the framework core stays reflect-free. A payload that
 // fails to decode falls back to running the loader. It is a no-op on the server.
 func WithBootCodec(codec rx.Codec) Option {
 	return optionFunc(func(a *App) { a.bootCodec = codec })

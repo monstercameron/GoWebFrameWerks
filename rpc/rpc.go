@@ -45,6 +45,12 @@ func (jsonCodec) Unmarshal(data []byte, dst any) error { return unmarshalJSON(da
 
 var defaultCodec Codec = jsonCodec{}
 
+// JSONCodec returns the codec RPC uses for its JSON wire format. Pass it to
+// app.WithBootCodec so the browser decodes route-loader data that the server
+// serialised into __fw_boot. A Registry supplies it by default, so an app
+// that uses WithRPC needs no explicit boot codec.
+func JSONCodec() Codec { return jsonCodec{} }
+
 // ProcedureKind identifies whether a registered procedure is a Query, Action, Stream, or Upload.
 type ProcedureKind uint8
 
@@ -256,6 +262,11 @@ func NewRegistry() *Registry {
 func (r *Registry) RPCRegistry() *Registry {
 	return r
 }
+
+// BootCodec returns the codec app uses by default to decode __fw_boot route
+// data when WithRPC is set and WithBootCodec is not. It is JSONCodec, which
+// matches the server's JSON boot payload.
+func (r *Registry) BootCodec() Codec { return JSONCodec() }
 
 // RPCNames returns the registered procedure names in deterministic declaration order.
 // It satisfies app.RPCProvider structurally so app (js/wasm) stays zero-reflect
