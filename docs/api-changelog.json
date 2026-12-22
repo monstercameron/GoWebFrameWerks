@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.19.0",
+  "currentVersion": "1.20.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -4590,6 +4590,1042 @@
       "renamed": [],
       "breaking": [],
       "migrationHints": []
+    },
+    {
+      "version": "1.20.0",
+      "date": "2026-12-22",
+      "summary": "gzip and security headers by default, Wasm download control, per-path CSP, request reads during SSR, modal dialogs, iframe embeds, responsive images, Markdown content, password and TOTP helpers, and a managed-browser test lane",
+      "added": [
+        {
+          "package": "a11y",
+          "symbol": "SkipLinkWith",
+          "kind": "func",
+          "summary": "Skip link with a css.Style override, so its colours and focus ring can follow a theme."
+        },
+        {
+          "package": "app",
+          "symbol": "LoadAfterPaint",
+          "kind": "const",
+          "summary": "Start the Wasm download after the load event and two animation frames, with no preload."
+        },
+        {
+          "package": "app",
+          "symbol": "LoadEager",
+          "kind": "const",
+          "summary": "Start the Wasm download with the document, with a low-priority preload. The default."
+        },
+        {
+          "package": "app",
+          "symbol": "LoadIdle",
+          "kind": "const",
+          "summary": "Start the Wasm download once the browser is idle after load, or after 2 seconds at most."
+        },
+        {
+          "package": "app",
+          "symbol": "HTTP3Options.Retry",
+          "kind": "field",
+          "summary": "Retry policy for failed HTTP/3 listener attempts."
+        },
+        {
+          "package": "app",
+          "symbol": "AltSvc",
+          "kind": "func",
+          "summary": "Middleware that sends an Alt-Svc header advertising HTTP/3 on every response it wraps."
+        },
+        {
+          "package": "app",
+          "symbol": "CSP",
+          "kind": "func",
+          "summary": "Adds sources to the Content-Security-Policy of every SSR page, keeping the defaults and the nonce."
+        },
+        {
+          "package": "app",
+          "symbol": "CSPForPath",
+          "kind": "func",
+          "summary": "Adds sources to the Content-Security-Policy of SSR pages under one path prefix."
+        },
+        {
+          "package": "app",
+          "symbol": "Cookie",
+          "kind": "func",
+          "summary": "Returns a cookie of the request being rendered during SSR, and document.cookie in the browser."
+        },
+        {
+          "package": "app",
+          "symbol": "EnhanceLive",
+          "kind": "func",
+          "summary": "Keeps enhancing matching elements that are added later, such as after client navigation."
+        },
+        {
+          "package": "app",
+          "symbol": "GateExempt",
+          "kind": "func",
+          "summary": "Lets requests that the function accepts bypass a concurrency gate."
+        },
+        {
+          "package": "app",
+          "symbol": "GateOnShed",
+          "kind": "func",
+          "summary": "Sets the response for a request a concurrency gate rejects, in place of the default 503."
+        },
+        {
+          "package": "app",
+          "symbol": "GateOnShedFunc",
+          "kind": "func",
+          "summary": "Calls a function for each rejected request, for logging or metrics, before the response is written."
+        },
+        {
+          "package": "app",
+          "symbol": "Header",
+          "kind": "func",
+          "summary": "Returns a request header of the request being rendered, during SSR."
+        },
+        {
+          "package": "app",
+          "symbol": "NewConcurrencyGateWith",
+          "kind": "func",
+          "summary": "Creates a concurrency gate from a config and options, instead of func fields on the config."
+        },
+        {
+          "package": "app",
+          "symbol": "PublicCache",
+          "kind": "func",
+          "summary": "Chooses the Cache-Control header of each public file by its request path."
+        },
+        {
+          "package": "app",
+          "symbol": "ShutdownHTTP3",
+          "kind": "func",
+          "summary": "Drains an HTTP/3 listener that supports shutdown and returns nil for listeners that do not."
+        },
+        {
+          "package": "app",
+          "symbol": "WithBootIndicator",
+          "kind": "func",
+          "summary": "Shows a progress bar while the Wasm bundle downloads and starts."
+        },
+        {
+          "package": "app",
+          "symbol": "WithClientLoad",
+          "kind": "func",
+          "summary": "Sets when an SSR page starts downloading its Wasm bundle: LoadEager, LoadAfterPaint or LoadIdle."
+        },
+        {
+          "package": "app",
+          "symbol": "WithCompression",
+          "kind": "func",
+          "summary": "Sets the gzip level for compressed SSR documents and text public files."
+        },
+        {
+          "package": "app",
+          "symbol": "WithContentLanguage",
+          "kind": "func",
+          "summary": "Controls the Content-Language header of SSR responses."
+        },
+        {
+          "package": "app",
+          "symbol": "WithCrossOriginOpenerPolicy",
+          "kind": "func",
+          "summary": "Sets the Cross-Origin-Opener-Policy header of SSR pages, off unless enabled."
+        },
+        {
+          "package": "app",
+          "symbol": "WithCrossOriginResourcePolicy",
+          "kind": "func",
+          "summary": "Sets the Cross-Origin-Resource-Policy header of SSR pages. The default is same-origin."
+        },
+        {
+          "package": "app",
+          "symbol": "WithEarlyHints",
+          "kind": "func",
+          "summary": "Sends Link preload headers, and 103 Early Hints on HTTP/2 and later, for GET documents."
+        },
+        {
+          "package": "app",
+          "symbol": "WithExternalCSS",
+          "kind": "func",
+          "summary": "Moves global and token CSS into one content-hashed, cacheable stylesheet."
+        },
+        {
+          "package": "app",
+          "symbol": "WithExternalCSSAbove",
+          "kind": "func",
+          "summary": "Moves global CSS to the external stylesheet only when it is larger than a size threshold."
+        },
+        {
+          "package": "app",
+          "symbol": "WithHSTS",
+          "kind": "func",
+          "summary": "Sets Strict-Transport-Security on SSR responses served over HTTPS."
+        },
+        {
+          "package": "app",
+          "symbol": "WithHTTP3Liveness",
+          "kind": "func",
+          "summary": "Makes the HTTP/3 Alt-Svc header follow the liveness of its listener."
+        },
+        {
+          "package": "app",
+          "symbol": "WithPermissionsPolicy",
+          "kind": "func",
+          "summary": "Sets the Permissions-Policy header of SSR pages."
+        },
+        {
+          "package": "app",
+          "symbol": "WithPrerendered",
+          "kind": "func",
+          "summary": "Serves the pages of a static export written by fw export --target static --ssr."
+        },
+        {
+          "package": "app",
+          "symbol": "WithStaticPaths",
+          "kind": "func",
+          "summary": "Lists paths the router cannot enumerate, for the static prerender that fw export runs."
+        },
+        {
+          "package": "app",
+          "symbol": "WithoutCompression",
+          "kind": "func",
+          "summary": "Turns off the gzip that Handler applies by default, for example behind a CDN that already compresses."
+        },
+        {
+          "package": "app",
+          "symbol": "CSPSources.Validate",
+          "kind": "method",
+          "summary": "Returns FW-APP-CSP-SOURCE for the first source that is empty or would escape its directive."
+        },
+        {
+          "package": "app",
+          "symbol": "ClientLoad.String",
+          "kind": "method",
+          "summary": "Returns the value of the fw-load meta tag for a ClientLoad."
+        },
+        {
+          "package": "app",
+          "symbol": "CSPSources",
+          "kind": "type",
+          "summary": "Lists sources to add to the default Content-Security-Policy."
+        },
+        {
+          "package": "app",
+          "symbol": "ClientLoad",
+          "kind": "type",
+          "summary": "Chooses when the browser starts downloading the Wasm bundle on an SSR page."
+        },
+        {
+          "package": "app",
+          "symbol": "GateOption",
+          "kind": "type",
+          "summary": "Configures a concurrency gate built by NewConcurrencyGateWith."
+        },
+        {
+          "package": "app",
+          "symbol": "HTTP3Liveness",
+          "kind": "type",
+          "summary": "Optional interface an HTTP/3 listener implements to report whether its socket is serving."
+        },
+        {
+          "package": "app",
+          "symbol": "HTTP3RetryPolicy",
+          "kind": "type",
+          "summary": "Retry policy for the HTTP/3 listener supervisor, with the error callback and backoff."
+        },
+        {
+          "package": "app",
+          "symbol": "HTTP3Shutdowner",
+          "kind": "type",
+          "summary": "Optional interface an HTTP/3 listener implements to drain connections on shutdown."
+        },
+        {
+          "package": "app",
+          "symbol": "PreloadHint",
+          "kind": "type",
+          "summary": "A same-origin resource that every document preloads, for use with WithEarlyHints."
+        },
+        {
+          "package": "auth",
+          "symbol": "HashPassword",
+          "kind": "func",
+          "summary": "Hashes a password with Argon2id and returns a PHC-encoded string."
+        },
+        {
+          "package": "auth",
+          "symbol": "NewTOTPSecret",
+          "kind": "func",
+          "summary": "Returns a new random 160-bit TOTP secret, base32 encoded."
+        },
+        {
+          "package": "auth",
+          "symbol": "TOTPURI",
+          "kind": "func",
+          "summary": "Returns the otpauth URI for a TOTP secret, for an authenticator app or a QR code."
+        },
+        {
+          "package": "auth",
+          "symbol": "VerifyPassword",
+          "kind": "func",
+          "summary": "Checks a password against a hash from HashPassword, and reports whether the hash should be rehashed."
+        },
+        {
+          "package": "auth",
+          "symbol": "VerifyTOTP",
+          "kind": "func",
+          "summary": "Checks a six-digit TOTP code, refusing a step at or before the last accepted one."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "Loader",
+          "kind": "func",
+          "summary": "Returns a content loader for content.LoadCollection, reading Markdown files with frontmatter."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "Render",
+          "kind": "func",
+          "summary": "Converts Markdown to sanitized HTML with its document metadata."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "WithExcerptLength",
+          "kind": "func",
+          "summary": "Sets the maximum excerpt length, in runes."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "WithImageSize",
+          "kind": "func",
+          "summary": "Supplies the width and height of an image whose source gives no size."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "WithWordsPerMinute",
+          "kind": "func",
+          "summary": "Sets the reading speed used for the reading time."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "Heading",
+          "kind": "type",
+          "summary": "One heading of a document, in document order, for the table of contents."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "Meta",
+          "kind": "type",
+          "summary": "Describes a rendered document: its table of contents, excerpt, word count and reading time."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "Option",
+          "kind": "type",
+          "summary": "Configures Render."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "Page",
+          "kind": "type",
+          "summary": "One document loaded by Loader, with typed frontmatter, rendered HTML and metadata."
+        },
+        {
+          "package": "css",
+          "symbol": "ViewTransitionNavigationAuto",
+          "kind": "const",
+          "summary": "Lets the browser animate same-origin full page navigations with cross-document view transitions."
+        },
+        {
+          "package": "css",
+          "symbol": "ViewTransitionNavigationNone",
+          "kind": "const",
+          "summary": "Turns cross-document view transitions off."
+        },
+        {
+          "package": "css",
+          "symbol": "ViewTransition",
+          "kind": "func",
+          "summary": "Emits an @view-transition rule that sets the navigation mode for full page loads."
+        },
+        {
+          "package": "css",
+          "symbol": "ViewTransitionNavigation",
+          "kind": "type",
+          "summary": "The value of the navigation descriptor of an @view-transition rule."
+        },
+        {
+          "package": "devtools",
+          "symbol": "SignalSnapshot.Auto",
+          "kind": "field",
+          "summary": "True when a dev signal is named from its source location, not from a DevKey."
+        },
+        {
+          "package": "h",
+          "symbol": "IFrame",
+          "kind": "func",
+          "summary": "Builds an allow-listed iframe for an embed such as a video player or a map. Elem still blocks iframe."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageAboveFold",
+          "kind": "func",
+          "summary": "Sets loading and fetch priority for the first images of a grid, so they load at once."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageDecoding",
+          "kind": "func",
+          "summary": "Sets the decoding attribute of an image to sync, async or auto."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageEager",
+          "kind": "func",
+          "summary": "Sets loading=\"eager\" so the browser fetches an image without waiting to scroll."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageFallback",
+          "kind": "func",
+          "summary": "Renders a picture from an fw-images.json manifest, with one source per modern format and a fallback img."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageFetchPriority",
+          "kind": "func",
+          "summary": "Sets the fetchpriority attribute of an image to high, low or auto."
+        },
+        {
+          "package": "h",
+          "symbol": "ModalBody",
+          "kind": "func",
+          "summary": "Renders its children only while the dialog is open, so closed dialogs keep no DOM or image loads."
+        },
+        {
+          "package": "h",
+          "symbol": "ModalDialog",
+          "kind": "func",
+          "summary": "Builds a dialog element whose open state is bound to a signal."
+        },
+        {
+          "package": "h",
+          "symbol": "NewSVGSymbol",
+          "kind": "func",
+          "summary": "Makes an SVG symbol with an id, a viewBox and its shapes, usually in a package variable."
+        },
+        {
+          "package": "h",
+          "symbol": "ParseImageManifest",
+          "kind": "func",
+          "summary": "Reads the fw-images.json file that fw build writes."
+        },
+        {
+          "package": "h",
+          "symbol": "RawFragment",
+          "kind": "func",
+          "summary": "Places sanitized HTML as children of an element, with no wrapper element."
+        },
+        {
+          "package": "h",
+          "symbol": "SVGSprite",
+          "kind": "func",
+          "summary": "Writes a symbol as a <symbol> element, so its shapes are defined once in the page."
+        },
+        {
+          "package": "h",
+          "symbol": "WithContext",
+          "kind": "func",
+          "summary": "Wraps a node so its If, Switch, Key and For branches run with the page's context values."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageEntry.Negotiate",
+          "kind": "method",
+          "summary": "Chooses the image variant to serve from an Accept header and the display width."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageManifest.Entries",
+          "kind": "method",
+          "summary": "Returns every source of the manifest, sorted by source path."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageManifest.Lookup",
+          "kind": "method",
+          "summary": "Returns the manifest entry for one source path."
+        },
+        {
+          "package": "h",
+          "symbol": "SVGSymbol.ID",
+          "kind": "method",
+          "summary": "Returns the id attribute of the symbol."
+        },
+        {
+          "package": "h",
+          "symbol": "SVGSymbol.Use",
+          "kind": "method",
+          "summary": "Draws the symbol with a <use> element."
+        },
+        {
+          "package": "h",
+          "symbol": "SVGSymbol.UseLabelled",
+          "kind": "method",
+          "summary": "Draws the symbol with an accessible name, for an icon that carries meaning on its own."
+        },
+        {
+          "package": "h",
+          "symbol": "IFrameOpts",
+          "kind": "type",
+          "summary": "Describes an embedded frame for IFrame: its origins, title, sandbox, features and referrer policy."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageEntry",
+          "kind": "type",
+          "summary": "Describes one source picture: its size, whether it has transparency, and its generated variants."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageManifest",
+          "kind": "type",
+          "summary": "A parsed fw-images.json, which fw build writes when fw.json has an images section."
+        },
+        {
+          "package": "h",
+          "symbol": "ImageVariant",
+          "kind": "type",
+          "summary": "One generated file of a source picture, with its format and size."
+        },
+        {
+          "package": "h",
+          "symbol": "SVGSymbol",
+          "kind": "type",
+          "summary": "An SVG drawing that a page defines once and draws many times with a <use> element."
+        },
+        {
+          "package": "head",
+          "symbol": "Snapshot.Links",
+          "kind": "field",
+          "summary": "The <link> tags of a head snapshot."
+        },
+        {
+          "package": "head",
+          "symbol": "Snapshot.MetaMedia",
+          "kind": "field",
+          "summary": "The media-scoped <meta> tags of a head snapshot."
+        },
+        {
+          "package": "head",
+          "symbol": "Link",
+          "kind": "func",
+          "summary": "Emits a <link> for an icon, web manifest, feed or profile link, with its type, title, hreflang, media and sizes."
+        },
+        {
+          "package": "head",
+          "symbol": "MetaMedia",
+          "kind": "func",
+          "summary": "Emits a <meta> with a media attribute, so two theme-color tags can coexist."
+        },
+        {
+          "package": "head",
+          "symbol": "PrePaint",
+          "kind": "func",
+          "summary": "Sets an attribute on the <html> element before first paint, from a stored value or the colour scheme."
+        },
+        {
+          "package": "head",
+          "symbol": "WithLinkHreflang",
+          "kind": "func",
+          "summary": "Sets the hreflang attribute of a Link."
+        },
+        {
+          "package": "head",
+          "symbol": "WithLinkMedia",
+          "kind": "func",
+          "summary": "Sets the media attribute of a Link, for example to choose an icon by colour scheme."
+        },
+        {
+          "package": "head",
+          "symbol": "WithLinkSizes",
+          "kind": "func",
+          "summary": "Sets the sizes attribute of a Link, for example 192x192 on an icon."
+        },
+        {
+          "package": "head",
+          "symbol": "WithLinkTitle",
+          "kind": "func",
+          "summary": "Sets the title attribute of a Link, such as the name of a feed."
+        },
+        {
+          "package": "head",
+          "symbol": "WithLinkType",
+          "kind": "func",
+          "summary": "Sets the type attribute of a Link, such as image/svg+xml."
+        },
+        {
+          "package": "head",
+          "symbol": "WithPrePaintColorScheme",
+          "kind": "func",
+          "summary": "Chooses light or dark from prefers-color-scheme when no stored value is valid."
+        },
+        {
+          "package": "head",
+          "symbol": "WithPrePaintCookie",
+          "kind": "func",
+          "summary": "Makes PrePaint read its value from the named cookie."
+        },
+        {
+          "package": "head",
+          "symbol": "WithPrePaintFallback",
+          "kind": "func",
+          "summary": "Sets the value PrePaint uses when no stored value is valid and no colour scheme applies."
+        },
+        {
+          "package": "head",
+          "symbol": "WithPrePaintStorage",
+          "kind": "func",
+          "summary": "Makes PrePaint read its value from localStorage under a key."
+        },
+        {
+          "package": "head",
+          "symbol": "WithPrePaintValues",
+          "kind": "func",
+          "summary": "Lists every value the PrePaint script may write to the attribute."
+        },
+        {
+          "package": "head",
+          "symbol": "Collector.RenderPrePaint",
+          "kind": "method",
+          "summary": "Returns the one nonced script that applies the PrePaint directives before first paint."
+        },
+        {
+          "package": "head",
+          "symbol": "LinkOption",
+          "kind": "type",
+          "summary": "Configures optional attributes on a Link."
+        },
+        {
+          "package": "head",
+          "symbol": "LinkTag",
+          "kind": "type",
+          "summary": "A collected <link> directive from Link."
+        },
+        {
+          "package": "head",
+          "symbol": "MetaMediaTag",
+          "kind": "type",
+          "summary": "A collected <meta> directive from MetaMedia."
+        },
+        {
+          "package": "head",
+          "symbol": "PrePaintOption",
+          "kind": "type",
+          "summary": "Configures PrePaint."
+        },
+        {
+          "package": "i18n",
+          "symbol": "Config.NoAcceptLanguage",
+          "kind": "field",
+          "summary": "Skips the Accept-Language step of Negotiate, for sites that take the locale from the path."
+        },
+        {
+          "package": "i18n",
+          "symbol": "Config.NoCookie",
+          "kind": "field",
+          "summary": "Skips the cookie step of Negotiate, even when CookieName is set."
+        },
+        {
+          "package": "i18n",
+          "symbol": "BoundLocale",
+          "kind": "func",
+          "summary": "Returns the locale bound on a context, and whether one is bound."
+        },
+        {
+          "package": "i18n",
+          "symbol": "MergePlurals",
+          "kind": "func",
+          "summary": "Combines several plural tables into one, the later table winning for each key."
+        },
+        {
+          "package": "i18n",
+          "symbol": "Path",
+          "kind": "func",
+          "summary": "Returns the site-relative path for a path in the locale bound on a context."
+        },
+        {
+          "package": "i18n",
+          "symbol": "WithDefaultLocale",
+          "kind": "func",
+          "summary": "Binds the locale that Path leaves without a prefix."
+        },
+        {
+          "package": "replay",
+          "symbol": "ArtifactDOM",
+          "kind": "const",
+          "summary": "The file name of the final serialized DOM in a failure's artifacts."
+        },
+        {
+          "package": "replay",
+          "symbol": "ArtifactFailure",
+          "kind": "const",
+          "summary": "The file name of the failure report in a replay's artifacts."
+        },
+        {
+          "package": "replay",
+          "symbol": "ArtifactSession",
+          "kind": "const",
+          "summary": "The file name of the stamped session in a replay's artifacts, for fw_replay_run to reproduce the failure."
+        },
+        {
+          "package": "replay",
+          "symbol": "EnvArtifactDir",
+          "kind": "const",
+          "summary": "The environment variable that names the directory for failing replay artifacts."
+        },
+        {
+          "package": "replay",
+          "symbol": "MaxDiffChanges",
+          "kind": "const",
+          "summary": "The default cap on the changes DiffHTML lists."
+        },
+        {
+          "package": "replay",
+          "symbol": "MaxDiffDepth",
+          "kind": "const",
+          "summary": "The deepest element nesting DiffHTML accepts."
+        },
+        {
+          "package": "replay",
+          "symbol": "MaxDiffHTMLBytes",
+          "kind": "const",
+          "summary": "The largest HTML document DiffHTML accepts for each side."
+        },
+        {
+          "package": "replay",
+          "symbol": "MaxDiffNodes",
+          "kind": "const",
+          "summary": "The most nodes DiffHTML builds for each side."
+        },
+        {
+          "package": "replay",
+          "symbol": "MetaDOMHTML",
+          "kind": "const",
+          "summary": "The step metadata key for the expected serialized DOM after the step."
+        },
+        {
+          "package": "replay",
+          "symbol": "MetaDOMHash",
+          "kind": "const",
+          "summary": "The step metadata key for the expected DOM hash after the step."
+        },
+        {
+          "package": "replay",
+          "symbol": "ReplayResult.Divergence",
+          "kind": "field",
+          "summary": "The first step whose DOM differs from its expectation, or nil."
+        },
+        {
+          "package": "replay",
+          "symbol": "ReplayResult.StepDurations",
+          "kind": "field",
+          "summary": "The wall time of each step, parallel to the trace."
+        },
+        {
+          "package": "replay",
+          "symbol": "StepTrace.Diverged",
+          "kind": "field",
+          "summary": "True when the DOM hash differs from the expected hash."
+        },
+        {
+          "package": "replay",
+          "symbol": "StepTrace.Expected",
+          "kind": "field",
+          "summary": "The step's recorded DOM hash, empty when the session has none."
+        },
+        {
+          "package": "replay",
+          "symbol": "DiffHTML",
+          "kind": "func",
+          "summary": "Lists the structural differences between the expected and the actual HTML, capped."
+        },
+        {
+          "package": "replay",
+          "symbol": "ReportOf",
+          "kind": "func",
+          "summary": "Converts a replay result into the JSON-friendly Report."
+        },
+        {
+          "package": "replay",
+          "symbol": "Stamp",
+          "kind": "func",
+          "summary": "Returns a session with each step's expectation taken from a run known to be good."
+        },
+        {
+          "package": "replay",
+          "symbol": "ValidateExpectations",
+          "kind": "func",
+          "summary": "Checks the expected hashes of a session before any step runs."
+        },
+        {
+          "package": "replay",
+          "symbol": "WriteFailureArtifacts",
+          "kind": "func",
+          "summary": "Writes a failing replay's report, DOM and session into a directory."
+        },
+        {
+          "package": "replay",
+          "symbol": "DOMChange",
+          "kind": "type",
+          "summary": "One structural difference between the expected and the actual DOM."
+        },
+        {
+          "package": "replay",
+          "symbol": "DOMDiff",
+          "kind": "type",
+          "summary": "A capped structural comparison of two serialized DOM trees."
+        },
+        {
+          "package": "replay",
+          "symbol": "Divergence",
+          "kind": "type",
+          "summary": "The first step whose DOM differs from its expectation."
+        },
+        {
+          "package": "replay",
+          "symbol": "FailureReport",
+          "kind": "type",
+          "summary": "The content of the failure artifact."
+        },
+        {
+          "package": "replay",
+          "symbol": "Report",
+          "kind": "type",
+          "summary": "The JSON-friendly outcome of a replay, shared by the test runner and the fw replay commands."
+        },
+        {
+          "package": "replay",
+          "symbol": "ReportStep",
+          "kind": "type",
+          "summary": "A step trace with the wall time of its step."
+        },
+        {
+          "package": "replay",
+          "symbol": "SignalChange",
+          "kind": "type",
+          "summary": "A signal write observed during a step."
+        },
+        {
+          "package": "router",
+          "symbol": "LinkOptions.NoStickyQuery",
+          "kind": "field",
+          "summary": "Leaves a link's href without the query parameters that StickyQuery keeps."
+        },
+        {
+          "package": "router",
+          "symbol": "StickyQuery",
+          "kind": "func",
+          "summary": "Option that keeps the named query parameters across in-app navigations. A trailing * matches a prefix."
+        },
+        {
+          "package": "router",
+          "symbol": "WithoutStickyQuery",
+          "kind": "func",
+          "summary": "Navigation option that stops the sticky query parameters being added to one navigation."
+        },
+        {
+          "package": "router",
+          "symbol": "Mux.Patterns",
+          "kind": "method",
+          "summary": "Returns the registered route patterns, in registration order."
+        },
+        {
+          "package": "rpc",
+          "symbol": "CallFromContext",
+          "kind": "func",
+          "summary": "Returns a copy of the RPC call being handled under a context, and false outside a handler."
+        },
+        {
+          "package": "rpc",
+          "symbol": "Cookie",
+          "kind": "func",
+          "summary": "Returns a cookie of the request of the RPC being handled under a context."
+        },
+        {
+          "package": "rpc",
+          "symbol": "JSONCodec",
+          "kind": "func",
+          "summary": "Returns the codec RPC uses for its JSON wire format."
+        },
+        {
+          "package": "rpc",
+          "symbol": "RequestHeader",
+          "kind": "func",
+          "summary": "Returns the first value of a request header of the RPC being handled under a context."
+        },
+        {
+          "package": "rpc",
+          "symbol": "Registry.BootCodec",
+          "kind": "method",
+          "summary": "Returns the codec app uses for route data in __fw_boot when WithRPC is set and no boot codec is given."
+        },
+        {
+          "package": "sanitize",
+          "symbol": "ProsePolicy",
+          "kind": "func",
+          "summary": "The allow-list for long-form rich text, such as HTML from a Markdown renderer."
+        },
+        {
+          "package": "sanitize",
+          "symbol": "Policy.Clone",
+          "kind": "method",
+          "summary": "Returns a deep copy of a policy."
+        },
+        {
+          "package": "sanitize",
+          "symbol": "Policy.With",
+          "kind": "method",
+          "summary": "Returns a copy of a policy that also allows the given tags and attributes."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "FieldLong",
+          "kind": "const",
+          "summary": "Prints a date component as its full name, such as March or Wednesday."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "FieldNarrow",
+          "kind": "const",
+          "summary": "Prints a date component as its narrowest form, such as M or W."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "FieldNumeric",
+          "kind": "const",
+          "summary": "Prints a date component as a plain number."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "FieldShort",
+          "kind": "const",
+          "summary": "Prints a date component as an abbreviated name, such as Mar or Wed."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "FieldTwoDigit",
+          "kind": "const",
+          "summary": "Prints a date component as a number padded to two digits, such as 05."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "DateTimeOptions.Day",
+          "kind": "field",
+          "summary": "Day component of a date, with a DateFieldWidth value."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "DateTimeOptions.Month",
+          "kind": "field",
+          "summary": "Month component of a date, with a DateFieldWidth value."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "DateTimeOptions.Weekday",
+          "kind": "field",
+          "summary": "Weekday component of a date, with a DateFieldWidth value."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "DateTimeOptions.Year",
+          "kind": "field",
+          "summary": "Year component of a date, with a DateFieldWidth value."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "DateFieldWidth",
+          "kind": "type",
+          "summary": "The display width of one date component in DateTimeOptions."
+        },
+        {
+          "package": "web/observers",
+          "symbol": "ScrollSpy",
+          "kind": "func",
+          "summary": "Reports the id of the section in the top 40 percent of the viewport as the page scrolls."
+        },
+        {
+          "package": "web/storage",
+          "symbol": "CookieSignal",
+          "kind": "func",
+          "summary": "Returns a reactive stored signal backed by one named cookie."
+        }
+      ],
+      "deprecated": [
+        {
+          "package": "h",
+          "symbol": "Items",
+          "kind": "func",
+          "replacement": "h.Group",
+          "removeIn": "2.0.0",
+          "reason": "Items is an alias of Group that behaves identically; Group is the canonical bundling helper."
+        }
+      ],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "app",
+          "topic": "Compression",
+          "hint": "SSR documents and text public files are gzipped by default. Use app.WithoutCompression() behind a CDN that already compresses, or on pages that echo input next to a non-cookie secret."
+        },
+        {
+          "package": "app",
+          "topic": "Security headers",
+          "hint": "Permissions-Policy, Cross-Origin-Resource-Policy, HSTS over HTTPS and Content-Language are sent by default. Adjust them with the With* header options."
+        },
+        {
+          "package": "app",
+          "topic": "Wasm download",
+          "hint": "The default load mode is LoadEager with a low-priority preload. Use LoadAfterPaint or LoadIdle to start the download later."
+        },
+        {
+          "package": "h",
+          "topic": "Hydration markers",
+          "hint": "A bound text that is the only child of its element has no closing marker. Hydration is unchanged; exact-HTML snapshots need regenerating."
+        },
+        {
+          "package": "h",
+          "topic": "h.Items",
+          "hint": "Items is deprecated; use h.Group."
+        },
+        {
+          "package": "rpc",
+          "topic": "Boot codec",
+          "hint": "With WithRPC set, the boot codec defaults to rpc.JSONCodec(); WithBootCodec still wins."
+        },
+        {
+          "package": "app",
+          "topic": "SSR cache",
+          "hint": "Renders that read a cookie or header through app.Cookie, app.Header or rpc.Cookie are not stored by the route cache."
+        },
+        {
+          "package": "web/intl",
+          "topic": "Native number layout",
+          "hint": "Server-side number formatting for es, es-MX, ar, pl, pt-PT and other locales now matches Chromium."
+        },
+        {
+          "package": "cmd/fw",
+          "topic": "fw test lanes",
+          "hint": "fw test --lane browser and perf run in managed browsers of a running fw dev unless --url or --script is given."
+        },
+        {
+          "package": "cmd/fw",
+          "topic": "Managed writes",
+          "hint": "A write the page already received is not resent after a disconnect; the caller gets FW-MCP-PAGE-LOST."
+        },
+        {
+          "package": "devtools",
+          "topic": "Break",
+          "hint": "In fwdev builds an unconfigured Break in a person's tab runs a debugger statement. Agent sessions only record."
+        }
+      ]
     }
   ]
 }

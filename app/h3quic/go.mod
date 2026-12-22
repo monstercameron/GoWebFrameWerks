@@ -3,7 +3,7 @@ module github.com/monstercameron/GoWebFrameWerks/app/h3quic
 go 1.26.0
 
 require (
-	github.com/monstercameron/GoWebFrameWerks v1.19.0
+	github.com/monstercameron/GoWebFrameWerks v1.20.0
 	github.com/quic-go/quic-go v0.67.0
 )
 

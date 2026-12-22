@@ -125,7 +125,7 @@ the Wire `v0.3.0` and Widgets `v0.15.3` tags. Widgets has no tunnel client.
 | Wire `interop/ingress/browserwasm` | Wire `v0.3.0` | Wasm `Dial` to `wss://.../ws` | Runs in Wire's own interop harness. Not run here. |
 | Wire `interop/native`, `interop/ingress` | Wire `v0.3.0` | Native `Dial` and `UpstreamProxy`; its own Extended CONNECT ingress | Wire's ingress is third-party code to this repository. Not run here, and not installed here. |
 
-## Previous-release Wasm compatibility
+## Previous-release Wasm compatibility <!-- fw:history -->
 
 `TestWasmClientPreviousReleaseCompatibility` builds the `v1.19.0` server and
 Wasm client from the local git objects at test time. It does not commit

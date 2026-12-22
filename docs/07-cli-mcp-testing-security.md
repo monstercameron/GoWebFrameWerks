@@ -50,7 +50,29 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.19.0
+## Migrating to v1.20.0
+
+Application code builds as before: no exported symbol was removed or changed. The changes below alter what a running application sends, or how a tool or test behaves, so check them before upgrading.
+
+- **gzip.** SSR documents and text public files are compressed by default. Use `app.WithoutCompression()` behind a CDN that already compresses, or on a page that reflects request input next to a secret that is not in a cookie.
+- **Wasm download.** `app.WithClientLoad` defaults to `LoadEager`, and under SSR the preload is `fetchpriority="low"`. Choose `LoadAfterPaint` or `LoadIdle` to start the download later.
+- **Security headers.** SSR responses send a default `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-origin` on HTML and `Strict-Transport-Security` over HTTPS (never for `localhost` or an IP literal). Set `app.WithPermissionsPolicy`, `app.WithCrossOriginResourcePolicy`, `app.WithHSTS` or `app.WithContentLanguage` to change one, and check that a feature you use is still allowed.
+- **Hydration markers.** A bound text or number that is the only child of its element has no closing marker. Hydration is unchanged, but exact-HTML snapshots of SSR output change and need regenerating.
+- **SSR cache.** A route whose render reads a cookie or header through `app.Cookie`, `app.Header` or `rpc.Cookie` is not stored by the route cache.
+- **Boot codec.** With `app.WithRPC`, the boot codec is `rpc.JSONCodec()` unless `app.WithBootCodec` names another codec.
+- **Native number formatting.** Server output for `es`, `es-MX`, `ar`, `pl`, `pt-PT` and other locales now matches Chromium.
+- **Deprecated alias.** `h.Items` still works. Use `h.Group`.
+- **Development build.** `fw dev` writes `.fw/dev`, so a release `dist` is no longer replaced by a development rebuild. A server built without `-tags=production` logs that development checks are on.
+- **Release build.** `fw release` minifies `loader.js` and `wasm_exec.js`, and the manifest and SRI describe the minified bytes. `/_fw/assets` no longer serves source maps or symbol files.
+- **Test lanes.** `fw test --lane browser` and `--lane perf` run in the managed browsers of a running `fw dev`, unless `--url` or `--script` is given.
+- **`fw check`.** Version mismatches between the framework and Wire, unbound typed procedures and deployment mistakes now fail the check.
+- **Managed browsers.** A write that the page already received is not sent again when the page drops. The caller gets `FW-MCP-PAGE-LOST` and should decide whether to retry.
+- **Dev builds.** `devtools.Break` in a person's tab pauses at a `debugger` statement when DevTools is open. Agent sessions only record.
+- **`LiveCollection`.** `stop()` called inside a poll returns without waiting for that poll.
+
+---
+
+## Migrating to v1.19.0 <!-- fw:history -->
 
 Application code builds as before: the new `devtools` and `rx` functions are opt-in and compile to nothing without `-tags fwdev`. Agents and scripts that use `fw mcp` should check these behaviour changes.
 

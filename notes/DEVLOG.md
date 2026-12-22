@@ -4,7 +4,7 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
-## Unreleased — Go Lines From Wasm, Without DWARF (#145, `2026-12-21`)
+## v1.20.0 — Go Lines From Wasm, Without DWARF (#145, `2026-12-22`)
 
 - Precision. Go's own line table (`pclntab`) maps a Wasm function and offset to `file:line`, on `-s -w` builds too. It is exact at a call, because a call resumes from its own position, and block-granular elsewhere. In the measured builds about two thirds of calls were exact, calls were about 1% of instructions, and about three quarters of the other instructions sat in a block of one line; the rest held up to 15. It holds no variable names, types or locations. The `funcdata` pointer maps say which words of a frame are live pointers at a call, not which variables they are. The numbers and method are in `docs/wasm-line-mapping.md`.
 - The browser stack is not the Go stack. Go unwinds the Wasm stack on a goroutine switch or stack growth, so a recovered panic is logged with none of the panicking frames. Mapping Wasm frames alone could not say which call failed; `fwdev` builds now print Go's own trace, and the dev server maps the Wasm frames that other console entries do have, with the module of the build the page fetched.
@@ -13,7 +13,9 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
-## Unreleased — An Agent Debugging Loop, Measured (`2026-12-22`)
+---
+
+## v1.20.0 — An Agent Debugging Loop, Measured (`2026-12-22`)
 
 - The `debug-a-page` and `test-a-change` skills and their MCP prompts name only tools in the registry; `TestDebugSkillsNameOnlyRegisteredTools` fails when they drift. Every example call in `docs/14` section 9 and `docs/07` is checked against its tool's input schema.
 - Seeded-bug run (`bench/agent-eval/mcpdebug`): the header badge stayed at `Cart (0)` after two apple clicks. The cause was an effect that read the apple count with `rx.Untracked()`. Run on the Haiku 5.5 model (`claude-haiku-5-5`), 2026-12-22 02:39–02:46 UTC. It was not an independent agent: the operator wrote the bug and drove the MCP tools directly through a small stdio-free HTTP bridge, with no subagent. Its result is still the truth of this run.
@@ -23,6 +25,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 - Tool finding: after the dev server rebuilt the app, `fw_browser_list` still showed the old session but `fw_drive` returned an `unknown session` error. A new session worked. `fw_why` named the owner of the badge but not the signal behind it.
 - Independent run, 2026-12-22 03:00 UTC: a fresh `claude-haiku-5-5` agent got the protocol's task text, the tool bridge and nothing about the cause. The words "seeded-bug" and "grader" were taken out of the copy's comments. It found the cause, its fix passed the grader, and it confirmed `Cart (2)` on the live page. It made 22 `tools/call` requests in 33 seconds, 5 of them for the final clean-up. No browser, debug session, fault rule or lease was left.
 - What that run does and does not show: the tools narrowed the fault (`fw_trace_causal` showed the apple writes with no effect after them), but the agent then read all of `cart/` to find the line, and the fixture is small enough to solve by reading alone. It never opened the two skills. Its one real stumble was `fw_drive` with a snapshot ref after `fw_navigate` (`target not found: ref:e3`); a new `fw_snapshot` fixed it. The "unknown session" failure above did not recur: the session survived the rebuild.
+
+
+- Gzip and the external stylesheet, measured on `examples/02-todo-typed-css` at `/` (raw / gzip bytes): before #169 the page was 10127 / 3080 with 5766 / 1600 of inline CSS. The adjacent-layer merge brings the inline CSS to 5731 / 1597. `WithExternalCSS` moves it out to a shared 1219 / 508 sheet, so a repeat visit fetches only the 9287 / 2764 page. The first visit pays about 190 bytes of gzip for the second stream (#185). Gzip here is Go's `compress/gzip` at level 9, since brotli is not in the standard library.
+- Compression is on by default in `app.Handler`. It is skipped for any response that sets a cookie, because compressed bodies that echo input next to a secret can leak the secret through their length (BREACH). That case is documented on `WithCompression` and is the reason `WithoutCompression` exists (#166).
+- Async stacks in `fwdev` builds cost 359 µs per click with the hooks on and 290 µs off, the median of five rounds measured headless with DevTools closed. The rounds overlap, so the gap is a bound, not a precise figure. Production builds keep their exact size behind a constant-false guard (#146).
+- The bench gate fails a regression only when its delta is larger than the measured run-to-run spread, taken as the baseline's interquartile range capped at 10 points. A noisy run cannot excuse its own regression (#132).
+- `fw_trace` checks the saved file against the Trace Event Format that Chrome's Performance panel reads, and an invalid file fails the tool (#142).
+- A `LiveCollection` that stops itself from inside its own poll waited for that poll, which was waiting for it. Stop now cancels and returns on the polling goroutine, and no longer holds a `sync.Once` while it waits (#132).
 
 ---
 

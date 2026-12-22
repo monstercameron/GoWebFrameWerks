@@ -16,7 +16,7 @@ Application-owned Go request/response/event contract ──shared by clients and
 
 Werks owns reusable RPC, rendering, and CLI extension points. Widgets owns
 presentation and interaction, including form behavior. Wire owns deployment,
-application policy, and provider implementations (released as v0.3.0). The
+application policy, and provider implementations (released as v0.3.0). The <!-- fw:history -->
 application owns the Go contract types and shares them across Wasm and native
 clients. Werks must not depend on Widgets or Wire, and Widgets must not absorb
 Wire deployment or provider policy.
@@ -31,7 +31,7 @@ app alone does not prove shared state, delegated access or durable delivery.
 `scripts/downstream/feedproof` is the exit test. It generates the feed, then
 overlays a hand-written app (`testdata/app`): the server, the UI session and
 the native client are replaced and use Wire's PostgreSQL providers. It builds
-against published Widgets v0.15.3 and Wire v0.3.0, with a `replace` for Werks
+against published Widgets v0.15.3 and Wire v0.3.0, with a `replace` for Werks <!-- fw:history -->
 only. It runs two server processes on one PostgreSQL database behind its own
 TLS HTTP/2 reverse proxy, with real Chrome, a native gRPC client and an MCP
 agent.
@@ -66,7 +66,7 @@ arm64). Nothing here has passed on GitHub Actions yet. "Step N" is the
 | 3.4 | SSR, RPC, gRPC and the MCP tool apply the same resource check, allowed and denied | step 3 | Pass |
 | 4.1 | Drain and roll both instances under an open tab | step 4 | Pass. Each drained process exits 0 on SIGTERM. |
 | 4.2 | Subscribers recover from their cursor with no loss or duplicate | step 4 (browser tab and native subscriber) | Pass |
-| 4.3 | A tab built with Werks v1.19.0 stays usable against the new servers | step 4 | Pass. The pending draft survives the roll. |
+| 4.3 | A tab built with Werks v1.19.0 stays usable against the new servers | step 4 | Pass. The pending draft survives the roll. <!-- fw:history --> |
 | 4.4 | No leaked workers | step 4 | Pass. Goroutines settle after repeated subscriptions and each process exits with at most two. |
 | 4.5 | Trace and tested version tuple with sensitive content removed | step 5; `TestRedaction` | Pass |
 | #94 | Subprotocol agreement on the handshake | `go test ./rpc/grpcws -run 'TestSubprotocolServerSelection\|TestNativeClientRequiresSelectedSubprotocol'` | Pass |
