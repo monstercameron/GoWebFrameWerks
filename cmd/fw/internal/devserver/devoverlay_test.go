@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -107,6 +108,9 @@ func TestDevOverlayServerEmbedsDevBuildAndLeavesDistAlone(t *testing.T) {
 		t.Fatalf("writeDevOverlay: %v", err)
 	}
 	bin := filepath.Join(t.TempDir(), "server")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-overlay="+overlay, "-o", bin, "./server")
 	build.Dir = project
 	if out, err := build.CombinedOutput(); err != nil {

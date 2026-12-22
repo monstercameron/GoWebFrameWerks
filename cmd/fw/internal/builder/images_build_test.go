@@ -19,47 +19,6 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
 
-// fakeEncoderScripts are POSIX shell stand-ins for avifenc and cwebp. They
-// write their quality flag into the output, so tests can see which quality the
-// build asked for, and they fail when the input PNG is missing.
-var fakeEncoderScripts = map[string]string{
-	"avifenc": `#!/bin/sh
-q=""; prev=""; in=""; out=""
-for a; do
-  case "$a" in --version) echo "fake avifenc 1.0"; exit 0;; esac
-  if [ "$prev" = "--qcolor" ]; then q="$a"; fi
-  case "$a" in *.png) in="$a";; esac
-  out="$a"; prev="$a"
-done
-[ -s "$in" ] || exit 3
-printf 'FAKE-AVIF q=%s\n' "$q" > "$out"
-`,
-	"cwebp": `#!/bin/sh
-q=""; prev=""; in=""; out=""
-for a; do
-  case "$a" in -version) echo "fake cwebp 1.0"; exit 0;; esac
-  if [ "$prev" = "-q" ]; then q="$a"; fi
-  if [ "$prev" = "-o" ]; then out="$a"; fi
-  case "$a" in *.png) in="$a";; esac
-  prev="$a"
-done
-[ -s "$in" ] || exit 3
-printf 'FAKE-WEBP q=%s\n' "$q" > "$out"
-`,
-}
-
-// installFakeEncoders puts fake avifenc and cwebp first on PATH for one test.
-func installFakeEncoders(t *testing.T) {
-	t.Helper()
-	dir := t.TempDir()
-	for name, body := range fakeEncoderScripts {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-}
-
 // gradientImage returns a w×h picture with a colour ramp, so resizing has
 // something to do.
 func gradientImage(w, h int, alpha bool) *image.NRGBA {
@@ -298,12 +257,9 @@ func TestBuildImagesMissingEncoderIsCodedError(t *testing.T) {
 }
 
 func TestBuildImagesFailingEncoderIsCodedError(t *testing.T) {
-	dir := t.TempDir()
 	// An encoder that exits non-zero with a message: the build must surface it.
-	if err := os.WriteFile(filepath.Join(dir, "cwebp"), []byte("#!/bin/sh\necho boom >&2\n[ \"$1\" = -version ] && { echo v; exit 0; }\nexit 7\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
+	installFakeEncoders(t)
+	t.Setenv(fakeEncoderFail, "1")
 	pub := writeFixturePictures(t)
 	_, err := runBuildImages(t, pub, t.TempDir(), imagesTestConfig([]int{320}, []string{"webp"}))
 	if code := imageErrCode(err); code != "FW-IMAGE-ENCODER" {

@@ -1,11 +1,11 @@
 package tools
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -118,11 +118,12 @@ func TestSymbolicateFallsBackWithReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, repl := []byte("go1.27.5"), []byte("go1.24.5")
-	if !bytes.Contains(data, old) {
-		t.Fatal("module does not name go1.27.5")
+	// The same length, whichever release built the module: go1.NN becomes go1.24.
+	release := regexp.MustCompile(`go1\.[0-9]{2}`)
+	if !release.Match(data) {
+		t.Fatal("module names no Go release")
 	}
-	data = bytes.ReplaceAll(data, old, repl)
+	data = release.ReplaceAll(data, []byte("go1.24"))
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}

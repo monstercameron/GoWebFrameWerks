@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -235,6 +236,9 @@ func TestSSRExportInChrome(t *testing.T) {
 	}
 
 	bin := filepath.Join(t.TempDir(), "server")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.CommandContext(ctx, "go", "build", "-tags=production", "-o", bin, "./cmd/server")
 	build.Dir = project
 	if o, err := build.CombinedOutput(); err != nil {
