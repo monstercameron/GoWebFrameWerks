@@ -71,7 +71,6 @@ type benchGateComparison struct {
 const (
 	defaultBenchMaxScenarioRegression = 0.10
 	defaultBenchMaxOverallRegression  = 0.10
-	maxSpreadAdjustedRegressionCap    = 0.10
 	benchSpreadWarningPct             = 10.0
 	subMsBaselineNoiseCeilingMs       = 0.500001
 )
@@ -137,81 +136,6 @@ func evaluateBenchGateParsed(res, base benchGateFile, maxRegression float64, std
 
 func isValidPositiveFloat(v float64) bool {
 	return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
-}
-
-func effectiveScenarioRegressionLimit(maxRegression float64, sp *benchSpread) (effective float64, spreadWarn bool) {
-	// Strict median gate: never widen the regression ceiling beyond maxRegression
-	// (or maxSpreadAdjustedRegressionCap = 10% for spread adjustment). High variance
-	// is surfaced explicitly as a warning so regressions cannot hide behind noise.
-	effective = maxRegression
-	if sp == nil {
-		return effective, false
-	}
-	relSpreadPct := sp.RelSpreadPct
-	if (math.IsNaN(relSpreadPct) || math.IsInf(relSpreadPct, 0) || relSpreadPct <= 0) &&
-		isValidPositiveFloat(sp.IQR) && isValidPositiveFloat(sp.Median) {
-		relSpreadPct = (sp.IQR / sp.Median) * 100.0
-	}
-	if math.IsNaN(relSpreadPct) || math.IsInf(relSpreadPct, 0) || relSpreadPct <= 0 {
-		return effective, false
-	}
-	if relSpreadPct > benchSpreadWarningPct {
-		return effective, true
-	}
-	return effective, false
-}
-
-// benchVerdict is the outcome of judging one median against its limit.
-type benchVerdict int
-
-const (
-	// benchPass: the median is within the regression limit.
-	benchPass benchVerdict = iota
-	// benchFlag: the median is over the limit, but the change is inside the
-	// measured run-to-run spread, so it is reported and does not fail the gate.
-	benchFlag
-	// benchFail: the median is over the limit and the change is larger than the
-	// measured spread.
-	benchFail
-)
-
-// judgeBenchMedian decides one median-of-runs comparison. base is the baseline
-// median, curr the current median and maxRegression the allowed fraction (0.10
-// for 10%). sp is the measured spread of the current runs, or nil.
-//
-// A change fails only when it is over the limit and larger than the measured
-// spread of the current runs. The spread is taken as a relative range
-// ((Max-Min)/Median, or RelSpreadPct when the range is absent) applied to curr,
-// so the decision does not depend on the metric's unit.
-func judgeBenchMedian(base, curr, maxRegression float64, sp *benchSpread) benchVerdict {
-	if !isValidPositiveFloat(base) || !isValidPositiveFloat(curr) {
-		return benchFail
-	}
-	if curr <= base*(1.0+maxRegression)+1e-9 {
-		return benchPass
-	}
-	if curr-base <= benchSpreadBand(curr, sp) {
-		return benchFlag
-	}
-	return benchFail
-}
-
-// benchSpreadBand returns the absolute run-to-run band for a median of curr,
-// or 0 when no usable spread was measured.
-func benchSpreadBand(curr float64, sp *benchSpread) float64 {
-	if sp == nil {
-		return 0
-	}
-	rel := 0.0
-	if isValidPositiveFloat(sp.Median) && sp.Max > sp.Min {
-		rel = (sp.Max - sp.Min) / sp.Median
-	} else if isValidPositiveFloat(sp.RelSpreadPct) {
-		rel = sp.RelSpreadPct / 100.0
-	}
-	if math.IsNaN(rel) || math.IsInf(rel, 0) || rel <= 0 {
-		return 0
-	}
-	return curr * rel
 }
 
 func formatBenchSpread(sp *benchSpread) string {
@@ -285,6 +209,7 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 	sort.Strings(allNames)
 
 	hasSpread := res.Runs > 1 || res.MountSubset.Spread != nil
+	var flags []string
 	var parityFails []string
 	parityOK := 0
 	for _, name := range allNames {
@@ -376,42 +301,41 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 			continue
 		}
 
-		effectiveMax, spreadWarn := effectiveScenarioRegressionLimit(maxRegression, rc.Spread)
 		ratio := currMetric / baseMetric
-		limit := baseMetric * (1.0 + effectiveMax)
+		limit := baseMetric * (1.0 + maxRegression)
+		noise := benchNoise(bc.Spread, maxBenchScenarioNoise)
+		spreadWarn := benchSpreadWarn(rc.Spread)
 		deltaPct := (ratio - 1.0) * 100.0
 		effectiveRatio := ratio
+
+		failAt := baseMetric * (1.0 + maxRegression + noise)
 
 		status := "PASS"
 		if unit == "0ms" {
 			status = "PASS (0.0ms)"
 		} else if unit == "subms" {
 			status = "PASS (<=0.5ms noise)"
-		} else if ratio > (1.0+effectiveMax)+1e-9 {
-			// Sub-millisecond scenarios (FW <= 1.0ms or sub-ms Vanilla denominator < 1.0ms)
-			// suffer from browser performance.now() quantization where a 0.1-0.2ms
-			// tick flip looks like a +25%..+100% ratio regression despite <= 0.5ms FW change.
-			subMsNoise := rc.FWMedianMs > 0 && bc.FWMedianMs > 0 &&
-				((rc.FWMedianMs <= 1.0 && bc.FWMedianMs <= 1.0) ||
-					(rc.VanillaMedianMs > 0 && bc.VanillaMedianMs > 0 && rc.VanillaMedianMs < 1.0 && bc.VanillaMedianMs < 1.0)) &&
-				(rc.FWMedianMs-bc.FWMedianMs) <= subMsBaselineNoiseCeilingMs
-			if subMsNoise {
-				status = fmt.Sprintf("PASS (+%.1f%%, <=0.5ms noise)", deltaPct)
+		} else if ratio > (1.0+maxRegression)+1e-9 {
+			verdict := judgeBenchMedian(baseMetric, currMetric, maxRegression, noise)
+			switch {
+			case benchTimerJitter(currMetric, limit, rc, bc):
+				status = fmt.Sprintf("FLAG (+%.1f%%, <=0.5ms noise: within %d timer ticks)", deltaPct, benchTimerTicks)
 				effectiveRatio = 1.0
-			} else {
-				switch judgeBenchMedian(baseMetric, currMetric, effectiveMax, rc.Spread) {
-				case benchFlag:
-					status = fmt.Sprintf("FLAG (+%.1f%%, inside measured spread %.1f%%)", deltaPct, rc.Spread.RelSpreadPct)
-				default:
-					status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
-					if spreadWarn && rc.Spread != nil {
-						status = fmt.Sprintf("FAIL (+%.1f%%, SPREAD WARN %.1f%%)", deltaPct, rc.Spread.RelSpreadPct)
-					}
-					regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
-						name, unit, currMetric, limit, baseMetric, deltaPct))
+				verdict = benchFlag
+			case verdict == benchFlag:
+				status = fmt.Sprintf("FLAG (+%.1f%%, inside baseline IQR %.1f%%)", deltaPct, noise*100)
+			default:
+				status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
+				if spreadWarn {
+					status = fmt.Sprintf("FAIL (+%.1f%%, SPREAD WARN %.1f%%)", deltaPct, rc.Spread.RelSpreadPct)
 				}
+				regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
+					name, unit, currMetric, baseMetric*(1+maxRegression+noise), baseMetric, deltaPct))
 			}
-		} else if spreadWarn && rc.Spread != nil {
+			if verdict == benchFlag {
+				flags = append(flags, fmt.Sprintf("`%s` %s %.3f against %.3f: %s", name, unit, currMetric, baseMetric, status))
+			}
+		} else if spreadWarn {
 			status = fmt.Sprintf("PASS (SPREAD WARN %.1f%%)", rc.Spread.RelSpreadPct)
 		}
 		logRatioSum += math.Log(effectiveRatio)
@@ -419,14 +343,14 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 
 		if hasSpread {
 			fmt.Fprintf(stdout, "%-28s %6s %12.3f %12.3f %+9.1f%% %-18s %12.3f  %s\n",
-				name, unit, baseMetric, currMetric, deltaPct, spreadText, limit, status)
+				name, unit, baseMetric, currMetric, deltaPct, spreadText, failAt, status)
 			fmt.Fprintf(&md, "| `%s` | %s | %.3f | %.3f | %+.1f%% | %s | %.3f | %s |\n",
-				name, unit, baseMetric, currMetric, deltaPct, spreadText, limit, status)
+				name, unit, baseMetric, currMetric, deltaPct, spreadText, failAt, status)
 		} else {
 			fmt.Fprintf(stdout, "%-28s %6s %12.3f %12.3f %+9.1f%% %12.3f  %s\n",
-				name, unit, baseMetric, currMetric, deltaPct, limit, status)
+				name, unit, baseMetric, currMetric, deltaPct, failAt, status)
 			fmt.Fprintf(&md, "| `%s` | %s | %.3f | %.3f | %+.1f%% | %.3f | %s |\n",
-				name, unit, baseMetric, currMetric, deltaPct, limit, status)
+				name, unit, baseMetric, currMetric, deltaPct, failAt, status)
 		}
 	}
 
@@ -437,9 +361,11 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 		geoMeanRatio := math.Exp(logRatioSum / float64(comparedCount))
 		geoMeanDeltaPct := (geoMeanRatio - 1.0) * 100.0
 		overallStatus := "PASS"
-		switch judgeBenchMedian(1.0, geoMeanRatio, maxOverallRegression, res.MountSubset.Spread) {
+		overallNoise := benchNoiseCapped(benchOverallIQR(base), maxBenchOverallNoise)
+		switch judgeBenchMedian(1.0, geoMeanRatio, maxOverallRegression, overallNoise) {
 		case benchFlag:
-			overallStatus = fmt.Sprintf("FLAG (+%.1f%%, inside measured spread)", geoMeanDeltaPct)
+			overallStatus = fmt.Sprintf("FLAG (+%.1f%%, inside baseline IQR %.1f%%)", geoMeanDeltaPct, overallNoise*100)
+			flags = append(flags, "overall geomean: "+overallStatus)
 		case benchFail:
 			overallStatus = fmt.Sprintf("FAIL (+%.1f%%)", geoMeanDeltaPct)
 			overallErr = fmt.Sprintf("overall geomean ratio %.3fx (+%.1f%%) exceeds limit %.3fx (+%.1f%%)",
@@ -462,6 +388,9 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 	}
 
 	md.WriteString("\n")
+	if len(flags) > 0 {
+		fmt.Fprintf(&md, "#### Flagged: over the limit, not failing the gate (%d)\n\n- %s\n\n", len(flags), strings.Join(flags, "\n- "))
+	}
 	appendStepSummary(md.String())
 
 	if len(parityFails) > 0 {

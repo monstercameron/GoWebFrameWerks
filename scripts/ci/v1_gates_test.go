@@ -580,23 +580,23 @@ func TestRunBenchGate(t *testing.T) {
 			t.Fatalf("expected krause-create-1k in error, got: %v", err)
 		}
 
-		// The same +20% (2.0 -> 2.40) inside a 50% spread (1.8..3.0 around 2.40, a 1.2
-		// range) is noise by the measured spread: FLAG, and the gate passes.
-		c.Spread = &benchSpread{Runs: 5, Min: 1.8, Median: 2.40, Max: 3.0, RelSpreadPct: 50.0}
+		// A 50% spread in the current runs excuses nothing: only the baseline's
+		// runs say how much this scenario moves by itself.
+		c.Spread = &benchSpread{Runs: 5, Min: 1.8, Median: 2.40, Max: 3.0, IQR: 0.8, RelSpreadPct: 50.0}
 		currDoc.Comparison["krause-create-1k"] = c
-		currRawFlag, _ := json.Marshal(currDoc)
-		writeTestFile(t, currPath, string(currRawFlag))
+		currRawNoisy, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRawNoisy))
 
 		out.Reset()
 		if err := runBenchGateTo([]string{
 			"--baseline=" + basePath,
 			"--current=" + currPath,
 			"--max-regression=0.10",
-		}, &out); err != nil {
-			t.Fatalf("expected PASS (FLAG) for +20%% regression inside a 50%% spread, got: %v\n%s", err, out.String())
+		}, &out); err == nil {
+			t.Fatalf("expected FAIL for +20%% regression with a noisy current run, got nil\n%s", out.String())
 		}
-		if !strings.Contains(out.String(), "FLAG (+20.0%, inside measured spread 50.0%)") {
-			t.Fatalf("expected FLAG status for krause-create-1k, got:\n%s", out.String())
+		if !strings.Contains(out.String(), "FAIL (+20.0%, SPREAD WARN 50.0%)") {
+			t.Fatalf("expected FAIL with spread warning for krause-create-1k, got:\n%s", out.String())
 		}
 	})
 }
