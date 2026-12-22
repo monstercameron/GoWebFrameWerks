@@ -1381,6 +1381,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 
 	renderStart := time.Now()
 	reqCtx, rootOwner := rx.NewRootContext(ctx)
+	reqCtx = withRequest(reqCtx, r)
 	rxinternal.EnableBootRecording(rootOwner.Runtime())
 	defer rootOwner.Dispose()
 	rxinternal.DeferEffects(rootOwner.Runtime(), true)

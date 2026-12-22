@@ -94,6 +94,7 @@ func (a *App) renderToStreamWithOpts(
 
 	renderStart := time.Now()
 	reqCtx, rootOwner := rx.NewRootContext(ctx)
+	reqCtx = withRequest(reqCtx, r)
 	defer rootOwner.Dispose()
 	rxinternal.EnableBootRecording(rootOwner.Runtime())
 	rxinternal.DeferEffects(rootOwner.Runtime(), true)

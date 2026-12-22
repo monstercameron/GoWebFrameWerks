@@ -5,6 +5,8 @@ package app
 import (
 	"context"
 	"net/http"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/reqdep"
 )
 
 // Middleware returns an http.Handler that caches 200 GET/HEAD HTML responses,
@@ -42,7 +44,8 @@ func (c *RouteCache) Middleware(next http.Handler) http.Handler {
 		}
 
 		collector := &routeCacheTagCollector{}
-		reqWithTags := r.WithContext(context.WithValue(r.Context(), routeCacheTagsCtxKey{}, collector))
+		rec := &reqdep.Recorder{}
+		reqWithTags := r.WithContext(reqdep.WithRecorder(context.WithValue(r.Context(), routeCacheTagsCtxKey{}, collector), rec))
 		cw := &routeCacheCaptureWriter{
 			w:            w,
 			status:       http.StatusOK,
@@ -51,6 +54,11 @@ func (c *RouteCache) Middleware(next http.Handler) http.Handler {
 		w.Header().Set(headerFWCache, "MISS")
 		next.ServeHTTP(cw, reqWithTags)
 
+		// The output read the request's cookies or headers, so it belongs to
+		// this visitor alone and must not be stored under the URL key.
+		if rec.Read() {
+			return
+		}
 		if cw.status != http.StatusOK || cw.overflow {
 			return
 		}
@@ -139,7 +147,8 @@ func (c *RouteCache) lookup(key string, isHead bool, reqHeader http.Header) (ent
 
 func (c *RouteCache) startBackgroundRefresh(next http.Handler, origReq *http.Request, key string, staleEntry *routeCacheEntry) {
 	collector := &routeCacheTagCollector{}
-	bgCtx := context.WithValue(context.Background(), routeCacheTagsCtxKey{}, collector)
+	rec := &reqdep.Recorder{}
+	bgCtx := reqdep.WithRecorder(context.WithValue(context.Background(), routeCacheTagsCtxKey{}, collector), rec)
 	bgReq := origReq.Clone(bgCtx)
 	if staleEntry.hasBody {
 		bgReq.Method = http.MethodGet
@@ -162,6 +171,9 @@ func (c *RouteCache) startBackgroundRefresh(next http.Handler, origReq *http.Req
 		}
 		next.ServeHTTP(bw, bgReq)
 
+		if rec.Read() {
+			return
+		}
 		if bw.status != http.StatusOK || bw.overflow {
 			return
 		}
