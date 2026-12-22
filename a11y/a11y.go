@@ -63,9 +63,10 @@ type FocusTrapOpts struct {
 	// releases.
 	LockScroll bool
 	// InitialFocus, when non-nil and mounted/connected inside the trapped
-	// container, receives focus first when the focus trap activates. When nil
-	// or unmounted, focus falls back to the first tabbable descendant or the
-	// trapped container itself.
+	// container, receives focus first when the focus trap activates. It can be
+	// any focusable element, including a container with h.TabIndex(-1). When
+	// nil, unmounted or disabled, focus falls back to the first tabbable
+	// descendant or the trapped container itself.
 	InitialFocus *h.ElRef
 }
 

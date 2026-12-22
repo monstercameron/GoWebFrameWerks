@@ -58,7 +58,7 @@ func mountScenario() bool {
 	case "first-render":
 		mountFirstRender()
 	default:
-		return false
+		return mountDOMProps(q)
 	}
 	return true
 }

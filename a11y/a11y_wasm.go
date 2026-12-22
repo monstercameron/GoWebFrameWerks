@@ -189,7 +189,9 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		if !target.Equal(el) && !el.Call("contains", target).Bool() {
 			return false
 		}
-		if target.Get("disabled").Bool() {
+		// Only form controls have disabled; it is undefined on a div, a link
+		// or an SVG element.
+		if d := target.Get("disabled"); d.Type() == js.TypeBoolean && d.Bool() {
 			return false
 		}
 		if target.Get("focus").Type() != js.TypeFunction {
@@ -257,7 +259,8 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		first := items[0]
 		last := items[len(items)-1]
 		active := doc.Get("activeElement")
-		shift := ev.Get("shiftKey").Bool()
+		// A script can dispatch a plain Event that has a key but no shiftKey.
+		shift := ev.Get("shiftKey").Truthy()
 
 		if shift {
 			if active.Equal(first) || active.Equal(el) || !el.Call("contains", active).Bool() {

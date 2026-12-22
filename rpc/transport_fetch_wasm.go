@@ -53,11 +53,7 @@ func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 		defer release()
 		msg := "js promise rejected"
 		if len(args) > 0 && !args[0].IsUndefined() && !args[0].IsNull() {
-			if m := args[0].Get("message"); m.Type() == js.TypeString {
-				msg = m.String()
-			} else {
-				msg = args[0].Call("toString").String()
-			}
+			msg = rejectionMessage(args[0])
 		}
 		task.Run(func() {
 			select {
@@ -76,6 +72,23 @@ func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 	case res := <-ch:
 		return res.val, res.err
 	}
+}
+
+// rejectionMessage describes a promise rejection. A replaced fetch can reject
+// with any value: a string has no properties to read, and an object need not
+// have a message or a toString.
+func rejectionMessage(reason js.Value) (msg string) {
+	if t := reason.Type(); t == js.TypeObject || t == js.TypeFunction {
+		if m := reason.Get("message"); m.Type() == js.TypeString {
+			return m.String()
+		}
+	}
+	defer func() {
+		if recover() != nil {
+			msg = "js promise rejected"
+		}
+	}()
+	return js.Global().Get("String").Invoke(reason).String()
 }
 
 func readResponseBytes(ctx context.Context, resp js.Value) ([]byte, error) {

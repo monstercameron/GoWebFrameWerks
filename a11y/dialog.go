@@ -32,7 +32,9 @@ type DialogOptions struct {
 	AnnounceTitle string
 	// InitialFocus, when non-nil and mounted inside the dialog, receives focus
 	// first when the dialog opens (e.g., the Cancel / least-destructive button).
-	// Falls back to the first tabbable element or dialog container when nil or unmounted.
+	// It can be any focusable element, including a container with
+	// h.TabIndex(-1). Falls back to the first tabbable element or dialog
+	// container when nil, unmounted or disabled.
 	InitialFocus *h.ElRef
 	// BackdropAttrs specifies optional attributes applied to the backdrop
 	// element rendered by Panel.

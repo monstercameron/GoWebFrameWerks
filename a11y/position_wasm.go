@@ -128,11 +128,19 @@ func measurePopup(popup *h.ElRef) (cb containingBlock, size Rect, ok bool) {
 	cb.MarginTop = parsePx(style.Get("marginTop"))
 	found := false
 	for anc := el.Get("parentElement"); !anc.IsNull() && !anc.IsUndefined(); anc = anc.Get("parentElement") {
-		if !formsContainingBlock(win.Call("getComputedStyle", anc)) {
+		cs := win.Call("getComputedStyle", anc)
+		// An SVG foreignObject is always a containing block.
+		if anc.Get("localName").String() != "foreignObject" && !formsContainingBlock(cs) {
 			continue
 		}
 		r := anc.Call("getBoundingClientRect")
-		if w := anc.Get("offsetWidth").Float(); w > 0 {
+		// SVG and MathML elements have no offsetWidth. The computed width of a
+		// foreignObject is its size before the drawing is scaled.
+		w := parsePx(cs.Get("width"))
+		if ow := anc.Get("offsetWidth"); ow.Type() == js.TypeNumber {
+			w = ow.Float()
+		}
+		if w > 0 {
 			scale = r.Get("width").Float() / w
 		}
 		cb.X = r.Get("left").Float() + scale*anc.Get("clientLeft").Float()
