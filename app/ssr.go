@@ -1143,7 +1143,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 				hasBindSel = true
 			}
 
-		case view.BindFilesItem, view.EventHandler, view.RefBinding, view.MountHook:
+		case view.BindFilesItem, view.EventHandler, view.RefBinding, view.MountHook, view.UnmountHook:
 			isDynamic = true
 
 		case view.StyleItem:

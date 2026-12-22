@@ -445,7 +445,7 @@ func countSkippedScopes(node view.Node, inRawText bool) (childScopes, portals, a
 			case view.DynamicAttr, view.DynamicBoolAttr,
 				view.BindValueItem, view.BindCheckedItem, view.BindSelectItem,
 				view.BindFilesItem, view.EventHandler, view.RefBinding,
-				view.MountHook, view.DynamicStyleItem, view.DynamicCSSVarItem:
+				view.MountHook, view.UnmountHook, view.DynamicStyleItem, view.DynamicCSSVarItem:
 				isDynamic = true
 			case view.Node:
 				if isRaw && !isDynamic && scanContainsBindOrControl(it) {

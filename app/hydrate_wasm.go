@@ -1042,6 +1042,7 @@ type hydrateElemItems struct {
 	bindFiles      []view.BindFilesItem
 	refs           []view.RefBinding
 	mounts         []view.MountHook
+	unmounts       []view.UnmountHook
 	headDirectives []view.HeadDirective
 	globalHandlers []view.GlobalEventHandler
 }
@@ -1100,6 +1101,9 @@ func collectHydrateElemItems(el *view.ElementNode, isRawTag bool, scanChildren b
 		case view.MountHook:
 			isDynamic = true
 			items.mounts = append(items.mounts, it)
+		case view.UnmountHook:
+			isDynamic = true
+			items.unmounts = append(items.unmounts, it)
 		case view.StyleItem:
 			items.staticStyles = append(items.staticStyles, it)
 		case view.ExternalClassItem:
@@ -1469,6 +1473,9 @@ func hydrateAttachPostChildren(ctx context.Context, rt *wasmRuntime, domEl js.Va
 		bindSelectDirect(ctx, rt, domEl, bs, adopted)
 	}
 	attachRefsAndMounts(ctx, owner, domEl, tag, items.refs, items.mounts)
+	for _, uh := range items.unmounts {
+		registerUnmountHook(ctx, rt, owner, domEl, uh)
+	}
 }
 
 func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode, isLast bool) error {
@@ -1642,7 +1649,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 		sc.sawText = false
 	}
 
-	if isDynamic && (len(items.bindSels) > 0 || len(items.refs) > 0 || len(items.mounts) > 0 || devhook.Enabled) {
+	if isDynamic && (len(items.bindSels) > 0 || len(items.refs) > 0 || len(items.mounts) > 0 || len(items.unmounts) > 0 || devhook.Enabled) {
 		hydrateAttachPostChildren(ctx, sc.rt, domEl, el.Tag, &items)
 	}
 	return nil
@@ -2725,7 +2732,7 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 			isDynamic = true
 		case view.DynamicCSSVarItem, view.BindValueItem, view.BindCheckedItem,
 			view.BindSelectItem, view.BindFilesItem, view.EventHandler,
-			view.RefBinding, view.MountHook:
+			view.RefBinding, view.MountHook, view.UnmountHook:
 			isDynamic = true
 			needsFull = true
 		case view.HeadDirective, view.GlobalEventHandler:
@@ -2973,7 +2980,7 @@ func (s *htmlRowScanner) scanDynamicElementFull(ctx context.Context, el *view.El
 			})
 		}
 
-		if len(items.bindSels) > 0 || len(items.refs) > 0 || len(items.mounts) > 0 || devhook.Enabled {
+		if len(items.bindSels) > 0 || len(items.refs) > 0 || len(items.mounts) > 0 || len(items.unmounts) > 0 || devhook.Enabled {
 			rt := s.sess.rt
 			itCopy := items
 			tag := el.Tag
