@@ -424,8 +424,16 @@ func (sc *scopeCursor) hydrateSuspense(ctx context.Context, n *view.SuspenseNode
 	return sub.hydrateNode(ctx, n.Child(ctx), true)
 }
 
+// streamNodeParsed reports whether the parser is past node. While the document
+// loads, a node with nothing after it may have only part of its content, and
+// using it would drop the rest. The server ends each streamed frame with a
+// comment (streamFrameEnd), so a complete node is always followed by one.
+func streamNodeParsed(rt *wasmRuntime, node js.Value) bool {
+	return !jsNil(node.Get("nextSibling")) || jsString(rt.js.doc.Get("readyState")) != "loading"
+}
+
 func applyStreamScriptNode(rt *wasmRuntime, node js.Value) bool {
-	if jsNil(node) || jsInt(node.Get("nodeType")) != 1 {
+	if jsNil(node) || jsInt(node.Get("nodeType")) != 1 || !streamNodeParsed(rt, node) {
 		return false
 	}
 	if !eqFoldASCII(jsString(node.Get("tagName")), "script") {
@@ -480,12 +488,11 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 		return
 	}
 
-	applyScript := func(node js.Value) bool {
-		return applyStreamScriptNode(rt, node)
+	isStillLoading := func() bool {
+		return jsString(doc.Get("readyState")) == "loading"
 	}
-
 	applyTemplate := func(node js.Value) {
-		if jsNil(node) || jsInt(node.Get("nodeType")) != 1 {
+		if jsNil(node) || jsInt(node.Get("nodeType")) != 1 || !streamNodeParsed(rt, node) {
 			return
 		}
 		if !eqFoldASCII(jsString(node.Get("tagName")), "template") {
@@ -517,16 +524,18 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 	// Process any chunks already present in the document before observer attaches,
 	// applying CSS and resource scripts before swapping/hydrating templates.
 	// Combine with [data-fw-suspense] detection to avoid a second full-DOM scan.
-	existing := doc.Call("querySelectorAll", "template[data-fw-chunk], template[data-fw-err], script[data-fw-css-chunk], script[data-fw-res], [data-fw-suspense]")
-	n := jsInt(existing.Get("length"))
-	if n > 0 {
+	applyPresent := func() int {
+		existing := doc.Call("querySelectorAll", "template[data-fw-chunk], template[data-fw-err], script[data-fw-css-chunk], script[data-fw-res], [data-fw-suspense]")
+		n := jsInt(existing.Get("length"))
 		for i := 0; i < n; i++ {
-			applyScript(existing.Index(i))
+			applyStreamScriptNode(rt, existing.Index(i))
 		}
 		for i := 0; i < n; i++ {
 			applyTemplate(existing.Index(i))
 		}
+		return n
 	}
+	n := applyPresent()
 
 	// Only keep a live MutationObserver when the HTML document is still streaming
 	// or unresolved [data-fw-suspense] placeholders exist. Observing body with
@@ -534,9 +543,6 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 	hasPendingSuspense := func() bool {
 		q := doc.Call("querySelector", "[data-fw-suspense]")
 		return !jsNil(q)
-	}
-	isStillLoading := func() bool {
-		return jsString(doc.Get("readyState")) == "loading"
 	}
 	if !isStillLoading() && (n == 0 || !hasPendingSuspense()) {
 		rt.rootOwner.OnCleanup(func() {
@@ -570,22 +576,9 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 		if len(args) == 0 {
 			return nil
 		}
-		mutations := args[0]
-		mLen := jsInt(mutations.Get("length"))
-		for i := 0; i < mLen; i++ {
-			added := mutations.Index(i).Get("addedNodes")
-			aLen := jsInt(added.Get("length"))
-			for j := 0; j < aLen; j++ {
-				applyScript(added.Index(j))
-			}
-		}
-		for i := 0; i < mLen; i++ {
-			added := mutations.Index(i).Get("addedNodes")
-			aLen := jsInt(added.Get("length"))
-			for j := 0; j < aLen; j++ {
-				applyTemplate(added.Index(j))
-			}
-		}
+		// Look at every node that is present, not only at the added ones: a node
+		// that was incomplete when it was added is complete now.
+		applyPresent()
 		if !isStillLoading() && !hasPendingSuspense() {
 			// The stream has ended and no suspense placeholder is left, so a
 			// hydrator still registered can never be invoked. Release it now.

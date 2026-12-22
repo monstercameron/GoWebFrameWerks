@@ -36,7 +36,14 @@ type cssChunkRule struct {
 	Rule  string `json:"rule"`
 }
 
-const preWasmStreamSwapScript = `(()=>{const s=n=>{if(n.nodeType!==1)return;if(n.tagName==="TEMPLATE"&&n.hasAttribute("data-fw-chunk")){const id=n.getAttribute("data-fw-chunk");const t=document.querySelector('[data-fw-suspense="'+id+'"]');if(t){t.replaceWith(n.content);n.remove();}}};const o=new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)s(n);});o.observe(document.documentElement,{childList:true,subtree:true});window.__FW_DISCONNECT_STREAM_SWAP__=()=>{o.disconnect();delete window.__FW_DISCONNECT_STREAM_SWAP__;};document.querySelectorAll("template[data-fw-chunk]").forEach(s);})();`
+// streamFrameEnd closes every streamed frame. The browser parses a response as it
+// arrives, so a template can be in the document before its content is: only a
+// node after the template proves that the template was parsed to its end.
+const streamFrameEnd = `<!---->`
+
+// preWasmStreamSwapScript swaps streamed chunks in before the Wasm client runs. It
+// leaves a template alone until a later sibling exists or the document has ended.
+const preWasmStreamSwapScript = `(()=>{const d=document,q=()=>d.querySelectorAll("template[data-fw-chunk]").forEach(n=>{if(!n.nextSibling&&d.readyState==="loading")return;const t=d.querySelector('[data-fw-suspense="'+n.getAttribute("data-fw-chunk")+'"]');if(t){t.replaceWith(n.content);n.remove();}});const o=new MutationObserver(q);o.observe(d.documentElement,{childList:true,subtree:true});d.addEventListener("DOMContentLoaded",q);window.__FW_DISCONNECT_STREAM_SWAP__=()=>{o.disconnect();d.removeEventListener("DOMContentLoaded",q);delete window.__FW_DISCONNECT_STREAM_SWAP__;};q();})();`
 
 func lastIndexFoldASCII(s, lowerNeedle string) int {
 	n := len(lowerNeedle)
@@ -297,11 +304,8 @@ func (a *App) renderToStreamWithOpts(
 				frame.WriteString(EscapeBootJSON(errBytes))
 				frame.WriteString(`</template>`)
 			} else {
-				frame.WriteString(`<template data-fw-chunk="`)
-				frame.WriteString(idStr)
-				frame.WriteString(`">`)
-				frame.WriteString(chunkHTML)
-				frame.WriteString(`</template>`)
+				// The CSS and resource data come before the template, so a template that is
+				// complete has them in the document too.
 				if len(cssRules) > 0 {
 					if rawCSS, mErr := json.Marshal(cssRules); mErr == nil {
 						frame.WriteString(`<script type="application/json" data-fw-css-chunk="`)
@@ -318,7 +322,13 @@ func (a *App) renderToStreamWithOpts(
 					frame.WriteString(EscapeBootJSON(rawRes))
 					frame.WriteString(`</script>`)
 				}
+				frame.WriteString(`<template data-fw-chunk="`)
+				frame.WriteString(idStr)
+				frame.WriteString(`">`)
+				frame.WriteString(chunkHTML)
+				frame.WriteString(`</template>`)
 			}
+			frame.WriteString(streamFrameEnd)
 
 			writeMu.Lock()
 			_ = rc.SetWriteDeadline(time.Now().Add(streamWriteDeadline))

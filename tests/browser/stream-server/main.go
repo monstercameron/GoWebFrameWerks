@@ -3,7 +3,8 @@
 // Command stream-server serves the conformance app and hand-written SSE
 // endpoints that exercise the Wasm rpc stream reader: events split across
 // several TCP writes, a burst for a slow consumer, a stream held open until the
-// client goes away, and a body that ends before the end event.
+// client goes away, and a body that ends before the end event. It also serves a
+// streamed SSR page whose Suspense chunk arrives in two parts (suspense.go).
 //
 // Usage: stream-server <dir with conformance.wasm and wasm_exec.js>
 package main
@@ -145,6 +146,7 @@ func main() {
 		}
 	})
 	registerGRPCWS(mux, c)
+	registerSuspense(mux)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
