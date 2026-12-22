@@ -70,6 +70,22 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return exitUsageOrConfig
 	}
 
+	if len(rest) > 1 && rest[0] == "help" {
+		h, ok := helpFor(rest[1])
+		if !ok {
+			fmt.Fprintf(stderr, "fw: no help for %q; run fw help for the commands\n", rest[1])
+			return exitUsageOrConfig
+		}
+		printCommandHelp(stdout, rest[1], h)
+		return exitOK
+	}
+	if len(rest) > 1 && wantsHelp(rest[1:]) {
+		if h, ok := helpFor(rest[0]); ok {
+			printCommandHelp(stdout, rest[0], h)
+			return exitOK
+		}
+	}
+
 	if len(rest) == 0 || rest[0] == "--help" || rest[0] == "-h" || rest[0] == "help" {
 		printUsage(stderr)
 		if len(rest) == 0 {
@@ -88,6 +104,13 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	emit := func(code int, data any, diags []diag.Diagnostic, warns []string) int {
 		if diags == nil {
 			diags = []diag.Diagnostic{}
+		}
+		for i := range diags {
+			if diags[i].Code == "FW-CLI-USAGE" && !strings.Contains(diags[i].Message, "--help") {
+				if _, ok := helpFor(cmdName); ok {
+					diags[i].Message += "; " + usageHint(cmdName)
+				}
+			}
 		}
 		if warns == nil {
 			warns = []string{}
