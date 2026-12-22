@@ -295,7 +295,7 @@ handler := gate.Wrap(a.Handler(...))
 ### Modern HTTP Features Built In
 
 - **Slowloris-safe defaults:** `app.NewServer` / `app.ListenAndServe` configure bounded `ReadHeaderTimeout`, `IdleTimeout`, and graceful shutdown via `app.WithShutdownTimeout`.
-- **HTTP/2 (`h2` & `h2c`) and HTTP/3:** Configure HTTP/2 with `app.WithHTTP2(...)`, advertise HTTP/3 with `app.WithHTTP3AltSvc(port, maxAge)`, or plug in any `app.HTTP3Listener` via `app.ListenAndServeHTTP3`.
+- **HTTP/2 (`h2` & `h2c`) and HTTP/3:** Configure HTTP/2 with `app.WithHTTP2(...)`. Advertise HTTP/3 with `app.WithHTTP3AltSvc(port, maxAge)`, or with `app.AltSvc(port, maxAge)` as the outermost middleware so public files and probes carry the header too. `WithHTTP3AltSvc` follows the listener's liveness when you pass it `app.WithHTTP3Liveness(listener)`. It sends `Alt-Svc: clear` while HTTP/3 is down. Serve HTTP/3 with `app.ListenAndServeHTTP3`, where `app.HTTP3Options{Retry: &app.HTTP3RetryPolicy{}}` retries a busy UDP port with backoff instead of failing. Drain with `app.ShutdownHTTP3` before cancelling the context. The `app/h3quic` nested module (quic-go) is a ready `app.HTTP3Listener`. A single UDP socket cannot use SO_REUSEPORT handover as TCP can, so a restart briefly drops HTTP/3.
 - **Zip-bomb-safe payload decompression:** `app.WithPayloadHandling(...)` (or standalone `app.PayloadMiddleware`) enforces bounded `gzip`/`deflate` request decompression (`DefaultMaxCompressedBytes` 2 MiB, `DefaultMaxDecompressedBytes` 4 MiB, returning `413` on overflow).
 - **Streaming & hints helpers:** `app.WriteEarlyHints`, `app.EnableFullDuplexPayload`, `app.DeclareTrailers`, `app.SetTrailer`, `app.DetectHTTPProtocol`, and `app.IsExtendedConnect` (RFC 8441/9220).
 
