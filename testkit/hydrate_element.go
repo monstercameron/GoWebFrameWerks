@@ -9,6 +9,7 @@ import (
 
 	"strings"
 
+	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -60,9 +61,10 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 	}
 
 	var (
-		children   []view.Node
-		refs       []view.RefBinding
-		mountHooks []view.MountHook
+		children     []view.Node
+		refs         []view.RefBinding
+		mountHooks   []view.MountHook
+		unmountHooks []view.UnmountHook
 	)
 
 	for i, item := range el.Items {
@@ -207,6 +209,9 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 		case view.MountHook:
 			mountHooks = append(mountHooks, it)
 
+		case view.UnmountHook:
+			unmountHooks = append(unmountHooks, it)
+
 		case view.HeadDirective:
 			h.dom.applyHeadDirective(it, ctx)
 
@@ -231,6 +236,26 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 				node.handle = &headlessHandle{dom: h.dom, el: node}
 			}
 			ref.Bind(node.handle)
+		}
+	}
+	// Unmount hooks run once, when the owner that adopted the element is
+	// disposed or its branch is removed, as for elements the client mounts.
+	owner, _ := rx.OwnerFromContext(ctx)
+	for _, uh := range unmountHooks {
+		if uh.Fn != nil && owner != nil {
+			if node.handle == nil {
+				node.handle = &headlessHandle{dom: h.dom, el: node}
+			}
+			fn := uh.Fn
+			handle := node.handle
+			owner.OnCleanup(func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						owner.ReportError(&app.PanicError{Value: rec})
+					}
+				}()
+				fn(handle)
+			})
 		}
 	}
 	for _, mh := range mountHooks {
