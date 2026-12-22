@@ -1,4 +1,4 @@
-//go:build !production && !fwdev
+//go:build !production && !fwdev && (!js || !wasm)
 
 package app
 
