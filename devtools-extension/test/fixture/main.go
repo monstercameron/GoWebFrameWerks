@@ -44,6 +44,9 @@ func root(ctx context.Context) h.Node {
 	})
 	return h.Div(
 		h.ID("app"),
+		h.ErrorBoundary(func(err error, _ func()) h.Node {
+			return h.P(h.ID("caught"), h.T(err.Error()))
+		}, panicky),
 		h.Button(h.ID("inc"), h.Click(func() {
 			n := count.Peek() + 1
 			devtools.Break("fixture.inc", devtools.Int("count", n))
@@ -58,6 +61,20 @@ func root(ctx context.Context) h.Node {
 		})),
 		h.If(rx.Const(true), hostile),
 	)
+}
+
+func panicInEffect() { panic("fixture effect panic") }
+
+// panicky has an effect that panics when its button is clicked. Its error boundary
+// must show the panic and leave the rest of the page working.
+func panicky(ctx context.Context) h.Node {
+	boom := rx.New(false)
+	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
+		if boom.Get(t) {
+			panicInEffect()
+		}
+	})
+	return h.Button(h.ID("boom"), h.Click(func() { boom.Set(true) }), h.T("panic in an effect"))
 }
 
 // hostile is a child component whose name is markup. The panel must show it as text.

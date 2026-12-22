@@ -586,6 +586,11 @@ func PortalSlot(id string) h.Node {
 // captureStack captures the current goroutine stack using runtime.Stack
 // directly (avoiding runtime/debug, which pulls fmt and reflect into Wasm).
 func captureStack() []byte {
+	if devhook.Enabled {
+		if s := devhook.TakeTaskPanicStack(); s != nil {
+			return s
+		}
+	}
 	buf := make([]byte, 4096)
 	n := runtime.Stack(buf, false)
 	return buf[:n]

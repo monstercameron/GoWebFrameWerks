@@ -591,6 +591,9 @@ func (c *compNode) reportPanic() {
 	if !c.owner.ReportError(panicError(value)) {
 		panic(value)
 	}
+	if devhook.Enabled {
+		devhook.TakeTaskPanicStack() // handled: a later panic must not report this stack
+	}
 }
 
 // panicError builds the coded error reported for a recovered reactive panic. The

@@ -17,3 +17,6 @@ func SetTaskRunner(_ func(kind, name string, fn func())) {}
 func TasksEnabled() bool {
 	return false
 }
+
+// TakeTaskPanicStack is always nil without -tags fwdev.
+func TakeTaskPanicStack() []byte { return nil }

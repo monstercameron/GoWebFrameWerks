@@ -50,6 +50,15 @@ test("an effect's async stack includes the click handler that caused it", { skip
     assert.ok(parents.includes("effect"), "the effect task is an async parent: " + JSON.stringify(parents));
     assert.ok(parents.includes("event:click"), "the click handler task is an async parent of the effect: " + JSON.stringify(parents));
     assert.ok(parents.indexOf("event:click") > parents.indexOf("effect"), "the click is the outer task: " + JSON.stringify(parents));
+
+    // A panic in an effect crosses the task. Its error boundary must still catch it, and the
+    // rest of the page must keep working.
+    const evaluate = (expression) => cdp.send("Runtime.evaluate", { expression, returnByValue: true }, sid).then((r) => r.result.value);
+    const text = (id) => evaluate(`document.getElementById("${id}")?.textContent || ""`);
+    await evaluate('document.getElementById("boom").click()');
+    await until(async () => (await text("caught")).includes("fixture effect panic"), "the error boundary to show the effect's panic", 20000);
+    await evaluate('document.getElementById("inc").click()');
+    await until(async () => (await text("count")) === "2", "the counter to work after the panic", 20000);
   } finally {
     if (chrome) await chrome.close();
     if (server) await server.close();
