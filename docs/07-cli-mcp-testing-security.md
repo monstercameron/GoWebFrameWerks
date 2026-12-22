@@ -518,7 +518,7 @@ func TestEventsPage(t *testing.T) {
 
 ### Additional `testkit` Capabilities
 
-- **Accessible queries:** `ByRole(role, name...)`, `ByLabel`, `ByText`, `ByTestID`, `QueryAll`.
+- **Accessible queries:** `ByRole(role, name...)`, `ByLabel`, `ByText`, `ByTestID`, `QueryAll`. Names in `ByRole` and `FindByRole`, and label text in `ByLabel`, are what a screen reader gets: text inside `aria-hidden="true"`, `hidden` or `inert` is left out, so `<button>More<span aria-hidden="true">▾</span></button>` is found by `"More"`. `aria-labelledby` is followed, also to a hidden element, and an `aria-label` inside the content replaces the text it labels. `ByText` still matches all text. Hiding done by CSS is not seen, and `title`, `placeholder` and the `alt` of an image inside another element are not used as names.
 - **Deterministic async fakes:** `testkit.MockQuery`, `testkit.DeferredQuery`, `testkit.DeferredAction`, `testkit.MockTask`, `testkit.DeferredTask`, `env.Clock()` (`FakeClock`), `env.Storage()`, `env.Observers()`, `env.SetOnline(bool)`, `env.SetReducedMotion(bool)`.
 - **Hydration mismatch testing:** `testkit.RoundTripHydrateMismatch(t, a, path, mutateHTML)`.
 - **Real `js/wasm` execution via `tools/gowasmexec`:** A pure-stdlib, shell-free `go test -exec` runner that works cleanly on Windows and Unix without shell-escaping bugs.

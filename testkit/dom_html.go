@@ -209,29 +209,3 @@ func implicitRole(n *domNode) string {
 	}
 	return ""
 }
-
-func accessibleNameLocked(root, n *domNode) string {
-	if n == nil {
-		return ""
-	}
-	if lbl := strings.TrimSpace(n.attrs["aria-label"]); lbl != "" {
-		return lbl
-	}
-	if id := n.attrs["id"]; id != "" && root != nil {
-		lblNode := findNodeDFS(root, func(cand *domNode) bool {
-			return cand.kind == kindElement && cand.tag == "label" && cand.attrs["for"] == id
-		})
-		if lblNode != nil {
-			return strings.TrimSpace(nodeText(lblNode))
-		}
-	}
-	for p := n.parent; p != nil; p = p.parent {
-		if p.kind == kindElement && p.tag == "label" {
-			return strings.TrimSpace(nodeText(p))
-		}
-	}
-	if n.tag == "img" {
-		return strings.TrimSpace(n.attrs["alt"])
-	}
-	return strings.TrimSpace(nodeText(n))
-}

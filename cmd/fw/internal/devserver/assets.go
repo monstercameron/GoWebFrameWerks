@@ -473,43 +473,7 @@ const clientCoreJS = `(() => {
   }
 
   function accessibleName(el, role) {
-    const ariaLabel = safeAttr(el, "aria-label").trim();
-    if (ariaLabel) return ariaLabel;
-    const labelledBy = safeAttr(el, "aria-labelledby").trim();
-    if (labelledBy && typeof document.getElementById === "function") {
-      const parts = labelledBy.split(/\s+/);
-      const texts = [];
-      for (let i = 0; i < parts.length; i++) {
-        const refEl = document.getElementById(parts[i]);
-        if (refEl && typeof refEl.textContent === "string") {
-          const t = refEl.textContent.trim();
-          if (t) texts.push(t);
-        }
-      }
-      if (texts.length > 0) return texts.join(" ");
-    }
-    if (el.id && typeof document.querySelector === "function") {
-      const lbl = document.querySelector('label[for="' + el.id.replace(/"/g, '\\"') + '"]');
-      if (lbl && typeof lbl.textContent === "string" && lbl.textContent.trim()) {
-        return lbl.textContent.trim();
-      }
-    }
-    // A control inside its label.
-    if (el.labels && el.labels.length) {
-      const wrapped = (el.labels[0].textContent || "").replace(/\s+/g, " ").trim();
-      if (wrapped) return wrapped;
-    }
-    const placeholder = safeAttr(el, "placeholder").trim();
-    if (placeholder) return placeholder;
-    const alt = safeAttr(el, "alt").trim();
-    if (alt) return alt;
-    const title = safeAttr(el, "title").trim();
-    if (title) return title;
-    if (role === "button" || role === "link" || role === "heading" || role === "tab" || role === "menuitem") {
-      const txt = (typeof el.textContent === "string" ? el.textContent : "").replace(/\s+/g, " ").trim();
-      if (txt) return txt.slice(0, 120);
-    }
-    return "";
+    return fwAccessibleName(el, role === "button" || role === "link" || role === "heading" || role === "tab" || role === "menuitem");
   }
 
   function isElementVisible(el) {
@@ -1138,7 +1102,7 @@ const clientCoreJS = `(() => {
     return tel[method](params);
   }
 
-` + componentRPCJS + stateRPCJS + `
+` + jsAccessibleName + componentRPCJS + stateRPCJS + `
   async function dispatchRPC(method, params) {
     switch (method) {
       case "inspect": return handleInspectRPC();

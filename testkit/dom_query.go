@@ -124,6 +124,16 @@ func collectNodesDFS(n *domNode, pred func(*domNode) bool, out *[]*domNode) {
 
 // ByRole finds the first element matching the ARIA or semantic HTML role and
 // optional accessible name.
+//
+// The name follows accname 1.2, as a screen reader hears it: aria-labelledby,
+// then aria-label, then the text of the element's label, then its content.
+// Text inside aria-hidden="true", hidden or inert is not part of the name, and
+// an aria-label inside the content replaces the text it labels. An element that
+// aria-labelledby names is read even when it is hidden. Runs of white space in
+// the name and in the query count as one space. Hiding done by CSS is not seen.
+//
+// An element that is itself in a hidden part of the page is still found, by the
+// name it has when that part is shown.
 func (d *TestDOM) ByRole(role string, name ...string) *TestEl {
 	d.t.Helper()
 	if d == nil {
@@ -135,7 +145,7 @@ func (d *TestDOM) ByRole(role string, name ...string) *TestEl {
 	wantName := ""
 	hasName := len(name) > 0 && name[0] != ""
 	if hasName {
-		wantName = name[0]
+		wantName = collapseSpace(name[0])
 	}
 
 	found := findNodeDFS(d.root, func(n *domNode) bool {
@@ -150,7 +160,7 @@ func (d *TestDOM) ByRole(role string, name ...string) *TestEl {
 
 	desc := fmt.Sprintf("role=%q", role)
 	if hasName {
-		desc = fmt.Sprintf("role=%q name=%q", role, wantName)
+		desc = fmt.Sprintf("role=%q name=%q", role, name[0])
 	}
 	return &TestEl{t: d.t, dom: d, node: found, desc: desc}
 }
@@ -170,7 +180,9 @@ func (d *TestDOM) ByTestID(id string) *TestEl {
 }
 
 // ByLabel finds the form control associated with label via <label for="id">,
-// wrapped <label><input></label>, or aria-label.
+// wrapped <label><input></label>, or aria-label. Label text is read as ByRole
+// reads it: hidden text and the control's own text are left out, and a hidden
+// label labels nothing.
 func (d *TestDOM) ByLabel(label string) *TestEl {
 	d.t.Helper()
 	if d == nil {
@@ -179,27 +191,24 @@ func (d *TestDOM) ByLabel(label string) *TestEl {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
+	want := collapseSpace(label)
 	var found *domNode
 	// 1. <label for="id"> or wrapped <label>
-	lblNode := findNodeDFS(d.root, func(n *domNode) bool {
-		return n.kind == kindElement && n.tag == "label" && strings.TrimSpace(nodeText(n)) == label
+	findNodeDFS(d.root, func(n *domNode) bool {
+		if n.kind != kindElement || n.tag != "label" {
+			return false
+		}
+		control := labelledControl(d.root, n)
+		if control == nil || hiddenLabel(n, control) || labelText(d.root, n, control) != want {
+			return false
+		}
+		found = control
+		return true
 	})
-	if lblNode != nil {
-		if forID := lblNode.attrs["for"]; forID != "" {
-			found = findNodeDFS(d.root, func(n *domNode) bool {
-				return n.kind == kindElement && n.attrs["id"] == forID
-			})
-		}
-		if found == nil {
-			found = findNodeDFS(lblNode, func(n *domNode) bool {
-				return n.kind == kindElement && (n.tag == "input" || n.tag == "textarea" || n.tag == "select" || n.tag == "button")
-			})
-		}
-	}
 	// 2. aria-label fallback
 	if found == nil {
 		found = findNodeDFS(d.root, func(n *domNode) bool {
-			return n.kind == kindElement && strings.TrimSpace(n.attrs["aria-label"]) == label
+			return n.kind == kindElement && collapseSpace(n.attrs["aria-label"]) == want
 		})
 	}
 	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("label=%q", label)}
