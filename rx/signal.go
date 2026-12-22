@@ -508,6 +508,14 @@ func (s *Signal[T]) removeSub(e *depEdge) {
 }
 
 // Get reads the Signal's current value and subscribes t's computation if t is tracked.
+//
+// Pass the *Track that a reactive closure received (a memo, effect, WatchSync
+// or component render), and call Get only inside that closure. Event handlers
+// such as h.Click, timers and goroutines are not reactive closures, so there
+// use Peek(), or Get(rx.Untracked()) where the read should look like the tracked
+// form. Get(nil) is a bug: development builds panic with FW-RX-STALE-TRACK, so a
+// handler that calls it stops partway, after the writes before it have
+// committed. Production builds treat nil as an untracked read.
 func (s *Signal[T]) Get(t *Track) T {
 	if t == &untrackedSentinel {
 		// Untracked reads are the hottest path; keep them inline instead of

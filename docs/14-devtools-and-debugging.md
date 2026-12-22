@@ -10,6 +10,7 @@ Package `devtools` (`github.com/monstercameron/GoWebFrameWerks/devtools`) uses b
 
 - **Default and `-tags production` builds (`!fwdev`):** Every function in `devtools` (`Install`, `Memory`, `TraceSpan`, `TraceMarker`, `Signals`, etc.) compiles to an empty inlineable no-op contributing **0 bytes** to your production `.wasm`.
 - **Development builds (`-tags fwdev`, enabled automatically by `fw dev`):** Wiring `app.WithOnMount(devtools.Install)` installs Chrome Performance custom tracks, Console custom formatters, and the `window.__FW_DEVTOOLS__` inspector bridge.
+- **Recovered panics in development builds:** A panic recovered from an event handler or a render shows in the dev overlay (`#fw-dev-runtime-overlay`) with its FW code, its headline and the hint, as well as in the console. A handler that calls `sig.Get(nil)` stops at that call, so the writes before it have already committed; read with `sig.Peek()` or `sig.Get(rx.Untracked())` in handlers. Production builds show nothing extra. The overlay shows whether or not the app registers `app.WithOnError`.
 
 ```go
 package debugguide
@@ -146,7 +147,7 @@ func addToCart(qty int, total float64) {
 }
 ```
 
-`Break` records the fields, the Go stack, the owner chain, dev-keyed signals and recent causal events, and the page keeps running. `fw_breaks` reads the snapshots; `fw_break_config` turns a label off, to record or to pause, with an optional condition such as `qty > 1`. Pause stops Chrome only when DevTools is open. `Probe` records only while `fw_probes` has enabled a matching label. `fw_stack` returns the goroutine stacks. All of this compiles to nothing without `-tags fwdev`, field values pass the `fwlog` redaction rules, and it covers the page only, not Web Workers.
+`Break` records the fields, the Go stack, the owner chain, dev-keyed signals and recent causal events, and the page keeps running. `fw_breaks` reads the snapshots; `fw_break_config` turns a label off, to record or to pause, with an optional condition such as `qty > 1`. With no `fw_break_config`, a `Break` in a person's tab records the snapshot and runs a `debugger` statement, so Chrome pauses there when DevTools is open, and the page keeps running when it is closed. In a managed agent session (`fw_browser_open`) an unconfigured `Break` records only and never pauses. An explicit mode keeps its meaning: `record` never pauses, and `pause` pauses in every session, including managed ones, so use it only for a person's own debugging. A `Break` or `Probe` belongs in the code under test, not in a `_test.go` helper; `fw vet` reports `FW-VET-DEVTOOLS-TEST` for one. `Probe` records only while `fw_probes` has enabled a matching label. `fw_stack` returns the goroutine stacks. All of this compiles to nothing without `-tags fwdev`, field values pass the `fwlog` redaction rules, and it covers the page only, not Web Workers.
 
 On macOS a force-killed `fw` leaves the app server running; a normal exit stops it.
 
