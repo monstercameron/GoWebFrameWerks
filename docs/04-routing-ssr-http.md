@@ -140,6 +140,19 @@ Construct a shared full-stack application with `app.New(mux, opts...)`, or boot 
 
 > **Streaming Header & Head Rules:** Once the shell flushes in `app.SSRStream`, cookies/headers and `<head>` tags can no longer be mutated. Calling `rpc.SetCookie` / `rpc.ResponseHeader` after flush fails with `FW-SSR-HEADERS-FLUSHED`, calling `head.*` inside a deferred `Suspense` branch fails with `FW-SSR-HEAD-FLUSHED`, and chunk failures surface cleanly as `FW-SSR-STREAM-ERR`.
 
+### Reading the Request During SSR (`app.Cookie`, `app.Header`, `rpc.Cookie`)
+
+The context a component renders with derives from the request context passed to `RenderToString` or `RenderToStream` (the HTTP handler passes `r.Context()`), so values middleware puts there are visible during render. The request itself is also attached, so the same component can read its data on both sides of the wire:
+
+- `app.Cookie(ctx, name) (string, bool)` reads a request cookie during SSR and `document.cookie` in the browser. HttpOnly cookies are invisible in the browser.
+- `app.Header(ctx, name) (string, bool)` reads a request header during SSR. In the browser it reports `false`, since request headers exist only on the server. Multiple values come back joined with `", "`. `Host` is not readable here; it is already part of the route cache key.
+- `storage.Cookie`, `storage.CookieSignal` and `storage.StoredSignal` read the request's cookies during SSR (see [06 — Browser Platform](06-browser-platform-motion-i18n.md#server-side-storage-is-per-request-webstorage)).
+- Inside an RPC handler, `rpc.CallFromContext(ctx)` returns a copy of the `*rpc.Call` (its `Headers` are never nil and are independent of the request), `rpc.Cookie(ctx, name) (*http.Cookie, bool)` returns a request cookie, and `rpc.RequestHeader(ctx, key) string` returns a request header. They behave the same over HTTP, SSR dispatch, forms, and streams. Like `rpc.SetCookie`, they are native-only.
+
+All of these report false or empty outside a request. The buffered and streamed renders and the RPC dispatch read the same request data.
+
+**Route cache:** `app.RouteCache` keys anonymous responses by host and URI only. A render that reads a cookie or header through any helper above is therefore not stored, so one visitor's page is never served to another. Such a render is still returned to the visitor who made it. Routes that read nothing stay cacheable. A custom `keyFunc` must include whatever the page reads: the cache cannot see reads made through `r.Header` directly.
+
 ---
 
 ## Hydration & Browser Execution
@@ -148,6 +161,7 @@ On the client (`//go:build js && wasm`), `a.Mount("#app")` (or `a.MountContext(c
 
 - **Hydration path:** If SSR markup is present and the build hash matches, GoWebFrameWerks performs an O(N) `TreeWalker` pass that adopts existing DOM nodes in place, preserves pre-boot user input values on dirty `<input>` fields, hydrates `__fw_boot` JSON (escaped via `app.EscapeBootJSON`), and attaches fine-grained reactive watchers.
 - **Safe fallbacks:** Build hash skew (`FW-HYDRATE-VERSION-SKEW`), corrupt boot JSON (`FW-HYDRATE-BOOT-CORRUPT`), or structural mismatches (`FW-HYDRATE-MISMATCH`) fall back cleanly to a fresh CSR mount rather than bricking the page. Missing mount targets return `FW-HYDRATE-MISSING-ROOT`.
+- **Boot codec:** `router.Loaded` data is decoded from `__fw_boot` with the codec from `app.WithBootCodec`. An app built with `app.WithRPC` gets `rpc.JSONCodec()` by default, so loaders do not re-run on hydration. An explicit `WithBootCodec` always wins. In dev builds, a page with loader data but no codec logs `FW-APP-INVALID-CONFIG` once to the console.
 - **Non-blocking DOM event discipline:** Never block on network or Promise awaits inside a synchronous DOM event callback (`FW-APP-BLOCKING-HANDLER`). Offload async work via `app.Go(ctx, fn)` (which owns cancellation and recovers panics as `FW-CONC-PANIC`) or `rx.Action`.
 
 ---
