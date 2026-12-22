@@ -2,7 +2,6 @@ package devserver
 
 import (
 	"context"
-	"runtime"
 	"sync"
 	"testing"
 
@@ -24,11 +23,6 @@ const busyLoopScript = `(() => {
 })()`
 
 func TestThrottledTraceKeepsFwEmulateInARealBrowser(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		// TODO(devserver): Chrome on Linux keeps a slower rate after the trace;
-		// see github.com/monstercameron/GoWebFrameWerks/issues/157.
-		t.Skip("the restored CPU rate is not in force on Linux Chrome (issue 157)")
-	}
 	if cdp.FindBrowser() == "" {
 		t.Skip("no Chrome, Chromium or Edge found (set FW_CHROME to run this test)")
 	}

@@ -180,7 +180,9 @@ func TestRecordingThrottleRestoresTheEmulatedEnvironment(t *testing.T) {
 			if tc.during != nil {
 				tc.during(mb)
 			}
-			restore()
+			if err := restore(); err != nil {
+				t.Fatal(err)
+			}
 			if got := rec.take(); !slices.Equal(got, tc.lifted) {
 				t.Errorf("lifting: got %q, want %q", got, tc.lifted)
 			}

@@ -42,8 +42,7 @@ func startMetrics(ctx context.Context, page *cdp.Session) error {
 }
 
 // Trace implements mcpserver.AgentPerfHub.
-func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.TraceRequest) (mcpserver.TraceReport, error) {
-	var rep mcpserver.TraceReport
+func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.TraceRequest) (rep mcpserver.TraceReport, err error) {
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return rep, err
@@ -69,7 +68,11 @@ func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.Tr
 	if err != nil {
 		return rep, err
 	}
-	defer restore()
+	defer func() {
+		if rerr := restore(); rerr != nil && err == nil {
+			rep, err = mcpserver.TraceReport{}, rerr
+		}
+	}()
 	err = mb.page.TracingStart(ctx, categories)
 	if err != nil {
 		return rep, perfError("start tracing", err)
@@ -132,8 +135,7 @@ func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.Tr
 }
 
 // CPUProfile implements mcpserver.AgentPerfHub.
-func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserver.CPUProfileRequest) (mcpserver.CPUProfileReport, error) {
-	var rep mcpserver.CPUProfileReport
+func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserver.CPUProfileRequest) (rep mcpserver.CPUProfileReport, err error) {
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return rep, err
@@ -149,7 +151,11 @@ func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserv
 	if err != nil {
 		return rep, err
 	}
-	defer restore()
+	defer func() {
+		if rerr := restore(); rerr != nil && err == nil {
+			rep, err = mcpserver.CPUProfileReport{}, rerr
+		}
+	}()
 	if err := mb.page.ProfilerEnable(ctx); err != nil {
 		return rep, perfError("start the CPU profiler", err)
 	}
@@ -244,9 +250,11 @@ func (h *AgentHub) exercise(ctx context.Context, mb *ManagedBrowser, o mcpserver
 
 // throttle applies the CPU and network limits of a recording and returns the
 // function that puts back what fw_emulate and fw_offline have in force by then.
-func throttle(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions) (func(), error) {
+// The returned function reports a failed restore: the page would otherwise keep
+// the recording's limits while the agent believes the emulation is back.
+func throttle(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions) (func() error, error) {
 	if o.CPUThrottle == 0 && o.Network == "" {
-		return func() {}, nil
+		return func() error { return nil }, nil
 	}
 	limited := func(env mcpserver.EmulationState) mcpserver.EmulationState {
 		if o.CPUThrottle != 0 {
@@ -277,13 +285,16 @@ func throttle(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions
 		}
 		return nil
 	}
-	restore := func() {
+	restore := func() error {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revertTimeout)
 		defer cancel()
-		_ = move(rctx, true) // it fails only when the browser is gone, which ends the overrides too
+		if err := move(rctx, true); err != nil {
+			return perfError("restore the page's emulated environment", err)
+		}
+		return nil
 	}
 	if err := move(ctx, false); err != nil {
-		restore()
+		_ = restore() // the first error is the one to report
 		return nil, perfError("throttle the page", err)
 	}
 	return restore, nil
