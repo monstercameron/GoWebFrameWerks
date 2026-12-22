@@ -1,24 +1,15 @@
-# grpcws Chromium Extended CONNECT probe
+# grpcws Chromium probe
 
-This isolated Playwright package starts a Go 1.28 TLS HTTP/2 proxy with a TLS
-HTTP/2 upstream, then uses Chromium's browser `WebSocket` API to make an RPC.
-The probe succeeds only when it observes both:
+This command runs the grpc-ws.v1 messaging, cancellation and drain fixtures in
+an installed Chromium, once over RFC 8441 Extended CONNECT and once over HTTP/1.1
+Upgrade. It uses `grpcws.UpstreamProxy` as the edge and a Go backend, and needs
+no npm packages.
 
-- Chromium → edge: HTTP/2 `CONNECT`, `:protocol=websocket`, and selected
-  `grpc-ws.v1`.
-- Proxy → backend: HTTP/2 `POST` to the gRPC method.
+```
+FW_CHROME=/usr/bin/google-chrome-stable GOTOOLCHAIN=go1.28rc1 go run ./rpc/grpcws/browserprobe
+```
 
-It reports the two hops as JSON. A successful RPC over HTTP/1.1 Upgrade does
-not pass the check.
-
-Run `npm ci`, `npx playwright install chromium`, then `npm run probe`. The Go
-toolchain is set to `go1.28rc1` for the probe build because Extended CONNECT is
-not exposed by older Go server APIs. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to
-test an existing Chromium build. The probe uses a temporary Go executable and
-removes it when finished.
-
-Browser support does not imply ingress support. A deployed ingress must
-advertise RFC 8441 to Chromium and carry Extended CONNECT on each hop that
-needs WebSockets over HTTP/2. The result is specific to the tested Chromium,
-Go and proxy versions; repeat it against the production ingress and its TLS
-configuration.
+The exit status is 0 only when every lane's hops match its protocol. See
+`docs/grpc-ws-v1.md` for the hop rules and the recorded results. Results apply
+only to the tested Chromium, Go and proxy versions. A deployed ingress must
+also advertise RFC 8441 on each hop.

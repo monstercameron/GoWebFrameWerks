@@ -58,14 +58,38 @@ the `grpc-ws.v1` selection is absent; it never retries as HTTP/1.1. The default
 Go 1.28 continue to build the package, but return an explicit error if native
 Extended CONNECT is selected.
 
-The [browser probe](../rpc/grpcws/browserprobe/) runs a Chromium WebSocket
-through a TLS HTTP/2 `UpstreamProxy` and checks a complete RPC. It records the
-browser-to-edge handshake and proxy-to-backend request separately. The test
-passes only when the first hop is HTTP/2 CONNECT with
-`:protocol=websocket` and the second is an HTTP/2 gRPC POST. Run it with
-`npm ci` and `npm run probe` from that directory after
-`npx playwright install chromium`. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to
-probe a separately installed Chromium build.
+The [browser probe](../rpc/grpcws/browserprobe/) drives an installed Chromium
+through a TLS HTTP/2 `UpstreamProxy` to a backend. It runs the same messaging,
+cancellation and drain fixtures in two lanes: `extended-connect`, where the
+endpoint advertises `SETTINGS_ENABLE_CONNECT_PROTOCOL`, and `upgrade`, where the
+endpoint is HTTP/1.1 only. Each lane passes only when its browser-to-edge hop
+has the protocol it names: HTTP/2 `CONNECT` with `:protocol=websocket`, or
+HTTP/1.1 `GET` with `Upgrade: websocket`. An HTTP/1.1 fallback in the first
+lane fails it. The proxy-to-backend hop must be HTTP/2 gRPC `POST`, and Chromium's
+NetLog must contain a HEADERS frame with `:protocol=websocket` in the first lane.
+
+Run it from the repository root with Go 1.28 and a Chromium binary:
+
+```
+FW_CHROME=/usr/bin/google-chrome-stable GOTOOLCHAIN=go1.28rc1 go run ./rpc/grpcws/browserprobe
+```
+
+The probe needs no npm packages. It prints one JSON object per lane with each
+observed hop, the page's fixture results and the NetLog count. Recorded run:
+Chromium 159.0.8154.112, Go 1.28rc1, linux/arm64, both lanes passed. The
+`extended-connect` lane recorded 6 NetLog `:protocol` headers. The
+`upgrade` lane recorded none, as expected. The proxy-to-backend hop used HTTP/2 in both.
+
+Go source evidence, taken from the 1.27.5 and 1.28rc1 trees: in Go 1.27.5,
+`net/http/internal/http2` keeps `disableExtendedConnectProtocol = true` and
+advertises no `ENABLE_CONNECT_PROTOCOL` setting unless the process starts with
+`GODEBUG=http2xconnect=1`. That is a process-wide switch read at init, with no
+per-server API. Go 1.28rc1 adds the public `http.HTTP2Config.EnableConnectProtocol`
+for each server and passes `:protocol` through to the handler. The client
+transport sends `:protocol` when a request carries that header and waits for
+the peer's setting. Go 1.28 therefore supports the server and client paths
+used here. Before 1.28, Werks builds the Upgrade path only, and the native
+Extended CONNECT dial returns an explicit error.
 
 Extended CONNECT support depends on the selected browser and every ingress or
 proxy hop. Each hop must advertise and preserve RFC 8441; TLS termination must
@@ -83,7 +107,8 @@ the server and use a Go 1.28 client instead.
 
 `TestExtendedConnectServerRoundTrip` and
 `TestExtendedConnectNativeClientRoundTrip` exercise TLS HTTP/2 Extended
-CONNECT. `TestDrain` runs the same messaging, cancellation and drain scenarios
+CONNECT. No third-party ingress was tested. The only ingress is the in-repo
+`UpstreamProxy`. `TestDrain` runs the same messaging, cancellation and drain scenarios
 over both Upgrade and Extended CONNECT for the server and proxy.
 
 ## Golden vectors
