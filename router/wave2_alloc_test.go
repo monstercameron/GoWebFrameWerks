@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
@@ -300,7 +301,14 @@ func TestWave2AllocResolve(t *testing.T) {
 		{name: "miss_404", rawURL: missPath, wantStat: 404, maxAllocs: 12},
 	}
 
+	// A fwdev build also names each signal Resolve creates from its source line,
+	// 12 allocations for the two signals here. No shipped build does that.
+	var devAllocs float64
+	if devhook.Enabled {
+		devAllocs = 12
+	}
 	for _, tc := range cases {
+		tc.maxAllocs += devAllocs
 		t.Run(tc.name, func(t *testing.T) {
 			var res *MatchResult
 			var err error
