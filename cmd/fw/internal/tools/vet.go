@@ -55,6 +55,9 @@ func RunVet(rootDir string) (VetResult, error) {
 			}
 			return nil
 		}
+		if strings.HasSuffix(d.Name(), "_test.go") {
+			res.Diagnostics = append(res.Diagnostics, checkDevtoolsTestCalls(rootDir, path)...)
+		}
 		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
 			return nil
 		}

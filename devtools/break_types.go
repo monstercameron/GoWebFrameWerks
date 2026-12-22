@@ -6,8 +6,9 @@ type BreakMode string
 const (
 	// BreakOff makes the break point do nothing.
 	BreakOff BreakMode = "off"
-	// BreakRecord stores a pause snapshot and lets the page keep running. It is the
-	// default for a break point nobody has configured.
+	// BreakRecord stores a pause snapshot and lets the page keep running. A break
+	// point nobody has configured behaves like this in a managed agent session, and
+	// also runs the debugger statement in a person's tab.
 	BreakRecord BreakMode = "record"
 	// BreakPause stores a pause snapshot and then runs the dev script's debugger
 	// statement, so Chrome stops with DevTools open and carries on without it.

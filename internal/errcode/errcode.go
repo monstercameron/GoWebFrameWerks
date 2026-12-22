@@ -133,6 +133,8 @@ const (
 	VetEffectSSR Code = "FW-VET-EFFECT-SSR"
 	// VetCSPWildcard reports: a CSP source given to app.CSPSources is a bare scheme or a wildcard.
 	VetCSPWildcard Code = "FW-VET-CSP-WILDCARD"
+	// VetDevtoolsTest reports: devtools.Break or devtools.Probe is called from a _test.go file outside the devtools package.
+	VetDevtoolsTest Code = "FW-VET-DEVTOOLS-TEST"
 
 	// Dev tools (devtools)
 	// DevtoolsUnavailable reports: a devtools break point or probe was used in a build without -tags fwdev.
@@ -336,6 +338,7 @@ var catalog = []Spec{
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
 	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true, "always-error"},
 	{VetCSPWildcard, "vet", "A Content-Security-Policy source is a bare scheme or a wildcard that allows every host of that scheme", "Name the hosts the page needs, such as https://cdn.example.com. Keep a wildcard only when it is intended, and say why in a //fw:ignore comment.", true, "always-error"},
+	{VetDevtoolsTest, "vet", "devtools.Break or devtools.Probe is called from a _test.go file outside the devtools package", "Remove the call from the test helper and keep it in the component or handler under test. The devtools package's own tests are exempt.", true, "always-error"},
 
 	{DevtoolsUnavailable, "devtools", "A devtools break point or probe was used in a build without -tags fwdev", "Build the app with -tags fwdev (fw dev does this); a default or production build compiles Break and Probe to nothing.", false, "always-error"},
 	{DevtoolsBreakConfig, "devtools", "devtools.ConfigureBreak got a bad label, mode or hit limit, or the break table is full", "Pass a non-empty label, a mode of off, record or pause, a hit limit of zero or more, and call devtools.ResetBreaks when too many break points exist.", true, "always-error"},

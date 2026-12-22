@@ -11,8 +11,14 @@ import (
 // statement lives in a static, CSP-allowed script file. The wasm build never evals.
 const pauseGlobal = "__FW_BREAK__"
 
+// managedGlobal is set to true before any script runs in a page the dev server opens
+// for an agent (a managed browser). The dev server injects it over CDP, which page
+// CSP does not restrict. A page without it is a person's tab.
+const managedGlobal = "__FW_AGENT_SESSION__"
+
 func init() {
 	setBreakPauseHook(pauseInBrowser)
+	breakInPersonTab = func() bool { return !js.Global().Get(managedGlobal).Truthy() }
 }
 
 // pauseInBrowser calls the dev script's pause function. Without DevTools attached its

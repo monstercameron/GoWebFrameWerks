@@ -108,6 +108,7 @@ Run `fw vet` (or `fw vet --json`) to check all 11 static AST rules:
 | `FW-VET-TW-DYNAMIC` | Info | A `tw.*` class list could not be resolved statically (parameter, reassigned variable, constant from another file); unknown utilities panic in development builds and are dropped in production. Informational only: never fails `fw vet`; not reported by `fw build`. |
 | `FW-VET-BLOCKING-HANDLER` | Warning | Potential blocking call inside synchronous DOM event handler; offload to `rx.Action` or `app.Go`. |
 | `FW-VET-GET-NIL` | Error | `sig.Get(nil)` called; pass reactive `t *rx.Track`, `rx.Untracked()`, or call `sig.Peek()`. |
+| `FW-VET-DEVTOOLS-TEST` | Error | A `_test.go` file outside the `devtools` package calls `devtools.Break` or `devtools.Probe`. Test helpers run in every test and can pause a test run; keep the calls in the code under test. |
 | `FW-VET-UNTRACKED-BINDING` | Warning | A `func(t *rx.Track)` binding reads only with `.Peek()`/`.Peek(k)`/`.PeekAt`/`.PeekLen`/`.PeekAll`/`.Get(rx.Untracked())` and never uses `t`, so it never updates; read with `.Get(t)`. |
 | `FW-VET-MENU-TRIGGER-ID` | Warning | An `h.ID` is set on the same element as a menu `Trigger()`; the trigger sets its own id, so the application id is dropped and `aria-labelledby` points at a missing element. Pass the id as `a11y.MenuOptions.TriggerID` instead. |
 

@@ -159,6 +159,9 @@ jobs:
       - name: Verify Wasm dependency purity
         run: go run ./scripts/ci wasm-deps
 
+      - name: Verify production Wasm carries no dev-only instrumentation
+        run: go run ./scripts/ci prodbytes
+
       - name: Build all Wasm examples and report their sizes
         run: go run ./scripts/ci wasm-examples
 

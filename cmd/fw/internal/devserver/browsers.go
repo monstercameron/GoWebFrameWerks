@@ -335,6 +335,12 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, parent *Man
 		collector.Stop()
 		return nil, err
 	}
+	// devtools.Break reads this flag: a managed page only records, so an agent never
+	// freezes it. The script runs before any page script and is not subject to CSP.
+	if err := page.Call(setupCtx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": "window.__FW_AGENT_SESSION__ = true;"}, nil); err != nil {
+		collector.Stop()
+		return nil, err
+	}
 	nav, err := page.Navigate(setupCtx, target)
 	if err != nil {
 		collector.Stop()

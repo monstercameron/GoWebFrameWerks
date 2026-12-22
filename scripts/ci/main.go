@@ -165,6 +165,8 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 		return cmdNoSleep(rest, stdout)
 	case "wasm-deps":
 		return cmdWasmDeps(rest, stdout)
+	case "prodbytes":
+		return cmdProdBytes(rest, stdout)
 	case "wasm-test":
 		return cmdWasmTest(rest, stdout, stderr)
 	case "simd-test":
@@ -213,6 +215,7 @@ Subcommands:
   hygiene        Check gofmt, VERSION SemVer, llms.txt version sync, zero-dep root go.mod, and stray root files
   no-sleep       Fail on time.Sleep in _test.go files that do not use testing/synctest unless marked fw:realtime with a reason
   wasm-deps      Verify GOOS=js GOARCH=wasm dependency purity across core/web/rpc packages
+  prodbytes      Verify production js/wasm builds are byte-identical with and without devtools.Break/Probe and rx.DevName
   wasm-test      Build tools/gowasmexec and run portable Wasm unit tests
   simd-test      Run GOEXPERIMENT=simd host differential tests, 3-arch builds, Node Wasm simd128 tests, and wasm-deps purity
   wasm-examples  Build all examples/*/client for js/wasm and report their sizes
