@@ -98,7 +98,7 @@ function assertMatches(label, text, re) {
 
 // waitForAppReady blocks until the framework reports that the first mount has
 // hydrated and flushed its initial effects (window.__FW_WASM_READY__, set in
-// app/app_wasm.go). It waits on that marker rather than a fixed delay, so a slow
+// app/app_runtime_wasm.go). It waits on that marker rather than a fixed delay, so a slow
 // machine gets the full budget and a fast one does not wait. A timeout names the
 // example so the failing page is identifiable in the report.
 async function waitForAppReady(pageCDP, exampleDir) {

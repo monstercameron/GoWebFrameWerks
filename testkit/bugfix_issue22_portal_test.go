@@ -11,7 +11,7 @@ import (
 )
 
 // The client portals into the first element matching any CSS selector
-// (app/app_wasm.go:137 jsGlobals.query via app/dom_fast_wasm.go mountPortal)
+// (app/app_globals_wasm.go jsGlobals.query via app/dom_flow_wasm.go mountPortal)
 // and falls back to document.body when nothing matches. The testkit stand-in
 // for body is the TestDOM root.
 func TestBugfixIssue22PortalResolvesSelectorsLikeClient(t *testing.T) {

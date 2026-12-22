@@ -260,9 +260,9 @@ func TestAutoHandoffWasmReadyAssignmentSourceGuard(t *testing.T) {
 	// Defense-in-depth source check: verify Wasm files assign __FW_WASM_READY__
 	// without inline scripts or eval, and both MountContext and MountIslands call
 	// acquireWasmReady.
-	appWasm, err := os.ReadFile(filepath.Join(".", "app_wasm.go"))
+	appWasm, err := os.ReadFile(filepath.Join(".", "app_runtime_wasm.go"))
 	if err != nil {
-		t.Fatalf("read app_wasm.go: %v", err)
+		t.Fatalf("read app_runtime_wasm.go: %v", err)
 	}
 	islandWasm, err := os.ReadFile(filepath.Join(".", "island_wasm.go"))
 	if err != nil {
@@ -272,7 +272,7 @@ func TestAutoHandoffWasmReadyAssignmentSourceGuard(t *testing.T) {
 	islandSrc := string(islandWasm)
 
 	if !strings.Contains(appSrc, `"__FW_WASM_READY__"`) || !strings.Contains(appSrc, "acquireWasmReady(") {
-		t.Fatal("app_wasm.go does not assign __FW_WASM_READY__ via acquireWasmReady")
+		t.Fatal("app_runtime_wasm.go does not assign __FW_WASM_READY__ via acquireWasmReady")
 	}
 	if !strings.Contains(islandSrc, "acquireWasmReady(") {
 		t.Fatal("island_wasm.go does not call acquireWasmReady")
