@@ -169,6 +169,13 @@ func (h *AgentHub) touchSession(st *sessionState) {
 	h.mu.Unlock()
 }
 
+// BuildStatus returns the latest build state and, when the build failed, its message.
+func (h *AgentHub) BuildStatus() (state, message string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.buildStatus, h.buildErrorMsg
+}
+
 // SetBuildState updates the latest build status, hash, duration, and diagnostics.
 func (h *AgentHub) SetBuildState(status, buildHash string, durationMs int64, diags []diag.Diagnostic) {
 	h.mu.Lock()

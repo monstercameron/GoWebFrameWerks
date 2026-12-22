@@ -32,7 +32,11 @@ const devUpstreamWaitTimeout = 3 * time.Second
 // devUpstreamPollInterval is how often a waiting request re-reads the upstream address.
 const devUpstreamPollInterval = 50 * time.Millisecond
 
-func newAppProxyHandler(upstreamURLFn func() string, upstreamStartingFn func() bool, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) http.Handler {
+// buildStatusFunc reports the dev build state and its failure message, for the
+// page the fallback serves before the app server exists.
+type buildStatusFunc func() (state, message string)
+
+func newAppProxyHandler(upstreamURLFn func() string, upstreamStartingFn func() bool, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string, status ...buildStatusFunc) http.Handler {
 	rewrite := func(resp *http.Response) error {
 		return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot, isolation)
 	}
@@ -76,7 +80,7 @@ func newAppProxyHandler(upstreamURLFn func() string, upstreamStartingFn func() b
 			}
 		}
 		// Fallback static / dev shell handler when no upstream server is running.
-		serveLocalDevFallback(w, r, projectDir, publicDir, distDir, browserToken, devHost, strictCSP, stateSnapshot, isolation)
+		serveLocalDevFallback(w, r, projectDir, publicDir, distDir, browserToken, devHost, strictCSP, stateSnapshot, isolation, status...)
 	})
 }
 
@@ -183,7 +187,7 @@ func readDevManifest(projectDir, distDir string) (config.Manifest, bool) {
 	return config.Manifest{}, false
 }
 
-func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) {
+func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string, status ...buildStatusFunc) {
 	cleanPath := filepath.Clean(r.URL.Path)
 	if cleanPath == "/" || cleanPath == "." || cleanPath == string(filepath.Separator) {
 		cleanPath = "index.html"
@@ -231,6 +235,16 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 	}
 
 	// Default dev HTML shell referencing wasm_exec.js, built loader from manifest, and /_fw/dev/client.js.
+	if _, built := readDevManifest(projectDir, distDir); !built {
+		// No dev build exists yet, so the shell's scripts would 404. Say what is
+		// happening instead; the page loads the app once the build is ready.
+		state, message := "", ""
+		if len(status) > 0 && status[0] != nil {
+			state, message = status[0]()
+		}
+		serveFallbackHTML(w, r, buildDevStatusHTML(state, message), browserToken, devHost, strictCSP, stateSnapshot, isolation)
+		return
+	}
 	serveFallbackHTML(w, r, buildDevFallbackHTML(projectDir, distDir), browserToken, devHost, strictCSP, stateSnapshot, isolation)
 }
 

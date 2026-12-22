@@ -240,6 +240,7 @@ func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http
 		s.opts.Config.Security.StrictCSP,
 		stateSnapshot,
 		s.opts.Config.Security.CrossOriginIsolation,
+		s.hub.BuildStatus,
 	))
 }
 
