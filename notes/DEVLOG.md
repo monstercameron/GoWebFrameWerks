@@ -4,6 +4,17 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## Unreleased — An Agent Debugging Loop, Measured (`2026-12-22`)
+
+- The `debug-a-page` and `test-a-change` skills and their MCP prompts name only tools in the registry; `TestDebugSkillsNameOnlyRegisteredTools` fails when they drift. Every example call in `docs/14` section 9 and `docs/07` is checked against its tool's input schema.
+- Seeded-bug run (`bench/agent-eval/mcpdebug`): the header badge stayed at `Cart (0)` after two apple clicks. The cause was an effect that read the apple count with `rx.Untracked()`. Run on the Haiku 5.5 model (`claude-haiku-5-5`), 2026-12-22 02:39–02:46 UTC. It was not an independent agent: the operator wrote the bug and drove the MCP tools directly through a small stdio-free HTTP bridge, with no subagent. Its result is still the truth of this run.
+- Cause found: yes, through `fw_signal_get cart.count` (0) against `cart.apples` (2) and an empty `fw_trace_causal` for the count. Fixed in a copy of the fixture by removing `rx.Untracked()`. The grader (`go test ./cart/`) exited 1 on the unfixed fixture (`Cart (0)`, want `Cart (2)`) and passed after the fix.
+- MCP tool calls: 23 `tools/call` requests, 2 before the lease and 21 after, including 2 recovery calls after a hot rebuild. Failed calls are counted.
+- Left behind: nothing. Browser sessions were closed, the lease released, and the dev server stopped by its PID.
+- Tool finding: after the dev server rebuilt the app, `fw_browser_list` still showed the old session but `fw_drive` returned `FW-MCP-DRIVE unknown session`. A new session worked. `fw_why` named the owner of the badge but not the signal behind it.
+
+---
+
 ## v1.19.0 — The First Real Browser (`2026-12-20`)
 
 - The live-session MCP tools had never run against a real page. The first contract test found that the page never sent signals, owners, causal events or crashes, so five tools had always answered with empty lists, and that `fw_signal_set` reported success without changing an `int` signal. A golden `tools/list` file and a check that every tool is classified as live or offline now keep a new tool from going untested.

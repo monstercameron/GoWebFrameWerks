@@ -342,6 +342,70 @@ When diagnosing any bug, follow this fast, deterministic loop before reaching fo
    fw check
    ```
 
+
+## 9. Debugging MCP Tools: One Example Each
+
+The agent loop that uses these tools is written up in the `debug-a-page` and `test-a-change` skills (`fw_skill_read {name}`). Each row gives one example call in the shape `fw_*` takes. Every example is checked against its tool's input schema by `TestDebugDocsExamplesMatchSchemas` in `cmd/fw/internal/mcpserver`.
+
+| Tool | Use it to | One example call |
+| --- | --- | --- |
+| `fw_browser_open` | Start a managed browser on a dev-server page | `{"name":"fw_browser_open","arguments":{"url":"/cart","colorScheme":"dark"}}` |
+| `fw_browser_list` | List managed browser sessions | `{"name":"fw_browser_list","arguments":{}}` |
+| `fw_browser_close` | Close one managed browser | `{"name":"fw_browser_close","arguments":{"sessionId":"sess-1","leaseId":"lease-1"}}` |
+| `fw_drive` | Run user steps (click, type, key, wait) in a browser | `{"name":"fw_drive","arguments":{"sessionId":"sess-1","leaseId":"lease-1","actions":[{"type":"click","selector":"#add-item"}]}}` |
+| `fw_wait_for` | Wait for a selector, text, signal, network idle or console line | `{"name":"fw_wait_for","arguments":{"sessionId":"sess-1","condition":"textPresent","text":"Total: 3"}}` |
+| `fw_console` | Read console and framework log entries since a cursor | `{"name":"fw_console","arguments":{"sessionId":"sess-1","level":"warn","since":0}}` |
+| `fw_network` | Read requests, responses and failures | `{"name":"fw_network","arguments":{"sessionId":"sess-1","failed":true,"includeBodies":false}}` |
+| `fw_snapshot` | Element refs and the accessibility tree of the page | `{"name":"fw_snapshot","arguments":{"sessionId":"sess-1"}}` |
+| `fw_why` | Which signal, owner and expression produced an element's value | `{"name":"fw_why","arguments":{"sessionId":"sess-1","selector":"#badge"}}` |
+| `fw_signal_list` | List the dev-keyed signals and their values | `{"name":"fw_signal_list","arguments":{"sessionId":"sess-1"}}` |
+| `fw_signal_get` | Read one signal's current value | `{"name":"fw_signal_get","arguments":{"sessionId":"sess-1","key":"cart.count"}}` |
+| `fw_signal_set` | Set a signal to test a hypothesis (needs a lease) | `{"name":"fw_signal_set","arguments":{"sessionId":"sess-1","leaseId":"lease-1","key":"cart.count","value":3}}` |
+| `fw_trace_causal` | Causal chain of signal writes and effects | `{"name":"fw_trace_causal","arguments":{"sessionId":"sess-1"}}` |
+| `fw_owner_tree` | Reactive owner tree of the mounted page | `{"name":"fw_owner_tree","arguments":{"sessionId":"sess-1"}}` |
+| `fw_component_tree` | Mounted components with owner IDs | `{"name":"fw_component_tree","arguments":{"sessionId":"sess-1"}}` |
+| `fw_component` | One component's HTML, accessibility subtree and screenshot | `{"name":"fw_component","arguments":{"sessionId":"sess-1","name":"CartBadge"}}` |
+| `fw_styles` | Computed styles and the rules that set them | `{"name":"fw_styles","arguments":{"sessionId":"sess-1","selector":"#badge","properties":["background-color"]}}` |
+| `fw_css_coverage` | Unused CSS per route | `{"name":"fw_css_coverage","arguments":{"sessionId":"sess-1","routes":["/","/cart"]}}` |
+| `fw_breaks` | Snapshots recorded at devtools.Break points | `{"name":"fw_breaks","arguments":{"sessionId":"sess-1","label":"after-add","limit":5}}` |
+| `fw_break_config` | Turn a devtools.Break point off, record or pause | `{"name":"fw_break_config","arguments":{"sessionId":"sess-1","leaseId":"lease-1","label":"after-add","mode":"record"}}` |
+| `fw_probes` | Read or enable labelled value probes | `{"name":"fw_probes","arguments":{"sessionId":"sess-1","leaseId":"lease-1","enable":["cart.*"]}}` |
+| `fw_stack` | Stack of the stopped page at a break | `{"name":"fw_stack","arguments":{"sessionId":"sess-1"}}` |
+| `fw_recording_start` | Start recording a reproduction | `{"name":"fw_recording_start","arguments":{"sessionId":"sess-1","label":"badge-wrong"}}` |
+| `fw_recording_stop` | Stop a recording and keep its session | `{"name":"fw_recording_stop","arguments":{"recordingId":"rec-1"}}` |
+| `fw_replay_inspect` | Summarize a saved .fwreplay.json file | `{"name":"fw_replay_inspect","arguments":{"path":"testdata/cart.fwreplay.json"}}` |
+| `fw_replay_run` | Replay a recording in the browser or the testkit | `{"name":"fw_replay_run","arguments":{"path":"testdata/cart.fwreplay.json","target":"testkit","appFactory":"cart.NewApp()","imports":["example.com/shop/cart"],"headless":true,"stampHashes":true}}` |
+| `fw_replay_to_test` | Write a regression test from a recording | `{"name":"fw_replay_to_test","arguments":{"path":"testdata/cart.fwreplay.json","packageName":"cart_test","testName":"TestBadgeRegression"}}` |
+| `fw_debug_start` | Start a Go debugger session on a test or replay | `{"name":"fw_debug_start","arguments":{"leaseId":"lease-1","target":{"test":{"pkg":"./internal/cart","run":"^TestAdd$"}}}}` |
+| `fw_debug_break` | Add a Go breakpoint in a debug session | `{"name":"fw_debug_break","arguments":{"id":"dbg-1","file":"internal/cart/cart.go","line":42}}` |
+| `fw_debug_clear` | Remove a Go breakpoint | `{"name":"fw_debug_clear","arguments":{"id":"dbg-1","breakpointId":1}}` |
+| `fw_debug_continue` | Run a debug session to its next stop | `{"name":"fw_debug_continue","arguments":{"id":"dbg-1"}}` |
+| `fw_debug_step` | Step over, into or out of the current line | `{"name":"fw_debug_step","arguments":{"id":"dbg-1","kind":"over"}}` |
+| `fw_debug_state` | Locals, arguments and goroutines at the stop | `{"name":"fw_debug_state","arguments":{"id":"dbg-1","depth":2}}` |
+| `fw_debug_eval` | Evaluate a Go expression in the stopped frame | `{"name":"fw_debug_eval","arguments":{"id":"dbg-1","expr":"len(items)"}}` |
+| `fw_debug_list` | List debug sessions | `{"name":"fw_debug_list","arguments":{}}` |
+| `fw_debug_stop` | End a debug session | `{"name":"fw_debug_stop","arguments":{"id":"dbg-1","leaseId":"lease-1"}}` |
+| `fw_test_run` | Run test lanes (unit, race, wasm, browser, ...) | `{"name":"fw_test_run","arguments":{"lanes":["unit"]}}` |
+| `fw_test_failures` | Artifacts of a failed test run | `{"name":"fw_test_failures","arguments":{"runId":"run-1"}}` |
+| `fw_server_log` | Recent lines of the dev server log | `{"name":"fw_server_log","arguments":{"lines":100}}` |
+| `fw_trace` | Record a Chrome trace while running steps | `{"name":"fw_trace","arguments":{"sessionId":"sess-1","durationMs":2000}}` |
+| `fw_cpu_profile` | Record a CPU profile while running steps | `{"name":"fw_cpu_profile","arguments":{"sessionId":"sess-1","durationMs":2000,"topN":10}}` |
+| `fw_profile` | Scale profile counters of the watchers and lists | `{"name":"fw_profile","arguments":{"sessionId":"sess-1","topN":5}}` |
+| `fw_metrics` | Page metrics of the managed browser | `{"name":"fw_metrics","arguments":{"sessionId":"sess-1"}}` |
+| `fw_net_fault` | Inject failures, delays or hangs into requests | `{"name":"fw_net_fault","arguments":{"sessionId":"sess-1","leaseId":"lease-1","rules":[{"rpc":"cart.Add","status":500,"once":true}]}}` |
+| `fw_targets` | Workers, frames and other targets of the page | `{"name":"fw_targets","arguments":{"sessionId":"sess-1"}}` |
+| `fw_storage` | List, read or clear browser storage | `{"name":"fw_storage","arguments":{"sessionId":"sess-1","area":"localStorage","op":"list","limit":20}}` |
+| `fw_webauthn` | Virtual passkey authenticator | `{"name":"fw_webauthn","arguments":{"sessionId":"sess-1","op":"list"}}` |
+| `fw_emulate` | Emulate colour scheme, locale, network, CPU or viewport | `{"name":"fw_emulate","arguments":{"sessionId":"sess-1","leaseId":"lease-1","colorScheme":"dark"}}` |
+| `fw_matrix` | Run the same checks across environment cells | `{"name":"fw_matrix","arguments":{"sessionId":"sess-1","leaseId":"lease-1","axes":{"colorScheme":["light","dark"]},"checks":["console","overflow"]}}` |
+| `fw_a11y_audit` | Accessibility findings for the page or one element | `{"name":"fw_a11y_audit","arguments":{"sessionId":"sess-1"}}` |
+| `fw_crash_report` | Crash report of the page's last failure | `{"name":"fw_crash_report","arguments":{"sessionId":"sess-1"}}` |
+| `fw_symbolicate` | Map a stripped Wasm stack trace back to source | `{"name":"fw_symbolicate","arguments":{"symFile":"dist/app.sym.json","trace":"wasm-function[12]"}}` |
+| `fw_size_analyze` | Wasm size, heavy imports and CSS split by source | `{"name":"fw_size_analyze","arguments":{"wasmPath":"dist/app.wasm"}}` |
+| `fw_budget_check` | Check size and interaction numbers against budgets | `{"name":"fw_budget_check","arguments":{"sizeBudgetBytes":300000,"wasmPath":"dist/app.wasm"}}` |
+| `fw_doclint` | Check docs pages for the five-pillar rules | `{"name":"fw_doclint","arguments":{"rootDir":"docs"}}` |
+| `fw_session_list` | List connected browser sessions | `{"name":"fw_session_list","arguments":{}}` |
+
 ---
 
 **Previous:** [&larr; 13 — Performance &amp; Scaling Playbook](13-performance-and-scaling-playbook.md) &middot; **Up:** [Documentation Index](README.md)
