@@ -230,7 +230,7 @@ func (s *Server) upstreamStarting() bool {
 // appProxy returns the handler for application pages. devHost and browserToken
 // feed the dev CSP and the dev meta tags; an empty browserToken emits no dev markers.
 func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http.Handler {
-	return newAppProxyHandler(
+	return s.startupFailureHandler(newAppProxyHandler(
 		s.upstreamURL,
 		s.upstreamStarting,
 		s.opts.ProjectDir,
@@ -241,7 +241,26 @@ func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http
 		s.opts.Config.Security.StrictCSP,
 		stateSnapshot,
 		s.opts.Config.Security.CrossOriginIsolation,
-	)
+	))
+}
+
+// startupFailureHandler answers a page request with 500 and the failure text
+// when the app server has no build up and its last start failed. Without this
+// the request would get the fallback shell, which hides the panic. Other
+// requests, such as public files and assets, still reach next.
+func (s *Server) startupFailureHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.upstream != nil && s.upstreamURL() == "" && isDevDocumentRequest(r) {
+			if msg := s.upstream.StartupFailure(); msg != "" {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("fw dev: the app server failed to start. Fix the error and save again.\n\n" + msg + "\n"))
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // devOnlyRoutes lists the roots the dev mux registers that the preview

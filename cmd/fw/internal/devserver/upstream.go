@@ -29,12 +29,16 @@ type upstreamManager struct {
 	projectDir string
 	serverPkg  string
 	configPath string
+	// logs receives the app server's stdout and stderr and keeps a bounded ring.
+	logs *serverLog
 
 	mu         sync.Mutex
 	cur        upstreamProc
 	seq        int
 	restarting bool
 	stopped    bool
+	// startErr is the failure of the last start or restart, empty once one succeeds.
+	startErr string
 }
 
 // upstreamProc is one server process: its listen address, the binary it runs,
@@ -48,12 +52,21 @@ type upstreamProc struct {
 	bin  string
 	// stop is an optional extra teardown hook used by tests in place of a process.
 	stop func()
+	// exited is closed once the process has exited and its output is flushed.
+	// Only the waiter goroutine calls cmd.Wait, and kill waits on exited.
+	exited <-chan struct{}
+	// exitErr holds the process's Wait error. It is written before exited closes.
+	exitErr *error
+	// mark is the log sequence number taken before the process started.
+	mark uint64
 }
 
 func (p upstreamProc) kill() {
 	if p.tree != nil {
 		p.tree.Kill()
-		_ = p.cmd.Wait() // reaps the server; the error only says it was killed
+		if p.exited != nil {
+			<-p.exited // reaps the server; its error only says it was killed
+		}
 		// What the server started can hold its port a moment longer. Close kills
 		// once more whatever is left.
 		_ = p.tree.Reap(upstreamExitTimeout)
@@ -94,7 +107,30 @@ func newUpstreamManager(projectDir, serverPkg string) *upstreamManager {
 		projectDir: projectDir,
 		serverPkg:  serverPkg,
 		configPath: cfgPath,
+		logs:       newServerLog(os.Stderr),
 	}
+}
+
+// ServerLog returns the recent app-server output, oldest first. n <= 0 returns all.
+func (u *upstreamManager) ServerLog(n int) []ServerLogLine {
+	if u == nil {
+		return nil
+	}
+	return u.logs.Lines(n)
+}
+
+// StartupFailure returns the error of the last failed start while no upstream
+// is serving, or "" when an upstream serves or nothing has failed.
+func (u *upstreamManager) StartupFailure() string {
+	if u == nil {
+		return ""
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.cur.addr != "" {
+		return ""
+	}
+	return u.startErr
 }
 
 func (u *upstreamManager) TargetURL() string {
@@ -126,6 +162,19 @@ func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
 	if u == nil || u.projectDir == "" || u.serverPkg == "" {
 		return nil
 	}
+	err := u.startOrRestart(ctx)
+	if ctx.Err() == nil {
+		u.mu.Lock()
+		u.startErr = ""
+		if err != nil {
+			u.startErr = err.Error()
+		}
+		u.mu.Unlock()
+	}
+	return err
+}
+
+func (u *upstreamManager) startOrRestart(ctx context.Context) error {
 	if err := config.ValidatePackagePath(u.serverPkg); err != nil {
 		return fmt.Errorf("invalid serverPkg: %w", err)
 	}
@@ -172,6 +221,12 @@ func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
 
 	runCmd := exec.Command(nextBin)
 	runCmd.Dir = u.projectDir
+	// Output goes through pipes that a reader drains as lines arrive, so the
+	// child never blocks on a full pipe and its lines are never split.
+	outW := u.logs.writer("stdout")
+	errW := u.logs.writer("stderr")
+	runCmd.Stdout = outW
+	runCmd.Stderr = errW
 	env := append(os.Environ(),
 		"ADDR="+addr,
 		"PORT="+strconv.Itoa(port),
@@ -183,6 +238,7 @@ func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
 	}
 	runCmd.Env = env
 
+	mark := u.logs.Mark()
 	tree, err := proctree.New(runCmd)
 	if err == nil {
 		err = tree.Start()
@@ -192,8 +248,19 @@ func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
 		return fmt.Errorf("start upstream server: %w", err)
 	}
 
-	next := upstreamProc{cmd: runCmd, tree: tree, addr: addr, bin: nextBin}
-	return u.activate(ctx, next, dialUpstreamReady)
+	exited := make(chan struct{})
+	waitErr := new(error)
+	next := upstreamProc{cmd: runCmd, tree: tree, addr: addr, bin: nextBin, exited: exited, exitErr: waitErr, mark: mark}
+	go func() {
+		*waitErr = runCmd.Wait()
+		_ = outW.Close()
+		_ = errW.Close()
+		close(exited)
+	}()
+	ready := func(c context.Context, a string) bool {
+		return waitReadyOrExit(c, a, upstreamReadyTimeout, exited)
+	}
+	return u.activate(ctx, next, ready)
 }
 
 // activate makes next the serving upstream once ready reports that it accepts
@@ -203,9 +270,13 @@ func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
 // is stopped only after the swap.
 func (u *upstreamManager) activate(ctx context.Context, next upstreamProc, ready func(context.Context, string) bool) error {
 	if !ready(ctx, next.addr) {
+		exitErr := next.exitedErr()
 		next.kill()
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if exitErr != nil {
+			return u.startupExitError(next, exitErr)
 		}
 		return fmt.Errorf("upstream server %s did not accept connections within %s", next.addr, upstreamReadyTimeout)
 	}
@@ -222,6 +293,37 @@ func (u *upstreamManager) activate(ctx context.Context, next upstreamProc, ready
 
 	old.kill()
 	return nil
+}
+
+// exitedErr returns the process's exit error when it has exited during startup,
+// or nil when it is still running.
+func (p upstreamProc) exitedErr() error {
+	if p.exited == nil {
+		return nil
+	}
+	select {
+	case <-p.exited:
+		if *p.exitErr == nil {
+			return errors.New("exit status 0")
+		}
+		return *p.exitErr
+	default:
+		return nil
+	}
+}
+
+// startupExitError reports a server that exited before it became ready. It
+// quotes the output the server wrote since it started, which carries any panic.
+func (u *upstreamManager) startupExitError(p upstreamProc, exitErr error) error {
+	const excerptLines = 40
+	lines := u.logs.Since(p.mark, excerptLines)
+	var b strings.Builder
+	fmt.Fprintf(&b, "upstream server exited during startup: %v", exitErr)
+	for _, ln := range lines {
+		b.WriteString("\n")
+		b.WriteString(ln.Text)
+	}
+	return errors.New(b.String())
 }
 
 // Stop shuts the managed upstream down for good; later restarts are refused.
@@ -257,10 +359,22 @@ func dialUpstreamReady(ctx context.Context, addr string) bool {
 
 // waitForPort polls addr until it accepts a TCP connection, reporting whether it did before timeout or ctx end.
 func waitForPort(ctx context.Context, addr string, timeout time.Duration) bool {
+	return waitReadyOrExit(ctx, addr, timeout, nil)
+}
+
+// waitReadyOrExit is waitForPort that also gives up as soon as exited is
+// closed, so a server that dies during startup is reported at once rather
+// than after the full timeout. A nil exited never fires.
+func waitReadyOrExit(ctx context.Context, addr string, timeout time.Duration, exited <-chan struct{}) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return false
+		}
+		select {
+		case <-exited:
+			return false
+		default:
 		}
 		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
 		if err == nil {
@@ -269,6 +383,8 @@ func waitForPort(ctx context.Context, addr string, timeout time.Duration) bool {
 		}
 		select {
 		case <-ctx.Done():
+			return false
+		case <-exited:
 			return false
 		case <-time.After(50 * time.Millisecond):
 		}
