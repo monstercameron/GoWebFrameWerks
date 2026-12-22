@@ -723,6 +723,10 @@ func exercise(t *testing.T, s *session) {
 	if profile.Drive == nil || !profile.Drive.Passed || !strings.Contains(profile.Summary, "Scale Profile") {
 		t.Errorf("fw_profile: got %+v, want a passed drive and a summary", profile)
 	}
+	// The actions run as trusted input in a managed browser, between the start and the stop of the profile.
+	if profile.Drive != nil && !profile.Drive.Trusted {
+		t.Errorf("fw_profile drive: got trusted=false, want trusted input in a managed browser")
+	}
 
 	checkPerformanceTools(t, s)
 

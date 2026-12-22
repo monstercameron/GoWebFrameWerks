@@ -60,19 +60,17 @@ type stylesElement struct {
 // cssSession attaches a protocol session of its own with the CSS domain on, so
 // forced states end with it and the telemetry session stays as it is.
 func cssSession(ctx context.Context, page *cdp.Session) (*cdp.Session, func(), error) {
-	var target struct {
-		TargetInfo cdp.TargetInfo `json:"targetInfo"`
-	}
-	if err := page.Call(ctx, "Target.getTargetInfo", nil, &target); err != nil {
+	info, err := page.CurrentTarget(ctx)
+	if err != nil {
 		return nil, nil, err
 	}
-	s, err := page.Client().Attach(ctx, target.TargetInfo.TargetID)
+	s, err := page.Client().Attach(ctx, info.TargetID)
 	if err != nil {
 		return nil, nil, err
 	}
 	detach := func() {
 		// The session also ends with the browser, so a failed detach leaks nothing.
-		_ = s.Client().Browser().Call(context.WithoutCancel(ctx), "Target.detachFromTarget", map[string]any{"sessionId": s.ID()}, nil)
+		_ = s.Client().DetachFromTarget(context.WithoutCancel(ctx), s.ID())
 	}
 	if err := s.EnableCSS(ctx); err != nil {
 		detach()

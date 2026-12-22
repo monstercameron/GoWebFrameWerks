@@ -375,29 +375,75 @@ func checkVersion(v string) (int, error) {
 // logical call, as runtime.CallersFrames does. The offset must be the start
 // of an instruction.
 func (m *Module) Lookup(index, offset uint32) ([]Frame, error) {
-	if int(index) < m.numImports {
-		return nil, fmt.Errorf("wasm function %d is an import, not Go code", index)
-	}
-	k := int(index) - m.numImports
-	if k >= len(m.bodies) {
-		return nil, fmt.Errorf("wasm function %d is outside the module's %d functions", index, m.numImports+len(m.bodies))
-	}
-	fi, ok := m.pcl.funcIndex(uint32(funcValueOffset + k))
-	if !ok {
-		return nil, fmt.Errorf("wasm function %d is not in the Go function table", index)
-	}
-	fn, err := m.pcl.function(fi)
+	fn, cb, err := m.resolve(index)
 	if err != nil {
 		return nil, err
-	}
-	cb, err := m.body(k, fn)
-	if err != nil {
-		return nil, fmt.Errorf("function %s: %w", fn.name, err)
 	}
 	i := sort.Search(len(cb.instrs), func(i int) bool { return cb.instrs[i].off >= offset })
 	if i == len(cb.instrs) || cb.instrs[i].off != offset {
 		return nil, fmt.Errorf("offset %#x of wasm function %d is not an instruction start", offset, index)
 	}
+	return m.frames(index, fn, cb, i)
+}
+
+// LookupPC maps a byte offset inside a function body, such as the position a
+// CPU profile reports, to the frames of the instruction that holds it. The
+// offset need not be an instruction start.
+func (m *Module) LookupPC(offset uint32) ([]Frame, error) {
+	k := sort.Search(len(m.bodies), func(i int) bool { return m.bodies[i].end > int(offset) })
+	if k == len(m.bodies) || m.bodies[k].start > int(offset) {
+		return nil, fmt.Errorf("offset %#x is outside the code of every function", offset)
+	}
+	index := uint32(m.numImports + k)
+	fn, cb, err := m.resolve(index)
+	if err != nil {
+		return nil, err
+	}
+	i := sort.Search(len(cb.instrs), func(i int) bool { return cb.instrs[i].off > offset }) - 1
+	if i < 0 {
+		// The offset is in the body's header, before its first instruction.
+		// A CPU profile reports a function's start this way, with no
+		// instruction, so the position is the function's entry, PC_B 0.
+		frames, err := m.logicalFrames(fn, 0)
+		if err != nil {
+			return nil, err
+		}
+		lines, err := m.blockLines(fn, 0, 0)
+		if err != nil {
+			return nil, err
+		}
+		frames[0].Lines = lines
+		return frames, nil
+	}
+	return m.frames(index, fn, cb, i)
+}
+
+// resolve returns the Go function and decoded body of a WebAssembly function.
+func (m *Module) resolve(index uint32) (goFunc, *codeBody, error) {
+	if int(index) < m.numImports {
+		return goFunc{}, nil, fmt.Errorf("wasm function %d is an import, not Go code", index)
+	}
+	k := int(index) - m.numImports
+	if k >= len(m.bodies) {
+		return goFunc{}, nil, fmt.Errorf("wasm function %d is outside the module's %d functions", index, m.numImports+len(m.bodies))
+	}
+	fi, ok := m.pcl.funcIndex(uint32(funcValueOffset + k))
+	if !ok {
+		return goFunc{}, nil, fmt.Errorf("wasm function %d is not in the Go function table", index)
+	}
+	fn, err := m.pcl.function(fi)
+	if err != nil {
+		return goFunc{}, nil, err
+	}
+	cb, err := m.body(k, fn)
+	if err != nil {
+		return goFunc{}, nil, fmt.Errorf("function %s: %w", fn.name, err)
+	}
+	return fn, cb, nil
+}
+
+// frames returns the frames of instruction i of a decoded body.
+func (m *Module) frames(index uint32, fn goFunc, cb *codeBody, i int) ([]Frame, error) {
 	seg := cb.instrs[i].seg
 	if seg < 0 {
 		// Before the dispatch (the prologue and the br_table itself) no resume
@@ -420,8 +466,8 @@ func (m *Module) Lookup(index, offset uint32) ([]Frame, error) {
 		}
 		return frames, err
 	}
-	if seg < 0 || int(seg) >= len(cb.lastPC) {
-		return nil, fmt.Errorf("offset %#x of wasm function %d has no segment", offset, index)
+	if int(seg) >= len(cb.lastPC) {
+		return nil, fmt.Errorf("offset %#x of wasm function %d has no segment", cb.instrs[i].off, index)
 	}
 	rep := cb.lastPC[seg]
 	frames, err := m.logicalFrames(fn, rep)

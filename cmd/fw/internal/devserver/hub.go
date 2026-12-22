@@ -687,19 +687,7 @@ func (h *AgentHub) Why(ctx context.Context, sessionID, selector string) (mcpserv
 
 // Profile implements mcpserver.AgentProfileHub.
 func (h *AgentHub) Profile(ctx context.Context, sessionID string, opts mcpserver.ProfileRequest) (mcpserver.ProfileReport, error) {
-	var rep mcpserver.ProfileReport
-	sid, err := h.callSessionRPC(ctx, sessionID, "profile", opts, driveBudget(inPageDriveTimeout, opts.Actions), &rep)
-	if err != nil {
-		return mcpserver.ProfileReport{}, err
-	}
-	rep.SessionID = sid
-	if rep.TopWatchers == nil {
-		rep.TopWatchers = []mcpserver.RecomputeStat{}
-	}
-	if rep.TopListCopies == nil {
-		rep.TopListCopies = []mcpserver.ListCopyStat{}
-	}
-	return rep, nil
+	return h.profile(ctx, sessionID, opts)
 }
 
 // Breaks implements mcpserver.AgentBreaksHub.

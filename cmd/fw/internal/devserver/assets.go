@@ -967,6 +967,9 @@ const clientCoreJS = `(() => {
     return "Monitor KeyedList.All() copy frequency if list size grows.";
   }
 
+  // The profile is measured in two calls, so the Go side can run the actions
+  // as trusted input between them: "start" clears the scale profile and
+  // "stop" reads it after two frames. Without a phase the call does both.
   async function handleProfileRPC(params) {
     const dt = getDT();
     const topN = (typeof params.topN === "number" && params.topN > 0) ? Math.floor(params.topN) : 10;
@@ -974,12 +977,8 @@ const clientCoreJS = `(() => {
     if (reset && dt && typeof dt.resetScaleProfile === "function") {
       try { dt.resetScaleProfile(); } catch (_) {}
     }
-
-    let driveRes = null;
-    if (Array.isArray(params.actions) && params.actions.length > 0) {
-      driveRes = await handleDriveRPC({ actions: params.actions });
-      await waitFrames(2);
-    }
+    if (params.phase === "start") return {};
+    if (params.phase === "stop") await waitFrames(2);
 
     const raw = (dt && typeof dt.scaleProfile === "function")
       ? sanitizeScaleProfile(dt.scaleProfile())
@@ -1030,7 +1029,6 @@ const clientCoreJS = `(() => {
       summary: lines.join("\n"),
       timestamp: new Date().toISOString()
     };
-    if (driveRes) report.drive = driveRes;
     return report;
   }
 

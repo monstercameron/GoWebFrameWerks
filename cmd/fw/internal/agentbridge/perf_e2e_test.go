@@ -91,6 +91,18 @@ func checkPerformanceTools(t *testing.T, s *session) {
 	if !slices.ContainsFunc(profile.AppTop, func(c perf.FunctionCost) bool { return c.Name == "app/ui.burnCPU" }) {
 		t.Errorf("fw_cpu_profile: got appTop %+v, want app/ui.burnCPU", profile.AppTop)
 	}
+	// The Go file and line of the hot function come from the module's line table.
+	if len(profile.Warnings) != 0 {
+		t.Errorf("fw_cpu_profile: got warnings %v, want none", profile.Warnings)
+	}
+	i := slices.IndexFunc(profile.Top, func(c perf.FunctionCost) bool { return c.Name == "app/ui.burnCPU" })
+	if i < 0 {
+		t.Fatalf("fw_cpu_profile: got top %+v, want app/ui.burnCPU", profile.Top)
+	}
+	first, last := funcLines(t, "testdata/app/ui/app.go", "burnCPU")
+	if c := profile.Top[i]; !strings.HasSuffix(c.File, "ui/app.go") || c.Line < first || c.Line > last {
+		t.Errorf("fw_cpu_profile: got burnCPU at %s:%d, want ui/app.go lines %d to %d", c.File, c.Line, first, last)
+	}
 	cmd := exec.Command("go", "tool", "pprof", "-top", profile.Path)
 	cmd.Env = append(os.Environ(), "PPROF_TMPDIR="+t.TempDir())
 	out, err := cmd.CombinedOutput()
@@ -106,4 +118,26 @@ func checkPerformanceTools(t *testing.T, s *session) {
 		t.Errorf("fw_metrics: got vitals %s, want LCP, an INP of at least 300 ms and heap and node counts", data)
 	}
 	t.Logf("fw_metrics: %.900s", raw)
+}
+
+// funcLines returns the first and last line of the top-level function name in
+// the Go file path, from its declaration to its closing brace.
+func funcLines(t *testing.T, path, name string) (int, int) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	first := -1
+	for i, l := range lines {
+		if first < 0 && strings.HasPrefix(l, "func "+name+"(") {
+			first = i
+		}
+		if first >= 0 && i > first && l == "}" {
+			return first + 1, i + 1
+		}
+	}
+	t.Fatalf("%s: no top-level function %s", path, name)
+	return 0, 0
 }
