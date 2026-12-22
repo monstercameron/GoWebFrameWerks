@@ -27,8 +27,8 @@ const pageEnvironmentExpr = `(function(){
     coarsePointer: m("(pointer: coarse)"),
     language: navigator.language,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    documentLang: document.documentElement.lang,
-    direction: getComputedStyle(document.documentElement).direction,
+    documentLang: document.documentElement ? document.documentElement.lang : "",
+    direction: document.documentElement ? getComputedStyle(document.documentElement).direction : "",
     online: navigator.onLine
   };
 })()`
