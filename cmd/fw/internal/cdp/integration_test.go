@@ -45,6 +45,19 @@ func processesMentioning(t *testing.T, needle string) []string {
 // navigates, evaluates 1+1, captures a screenshot and closes, then checks that
 // neither a process nor a profile is left. It skips when no browser is installed.
 func TestRealBrowser(t *testing.T) {
+	runRealBrowser(t, ModeAuto)
+}
+
+// TestRealBrowserPortMode runs the same end-to-end checks with the browser
+// reached over its DevTools port instead of the pipe, which Linux forces here.
+func TestRealBrowserPortMode(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the port-mode check is pinned to Linux")
+	}
+	runRealBrowser(t, ModePort)
+}
+
+func runRealBrowser(t *testing.T, mode Mode) {
 	exe := FindBrowser()
 	if exe == "" {
 		t.Skip("no Chrome, Chromium or Edge found (set FW_CHROME to run this test)")
@@ -58,9 +71,12 @@ func TestRealBrowser(t *testing.T) {
 	root := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	b, err := Launch(ctx, LaunchOptions{Executable: exe, ProfileRoot: root})
+	b, err := Launch(ctx, LaunchOptions{Executable: exe, ProfileRoot: root, Mode: mode})
 	if err != nil {
-		t.Fatalf("Launch(%s): %v", exe, err)
+		t.Fatalf("Launch(%s, mode %q): %v", exe, mode, err)
+	}
+	if mode == ModePort && (b.Mode() != ModePort || b.Port() == 0) {
+		t.Fatalf("asked for port mode, got mode %q port %d", b.Mode(), b.Port())
 	}
 	t.Cleanup(func() { _ = b.Stop() })
 	t.Logf("browser %s mode=%s pid=%d version=%+v", exe, b.Mode(), b.PID(), b.Version())

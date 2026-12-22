@@ -118,11 +118,7 @@ func expandPermissions(names []string) ([]string, error) {
 }
 
 func setPermission(ctx context.Context, mb *ManagedBrowser, origin, name, setting string) error {
-	return mb.browser.Client().Browser().Call(ctx, "Browser.setPermission", map[string]any{
-		"permission": map[string]any{"name": name},
-		"setting":    setting,
-		"origin":     origin,
-	}, nil)
+	return mb.browser.Client().SetPermission(ctx, origin, name, setting)
 }
 
 // pageOrigin returns the origin the tab is on.
@@ -178,9 +174,7 @@ func (h *AgentHub) Permissions(ctx context.Context, sessionID string, req mcpser
 		if accuracy <= 0 {
 			accuracy = 1
 		}
-		err := mb.page.Call(ctx, "Emulation.setGeolocationOverride", map[string]any{
-			"latitude": g.Latitude, "longitude": g.Longitude, "accuracy": accuracy,
-		}, nil)
+		err := mb.page.EmulationSetGeolocation(ctx, g.Latitude, g.Longitude, accuracy)
 		if err != nil {
 			return mcpserver.PermissionsResult{}, err
 		}
@@ -234,9 +228,9 @@ func (m *BrowserManager) resetState(ctx context.Context, mb *ManagedBrowser) err
 	for name := range mb.permissions {
 		switch name {
 		case sensorGeolocation:
-			err = mb.page.Call(ctx, "Emulation.clearGeolocationOverride", nil, nil)
+			err = mb.page.EmulationClearGeolocation(ctx)
 		case sensorOrientation:
-			err = mb.page.Call(ctx, "DeviceOrientation.clearDeviceOrientationOverride", nil, nil)
+			err = mb.page.DeviceOrientationClearOverride(ctx)
 		default:
 			setting := others[name]
 			if setting == "" {
@@ -276,7 +270,7 @@ func removeAuthenticators(ctx context.Context, mb *ManagedBrowser, only string) 
 			kept = append(kept, id)
 			continue
 		}
-		err := mb.page.Call(ctx, "WebAuthn.removeVirtualAuthenticator", map[string]any{"authenticatorId": id}, nil)
+		err := mb.page.WebAuthnRemoveVirtualAuthenticator(ctx, id)
 		if err != nil && first == nil {
 			first = err
 			kept = append(kept, id)
@@ -294,28 +288,25 @@ func addAuthenticator(ctx context.Context, mb *ManagedBrowser, req mcpserver.Web
 	if transport == "" {
 		transport = "internal"
 	}
-	if err := mb.page.Call(ctx, "WebAuthn.enable", map[string]any{"enableUI": false}, nil); err != nil {
+	if err := mb.page.WebAuthnEnable(ctx, false); err != nil {
 		return "", err
 	}
 	ctap2 := protocol == "ctap2"
-	var out struct {
-		AuthenticatorID string `json:"authenticatorId"`
-	}
-	err := mb.page.Call(ctx, "WebAuthn.addVirtualAuthenticator", map[string]any{"options": map[string]any{
-		"protocol":                    protocol,
-		"transport":                   transport,
-		"hasResidentKey":              ctap2,
-		"hasUserVerification":         ctap2,
-		"isUserVerified":              ctap2 && (req.UserVerified == nil || *req.UserVerified),
-		"automaticPresenceSimulation": true,
-	}}, &out)
+	id, err := mb.page.WebAuthnAddVirtualAuthenticator(ctx, cdp.VirtualAuthenticator{
+		Protocol:                    protocol,
+		Transport:                   transport,
+		HasResidentKey:              ctap2,
+		HasUserVerification:         ctap2,
+		IsUserVerified:              ctap2 && (req.UserVerified == nil || *req.UserVerified),
+		AutomaticPresenceSimulation: true,
+	})
 	if err != nil {
 		return "", err
 	}
 	mb.stateMu.Lock()
-	mb.authenticators = append(mb.authenticators, out.AuthenticatorID)
+	mb.authenticators = append(mb.authenticators, id)
 	mb.stateMu.Unlock()
-	return out.AuthenticatorID, nil
+	return id, nil
 }
 
 // WebAuthn implements mcpserver.AgentStateHub.
@@ -346,7 +337,7 @@ func (h *AgentHub) WebAuthn(ctx context.Context, sessionID string, req mcpserver
 			if req.AuthenticatorID != "" && id != req.AuthenticatorID {
 				continue
 			}
-			err := mb.page.Call(ctx, "WebAuthn.setUserVerified", map[string]any{"authenticatorId": id, "isUserVerified": verified}, nil)
+			err := mb.page.WebAuthnSetUserVerified(ctx, id, verified)
 			if err != nil {
 				return res, err
 			}
@@ -356,18 +347,11 @@ func (h *AgentHub) WebAuthn(ctx context.Context, sessionID string, req mcpserver
 			if req.AuthenticatorID != "" && id != req.AuthenticatorID {
 				continue
 			}
-			var out struct {
-				Credentials []struct {
-					CredentialID         string `json:"credentialId"`
-					RPID                 string `json:"rpId"`
-					IsResidentCredential bool   `json:"isResidentCredential"`
-					SignCount            int    `json:"signCount"`
-				} `json:"credentials"`
-			}
-			if err := mb.page.Call(ctx, "WebAuthn.getCredentials", map[string]any{"authenticatorId": id}, &out); err != nil {
+			creds, err := mb.page.WebAuthnGetCredentials(ctx, id)
+			if err != nil {
 				return res, err
 			}
-			for _, c := range out.Credentials {
+			for _, c := range creds {
 				res.Credentials = append(res.Credentials, mcpserver.PasskeyCredential{
 					AuthenticatorID: id, CredentialID: c.CredentialID, RPID: c.RPID,
 					Resident: c.IsResidentCredential, SignCount: c.SignCount,

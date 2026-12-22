@@ -32,12 +32,13 @@ const (
 // startMetrics prepares a new page for fw_metrics, before its first navigation.
 func startMetrics(ctx context.Context, page *cdp.Session) error {
 	// Chrome ignores new-document scripts while the Page domain is off.
-	for _, method := range []string{"Page.enable", "Performance.enable"} {
-		if err := page.Call(ctx, method, nil, nil); err != nil {
-			return err
-		}
+	if err := page.Enable(ctx, "Page"); err != nil {
+		return err
 	}
-	return page.Call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": perf.VitalsScript}, nil)
+	if err := page.PerformanceEnable(ctx); err != nil {
+		return err
+	}
+	return page.AddScriptOnNewDocument(ctx, perf.VitalsScript)
 }
 
 // Trace implements mcpserver.AgentPerfHub.
@@ -62,25 +63,21 @@ func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.Tr
 		categories = append(slices.Clone(categories), "blink.user_timing")
 	}
 
-	done := mb.page.Subscribe("Tracing.tracingComplete", 1)
+	done := mb.page.Subscribe(cdp.EventTracingComplete, 1)
 	defer done.Close()
 	restore, err := throttle(ctx, mb, req.RecordOptions)
 	if err != nil {
 		return rep, err
 	}
 	defer restore()
-	err = mb.page.Call(ctx, "Tracing.start", map[string]any{
-		"transferMode": "ReturnAsStream",
-		"streamFormat": "json",
-		"traceConfig":  map[string]any{"includedCategories": categories, "excludedCategories": []string{"*"}},
-	}, nil)
+	err = mb.page.TracingStart(ctx, categories)
 	if err != nil {
 		return rep, perfError("start tracing", err)
 	}
 	ended := false
 	defer func() {
 		if !ended { // leave the browser ready for the next recording
-			_ = mb.page.Call(context.WithoutCancel(ctx), "Tracing.end", nil, nil)
+			_ = mb.page.TracingEnd(context.WithoutCancel(ctx))
 		}
 	}()
 	if _, err := mb.page.Evaluate(ctx, perf.PageStartScript, false); err != nil {
@@ -102,7 +99,7 @@ func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.Tr
 	}
 
 	ended = true
-	if err := mb.page.Call(ctx, "Tracing.end", nil, nil); err != nil {
+	if err := mb.page.TracingEnd(ctx); err != nil {
 		return rep, perfError("end tracing", err)
 	}
 	var complete struct {
@@ -153,31 +150,30 @@ func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserv
 		return rep, err
 	}
 	defer restore()
-	for _, step := range []struct {
-		method string
-		params any
-	}{
-		{"Profiler.enable", nil},
-		{"Profiler.setSamplingInterval", map[string]any{"interval": perf.SamplingIntervalMicros}},
-		{"Profiler.start", nil},
-	} {
-		if err := mb.page.Call(ctx, step.method, step.params, nil); err != nil {
-			return rep, perfError("start the CPU profiler", err)
-		}
+	if err := mb.page.ProfilerEnable(ctx); err != nil {
+		return rep, perfError("start the CPU profiler", err)
 	}
-	defer func() { _ = mb.page.Call(context.WithoutCancel(ctx), "Profiler.disable", nil, nil) }()
+	if err := mb.page.ProfilerSetSamplingInterval(ctx, perf.SamplingIntervalMicros); err != nil {
+		return rep, perfError("start the CPU profiler", err)
+	}
+	if err := mb.page.ProfilerStart(ctx); err != nil {
+		return rep, perfError("start the CPU profiler", err)
+	}
+	defer func() { _ = mb.page.ProfilerDisable(context.WithoutCancel(ctx)) }()
 	started := time.Now()
 	drive, err := h.exercise(ctx, mb, req.RecordOptions)
 	if err != nil {
 		return rep, err
 	}
-	var out struct {
-		Profile perf.CPUProfile `json:"profile"`
-	}
-	if err := mb.page.Call(ctx, "Profiler.stop", nil, &out); err != nil {
+	raw, err := mb.page.ProfilerStop(ctx)
+	if err != nil {
 		return rep, perfError("stop the CPU profiler", err)
 	}
-	data, sum, err := perf.Convert(out.Profile, moduleNames(h.projectDir), req.TopN, started.UnixNano())
+	var profile perf.CPUProfile
+	if err := json.Unmarshal(raw, &profile); err != nil {
+		return rep, perfError("stop the CPU profiler", err)
+	}
+	data, sum, err := perf.Convert(profile, moduleNames(h.projectDir), req.TopN, started.UnixNano())
 	if err != nil {
 		return rep, err
 	}
