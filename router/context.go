@@ -63,14 +63,41 @@ type Context struct {
 	bootData     map[string][]byte
 	recordedBoot map[string][]byte
 
+	// live is the app's Context when this one is a request scope, nil otherwise.
+	// A request scope holds the location of a navigation that is still being
+	// resolved and rendered, while live still holds the previous one.
 	live      *Context
 	committed atomic.Bool
+	// scopeOwner owns the page rendered with this request scope.
+	scopeOwner *rx.Owner
+	// followers are the committed request scopes of pages that are still alive.
+	// setLocation passes every new location on to them.
+	followers []*Context
+	// released wakes the build-time readers that outlive the page, such as those
+	// of an app-level store the page created. They then subscribe to live.
+	released *rx.Signal[bool]
 }
 
 func (c *Context) target() *Context {
 	if c != nil && c.live != nil {
 		return c.live
 	}
+	return c
+}
+
+// reader returns the Context that reads go to. An uncommitted request scope
+// answers for itself: its location is the one being rendered, and live still has
+// the previous one. Readers subscribe to the scope's own signals, not to live's,
+// because the commit changes live and would run each of them a second time for
+// the location they already read.
+func (c *Context) reader(t *rx.Track) *Context {
+	if c == nil || c.live == nil {
+		return c
+	}
+	if c.committed.Load() {
+		return c.live
+	}
+	_ = c.released.Get(t)
 	return c
 }
 
@@ -81,12 +108,43 @@ func (c *Context) newRequestScope(loc Location) *Context {
 		locSig:        rx.NewEqual(cloneLocation(loc), locationEqual),
 		navigatingSig: root.navigatingSig,
 		live:          root,
+		released:      rx.New(false),
 	}
 }
 
+// markCommitted sends later reads of a request scope to live, and makes live
+// pass new locations on to the scope. Computations that ran while the page was
+// built are subscribed to the scope and are woken that way.
 func (c *Context) markCommitted() {
-	if c != nil {
-		c.committed.Store(true)
+	if c == nil || c.committed.Swap(true) || c.live == nil {
+		return
+	}
+	live := c.live
+	c.mu.Lock()
+	owner := c.scopeOwner
+	c.mu.Unlock()
+	live.mu.Lock()
+	live.followers = append(live.followers, c)
+	live.mu.Unlock()
+	if owner != nil {
+		owner.OnCleanup(func() {
+			live.removeFollower(c)
+			c.released.Set(true)
+		})
+	}
+}
+
+func (c *Context) removeFollower(scope *Context) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, f := range c.followers {
+		if f == scope {
+			// Copy: setLocation may be walking the old slice.
+			next := make([]*Context, 0, len(c.followers)-1)
+			next = append(next, c.followers[:i]...)
+			c.followers = append(next, c.followers[i+1:]...)
+			return
+		}
 	}
 }
 
@@ -173,29 +231,24 @@ func From(ctx context.Context) *Context {
 }
 
 // Location returns the current Location, tracking reactive dependencies when t != nil.
+//
+// While a page is being built, it returns the location the page is built for.
+// A computation that reads it there runs again when the location changes later;
+// the commit of the page itself does not run it again.
 func (c *Context) Location(t *rx.Track) Location {
+	c = c.reader(t)
 	if c == nil {
 		return Location{Path: "/"}
-	}
-	if c.live != nil {
-		if c.committed.Load() {
-			return c.live.Location(t)
-		}
-		return cloneLocation(c.locSig.Peek())
 	}
 	return cloneLocation(c.locSig.Get(t))
 }
 
-// Path returns the current normalized URL path, tracking reactive dependencies when t != nil.
+// Path returns the current normalized URL path, tracking reactive dependencies
+// when t != nil. It follows the same rules as Location while a page is being built.
 func (c *Context) Path(t *rx.Track) string {
+	c = c.reader(t)
 	if c == nil {
 		return "/"
-	}
-	if c.live != nil {
-		if c.committed.Load() {
-			return c.live.Path(t)
-		}
-		return c.locSig.Peek().Path
 	}
 	return c.locSig.Get(t).Path
 }
@@ -211,11 +264,9 @@ func (c *Context) IsNavigating(t *rx.Track) bool {
 
 // PeekPathValue returns the current value of route parameter k (untracked).
 func (c *Context) PeekPathValue(k string) string {
+	c = c.reader(rx.Untracked())
 	if c == nil || k == "" {
 		return ""
-	}
-	if c.live != nil && c.committed.Load() {
-		return c.live.PeekPathValue(k)
 	}
 	loc := c.locSig.Peek()
 	if loc.Params == nil {
@@ -226,7 +277,6 @@ func (c *Context) PeekPathValue(k string) string {
 
 // pathValueRead returns a reactive read-only signal for route parameter k.
 func (c *Context) pathValueRead(k string) rx.Read[string] {
-	c = c.target()
 	if c == nil {
 		return nil
 	}
@@ -247,7 +297,7 @@ func (c *Context) pathValueRead(k string) rx.Read[string] {
 
 // PathValue returns route parameter k.
 func (c *Context) PathValue(t *rx.Track, k string) string {
-	r := c.pathValueRead(k)
+	r := c.reader(t).pathValueRead(k)
 	if r == nil {
 		return ""
 	}
@@ -261,9 +311,26 @@ func (c *Context) setLocation(loc Location) {
 
 	c.mu.Lock()
 	syncFn := c.syncSignals
+	followers := c.followers
 	c.mu.Unlock()
 	if syncFn != nil {
 		syncFn(c, old, next)
+	}
+	// Last, so that a woken computation reads only updated state from c.
+	for _, f := range followers {
+		f.follow(c, next)
+	}
+}
+
+// follow brings the signals of request scope c up to date with live, whose
+// location is now next. Signals whose value did not change wake nobody.
+func (c *Context) follow(live *Context, next Location) {
+	c.setLocation(next)
+	c.mu.Lock()
+	modal := c.modal
+	c.mu.Unlock()
+	if modal != nil {
+		modal.follow(live)
 	}
 }
 

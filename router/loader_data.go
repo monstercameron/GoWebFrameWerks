@@ -52,9 +52,7 @@ func (c *Context) DrainBootData() map[string][]byte {
 }
 
 func (c *Context) loaderKey() string {
-	if c.live != nil && c.committed.Load() {
-		return c.live.loaderKey()
-	}
+	c = c.reader(rx.Untracked())
 	loc := c.locSig.Peek()
 	if loc.Pattern != "" {
 		return "route:" + loc.Pattern + ":" + loc.Path

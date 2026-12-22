@@ -23,6 +23,8 @@ type modalController interface {
 	tryRestore(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, hc *historyController) (restoredPath string, ok bool)
 	leaveLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, prevOwner *rx.Owner, prevLC lifecycleController) func()
 	disposeLocked(c *Context, activeOwner *rx.Owner, activeLC lifecycleController) func()
+	// follow copies live's modal signals into this request scope's.
+	follow(live *Context)
 }
 
 type modalRouteOps struct {
@@ -109,11 +111,20 @@ func ensureModalStateLocked(c *Context) *modalState {
 		return ms
 	}
 	ms := &modalState{
-		activeSig: rx.New(false),
-		bgPathSig: rx.New(""),
+		// Both are zero except in a request scope that renders a modal.
+		activeSig: rx.New(c.reqModalActive),
+		bgPathSig: rx.New(c.reqModalBgPath),
 	}
 	c.modal = ms
 	return ms
+}
+
+func (ms *modalState) follow(live *Context) {
+	live.mu.Lock()
+	src := ensureModalStateLocked(live)
+	live.mu.Unlock()
+	ms.activeSig.Set(src.activeSig.Peek())
+	ms.bgPathSig.Set(src.bgPathSig.Peek())
 }
 
 func (ms *modalState) disposeLocked(_ *Context, activeOwner *rx.Owner, activeLC lifecycleController) func() {
@@ -373,14 +384,9 @@ func wrapModalOverlay(path string, bgNode, modalNode h.Node) h.Node {
 // IsModal reports whether the current route is open as an intercepting modal
 // overlay, tracking reactive dependencies when t != nil.
 func (c *Context) IsModal(t *rx.Track) bool {
+	c = c.reader(t)
 	if c == nil {
 		return false
-	}
-	if c.live != nil {
-		if c.committed.Load() {
-			return c.live.IsModal(t)
-		}
-		return c.reqModalActive
 	}
 	c.mu.Lock()
 	ms := ensureModalStateLocked(c)
@@ -392,14 +398,9 @@ func (c *Context) IsModal(t *rx.Track) bool {
 // ModalBackgroundPath returns the path of the preserved background route when
 // a modal route is open, or "" otherwise. Tracks reactive dependencies when t != nil.
 func (c *Context) ModalBackgroundPath(t *rx.Track) string {
+	c = c.reader(t)
 	if c == nil {
 		return ""
-	}
-	if c.live != nil {
-		if c.committed.Load() {
-			return c.live.ModalBackgroundPath(t)
-		}
-		return c.reqModalBgPath
 	}
 	c.mu.Lock()
 	ms := ensureModalStateLocked(c)

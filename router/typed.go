@@ -130,9 +130,6 @@ func (r TypedRoute[P]) BindParamsResult(ctx context.Context) rx.Getter[ParamsRes
 		if t == nil {
 			t = rx.Untracked()
 		}
-		if rc.live != nil && !rc.committed.Load() {
-			_ = rc.live.locSig.Get(t)
-		}
 		loc := rc.Location(t)
 		if r.Parse == nil {
 			return ParamsResult[P]{}
