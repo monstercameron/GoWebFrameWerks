@@ -51,6 +51,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-HYDRATE-MISMATCH` | `hydrate` | true | SSR DOM did not match client hydration tree | Ensure SSR and initial client render produce identical markup and avoid browser-only branches during initial mount. | `always-error` |
 | `FW-HYDRATE-MISSING-ROOT` | `hydrate` | false | Mount target selector not found in DOM | Ensure the document contains the target mount element (e.g. #app). | `always-error` |
 | `FW-HYDRATE-VERSION-SKEW` | `hydrate` | true | SSR build hash differs from loaded Wasm binary | Falling back to clean CSR mount; reload page to sync client and server versions. | `always-error` |
+| `FW-IFRAME-INVALID` | `iframe` | true | h.IFrame option cannot be rendered: missing Title, an unknown Sandbox, Allow, ReferrerPolicy or Loading value, or an attribute set twice | Give h.IFrame a non-empty Title and use only the documented Sandbox, Allow, ReferrerPolicy and Loading values; set src and the other frame attributes through IFrameOpts. | `always-error` |
 | `FW-MCP-A11Y` | `mcp` | true | fw_a11y_audit could not finish | Check that the managed browser and its page are still open (fw_browser_list), then run the audit again. | `always-error` |
 | `FW-MCP-AMBIGUOUS-TARGET` | `mcp` | true | Ambiguous Go AST edit target | Specify explicit file paths in fw.json targets. | `always-error` |
 | `FW-MCP-AST-VERIFY` | `mcp` | true | Generated Go AST edit failed type verification | Review the dryRun diff and fix target types. | `always-error` |
