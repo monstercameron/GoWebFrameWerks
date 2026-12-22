@@ -75,6 +75,9 @@ type ConsoleEntry struct {
 	URL   string  `json:"url,omitempty"`
 	Line  int     `json:"line,omitempty"`
 	Stack []Frame `json:"stack,omitempty"`
+	// Build is the file name of the Wasm module the entry's Wasm positions are
+	// in, when it has any.
+	Build string `json:"build,omitempty"`
 	// Target labels the worker or frame that produced the entry; empty means the page.
 	Target string `json:"target,omitempty"`
 }

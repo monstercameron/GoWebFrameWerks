@@ -53,6 +53,13 @@ const telemetryClientJS = `(() => {
     const lines = stack.split("\n");
     for (let i = 0; i < lines.length && out.length < 40; i++) {
       const line = lines[i].trim();
+      // A Wasm frame has a function index and a byte offset in place of a line
+      // and column. The dev server maps the offset, kept as column - 1.
+      const w = /^(?:at (?:(.*?) \()?|(.*?)@)(wasm:[^\s()]*?|[^\s()]*?\.wasm):wasm-function\[\d+\]:0x([0-9a-fA-F]+)\)?$/.exec(line);
+      if (w) {
+        out.push({ function: w[1] || w[2] || "", url: w[3], line: 1, column: parseInt(w[4], 16) + 1 });
+        continue;
+      }
       let m = /^at (?:(.*?) \()?(.*?):(\d+):(\d+)\)?$/.exec(line);
       if (m) {
         out.push({ function: m[1] || "", url: m[2], line: Number(m[3]), column: Number(m[4]) });
@@ -62,6 +69,23 @@ const telemetryClientJS = `(() => {
       if (m) out.push({ function: m[1] || "", url: m[2], line: Number(m[3]), column: Number(m[4]) });
     }
     return out;
+  }
+
+  // wasmBuild is the file name of the Wasm module the page last fetched, so the
+  // dev server maps positions with the module they came from.
+  let wasmBuild = "";
+  const WASM_BUILD = /\/(app\.[0-9a-f]{12}(?:\.simd)?\.wasm)(?:$|\?)/;
+
+  function noteWasm(url) {
+    const m = WASM_BUILD.exec(url);
+    if (m) wasmBuild = m[1];
+  }
+
+  function wasmBuildName() {
+    if (wasmBuild) return wasmBuild;
+    const meta = document.querySelector('meta[name="fw-wasm"]');
+    if (meta) noteWasm(meta.getAttribute("content") || "");
+    return wasmBuild;
   }
 
   function findCode(text) {
@@ -75,7 +99,7 @@ const telemetryClientJS = `(() => {
     if (/^(panic:|fatal error:|runtime error:|goroutine |\[signal |exit status )/.test(t)) return "go";
     if (findCode(text)) return "framework";
     if (kind === "exception" || kind === "rejection") {
-      for (let i = 0; i < frames.length; i++) if (/\.wasm$/.test(frames[i].url)) return "go";
+      for (let i = 0; i < frames.length; i++) if (/\.wasm$|^wasm:/.test(frames[i].url)) return "go";
       return "js";
     }
     for (let i = 0; i < frames.length; i++) if (frames[i].url.indexOf("wasm_exec") >= 0) return "go";
@@ -98,6 +122,10 @@ const telemetryClientJS = `(() => {
     const code = findCode(text);
     if (code) e.code = code;
     if ((e.source === "go" || e.source === "framework") && /^(panic:|fatal error:|\[fw\] unhandled error)|FW-[A-Z0-9-]*-PANIC/.test(text.trim())) e.level = "error";
+    if (frames.some((f) => /^wasm:|\.wasm$/.test(f.url)) || text.indexOf("wasm-function[") >= 0) {
+      const build = wasmBuildName();
+      if (build) e.build = build;
+    }
     if (frames.length) {
       e.stack = frames;
       e.url = frames[0].url;
@@ -146,7 +174,13 @@ const telemetryClientJS = `(() => {
       try {
         const parts = [];
         for (let i = 0; i < arguments.length; i++) parts.push(argText(arguments[i]));
-        const frames = parseStack(new Error().stack).slice(1);
+        // Go's print reaches console.log through several Wasm frames, so more
+        // than the default ten are needed to see the code that logged.
+        const limit = Error.stackTraceLimit;
+        Error.stackTraceLimit = 40;
+        const stack = new Error().stack;
+        Error.stackTraceLimit = limit;
+        const frames = parseStack(stack).slice(1);
         add(name, "console", parts.join(" "), frames);
       } catch (_) {}
       return orig.apply(this, arguments);
@@ -219,6 +253,7 @@ const telemetryClientJS = `(() => {
       try {
         const req = typeof input === "string" || input instanceof URL ? null : input;
         const abs = new URL(req ? req.url : String(input), location.href);
+        noteWasm(abs.pathname);
         if (!isInfra(abs.pathname)) {
           networkSeq++;
           rec = {

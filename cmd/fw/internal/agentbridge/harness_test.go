@@ -104,6 +104,7 @@ func writeFixtureApp(t *testing.T, fw, work string) string {
 	appDir := filepath.Join(work, "app")
 	for from, to := range map[string]string{
 		"ui/app.go":         "ui/app.go",
+		"ui/nested.go":      "ui/nested.go",
 		"ui/back_native.go": "ui/back_native.go",
 		"ui/back_wasm.go":   "ui/back_wasm.go",
 		"shared/rpc.go":     "shared/rpc.go",

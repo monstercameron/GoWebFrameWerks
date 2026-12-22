@@ -117,6 +117,36 @@ module. Two kinds of position reach the tools:
   innermost frame is block-granular, and the other frames are at calls, which
   are exact.
 
+## Crash traces in `fw dev`
+
+A console entry that holds Wasm positions is rewritten by the dev server before
+it is stored: each stack frame at a position becomes `pkg.Func` with the Go file
+and line (an inlined call gives one frame for each function), and a
+`wasm-function[N]:0xOFF` written in the text, such as in `Error.stack`, becomes
+`pkg.Func (file.go:line)`. A position that does not map stays as it was.
+`fw_console` and `fw_crash_report` read those entries. `TestConsoleMapsWasmFrames`
+checks a managed browser and a tab a person opened.
+
+The module is the one of the build the page runs, not the newest one: the store
+records the module file each page fetched (`app.<hash>.wasm`) and keeps it with
+the script that logged. The dev build keeps the current and the previous module,
+and the dev server keeps two parsed. A frame of an older build stays as it was.
+During a hot swap, an instance that logs for the first time after the new module
+was fetched is mapped with the new one.
+
+**The browser's Wasm stack is not the Go stack.** Go unwinds the Wasm stack on
+every goroutine switch and stack growth, and enters a function again only when
+its callee returns. A recovered panic is logged after that, so the browser stack
+of the log starts at the recovery and has none of the frames that panicked. The
+file and line of a panic therefore come from Go's own trace. In `fwdev` builds
+the recovered-panic log and the runtime error overlay now include that trace,
+from the `panic` call down, with the line of each call. Go writes it from the
+same line table, so it needs no mapping. `fw_crash_report` puts its frames in
+`stack.app`, and `where` names the innermost one. `TestAgentBridgeContract`
+panics through `outerPicks`, `sumPicks` (three calls of `pick` on three lines)
+and `pick`, and checks the line of the call that failed. An unhandled panic in
+a plain goroutine already prints Go's trace.
+
 ## fw_wasm_debug (part 3)
 
 `fw_wasm_debug {file, line, actions?, timeoutMs?}` sets breakpoints at the

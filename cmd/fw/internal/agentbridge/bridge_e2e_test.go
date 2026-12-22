@@ -836,6 +836,7 @@ func exercise(t *testing.T, s *session) {
 	if crash.Crash == nil || !strings.Contains(crash.Crash.Message, "fixture handler panic") {
 		t.Errorf("fw_crash_report: got %.600s, want the panic", raw)
 	}
+	checkNestedPanic(t, s)
 
 	// Going back may restore the first page from the back-forward cache, where it
 	// held no socket: it must reconnect and answer again.
@@ -889,7 +890,9 @@ func exercise(t *testing.T, s *session) {
 	for _, e := range s.console(t, map[string]any{"level": "error"}).Entries {
 		// The CSP violation also comes back as an audit issue, which is the same fault.
 		if e.Source == "csp" || (e.Source == "audit" && strings.Contains(e.Code, "ContentSecurityPolicy")) ||
-			strings.Contains(e.Text, "fixture handler panic") || strings.Contains(e.Text, "fixture rejection") {
+			strings.Contains(e.Text, "fixture handler panic") || strings.Contains(e.Text, "fixture rejection") ||
+			// The panic checkNestedPanic raises.
+			strings.Contains(e.Text, "index out of range [7]") {
 			continue
 		}
 		t.Errorf("unexpected console error: %+v", e)

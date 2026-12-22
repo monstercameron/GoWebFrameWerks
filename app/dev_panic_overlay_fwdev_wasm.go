@@ -78,6 +78,11 @@ func showDevPanicOverlay(err error) {
 		h.Set("textContent", "Hint: "+hint)
 		diag.Call("appendChild", h)
 	}
+	if len(pe.Stack) > 0 {
+		trace := newDevElement(doc, "pre", "", "fw-dev-diag-msg")
+		trace.Set("textContent", panicTrace(pe.Stack))
+		diag.Call("appendChild", trace)
+	}
 	if pe.Route != "" {
 		route := newDevElement(doc, "div", "", "fw-dev-diag-loc")
 		route.Set("textContent", "Route: "+pe.Route)

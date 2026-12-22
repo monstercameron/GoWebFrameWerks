@@ -114,6 +114,9 @@ func (h *AgentHub) Console(ctx context.Context, sessionID string, q telemetry.Co
 		res.Entries = []telemetry.ConsoleEntry{}
 	}
 	telemetry.SanitizeConsole(&res)
+	for i := range res.Entries {
+		h.symbolizeWasm(res.Entries[i].Build, &res.Entries[i])
+	}
 	return res, nil
 }
 

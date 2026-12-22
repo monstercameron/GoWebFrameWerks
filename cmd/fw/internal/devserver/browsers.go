@@ -321,6 +321,9 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, parent *Man
 	store := telemetry.NewStore()
 	var sidForAlerts atomic.Pointer[string]
 	store.SetAlertHandler(func(a telemetry.Alert) { m.broadcastAlert(a, id, sidForAlerts.Load()) })
+	if m.hub != nil {
+		store.SetSymbolizer(m.hub.symbolizeWasm)
+	}
 	collector, err := telemetry.Start(setupCtx, page, store)
 	if err != nil {
 		return nil, err

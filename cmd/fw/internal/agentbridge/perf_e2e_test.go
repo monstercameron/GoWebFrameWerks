@@ -162,9 +162,9 @@ func checkWasmDebug(t *testing.T, s *session) {
 		Stack       []frame      `json:"stack"`
 		Drive       *driveResult `json:"drive"`
 	}
-	// Line 110 has no entry in the line table (Go reports the loop body as
-	// line 109), so the break is at 109, the loop's line.
-	const loopLine = 109
+	// The loop body has no entry in the line table (Go reports it as the loop's
+	// line), so the break is at the loop's line.
+	loopLine := lineOf(t, "testdata/app/ui/app.go", "for i := uint32(0); i < 1<<18; i++ {")
 	s.ok(t, "fw_wasm_debug", map[string]any{"file": "ui/app.go", "line": loopLine, "actions": []map[string]any{{"type": "click", "selector": "#slow"}}, "timeoutMs": 8000}, &dbg)
 	t.Logf("fw_wasm_debug: breakpoints=%d paused=%v resumed=%v stack=%+v", dbg.Breakpoints, dbg.Paused, dbg.Resumed, dbg.Stack)
 	if !dbg.Paused || !dbg.Resumed || dbg.Breakpoints == 0 {

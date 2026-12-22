@@ -79,6 +79,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 		h.Button(h.ID("churn"), h.Type("button"), h.Click(func() {
 			slowSink = churn()
 		}), h.T("Churn")),
+		h.Button(h.ID("nested"), h.Type("button"), h.Click(pickNested), h.T("Nested")),
 	)
 }
 

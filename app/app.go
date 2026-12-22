@@ -619,6 +619,25 @@ func (a *App) reportError(ctx context.Context, err error) {
 // of production builds; a blank page is otherwise silent unless WithOnError is set.
 func logUnhandledDev(err error) {
 	if devhook.Enabled {
-		println("[fw] unhandled error (register app.WithOnError to handle it): " + err.Error())
+		msg := "[fw] unhandled error (register app.WithOnError to handle it): " + err.Error()
+		if pe, ok := err.(*PanicError); ok && len(pe.Stack) > 0 {
+			// The Go trace has the file and line of the call that failed. The
+			// browser's own stack does not: it starts where the panic was
+			// recovered. One print keeps it in one console entry.
+			print(msg + "\n" + panicTrace(pe.Stack))
+			return
+		}
+		println(msg)
 	}
+}
+
+// panicTrace returns a recovered panic's stack from the panic call on, without
+// the frames of the recovery above it, ending in a newline. A stack without a
+// panic frame is returned whole.
+func panicTrace(stack []byte) string {
+	s := strings.TrimRight(string(stack), "\n") + "\n"
+	if i := strings.Index(s, "\npanic("); i >= 0 {
+		return s[i+1:]
+	}
+	return s
 }
