@@ -109,6 +109,12 @@ func (h *AgentHub) A11yAudit(ctx context.Context, sessionID string, req mcpserve
 	// The focus walk sends keys, so it must not interleave with fw_drive.
 	mb.inputMu.Lock()
 	defer mb.inputMu.Unlock()
+	return auditLocked(ctx, sid, mb, req)
+}
+
+// auditLocked runs the audit on mb. The caller holds mb.inputMu: fw_matrix holds
+// it for the whole run and audits each cell this way.
+func auditLocked(ctx context.Context, sid string, mb *ManagedBrowser, req mcpserver.A11yAuditRequest) (mcpserver.A11yAudit, error) {
 	page := mb.page
 	defer func() { _ = page.ReleaseObjectGroup(ctx, a11yObjectGroup) }() // handles also go when the page navigates
 

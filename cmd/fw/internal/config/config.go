@@ -87,6 +87,25 @@ type DevConfig struct {
 	// MaxBrowsers caps the headless browsers the dev server owns at once
 	// (fw_browser_open); 0 means the default of 4.
 	MaxBrowsers int `json:"maxBrowsers,omitempty"`
+	// Matrix sets the environments `fw test --lane matrix` runs and the
+	// defaults fw_matrix uses. Nil means the AGENTS.md set with the default checks.
+	Matrix *MatrixConfig `json:"matrix,omitempty"`
+}
+
+// MatrixConfig configures the matrix test lane.
+type MatrixConfig struct {
+	// Axes maps an fw_matrix axis to its values, for example "width": [375, 1280].
+	// Empty means the AGENTS.md set: themes, locales, widths and reduced motion.
+	Axes map[string][]json.RawMessage `json:"axes,omitempty"`
+	// Checks are the fw_matrix checks. Empty means screenshot, overflow and console.
+	Checks []string `json:"checks,omitempty"`
+	// URL is the page the lane opens. Empty means the app's dev URL.
+	URL string `json:"url,omitempty"`
+	// Baseline is the project-relative JSON file of findings the lane accepts.
+	// Empty means matrix-baseline.json. A finding not in it fails the lane.
+	Baseline string `json:"baseline,omitempty"`
+	// TimeoutMs is the time budget of one run. Empty means the fw_matrix default.
+	TimeoutMs int `json:"timeoutMs,omitempty"`
 }
 
 // BuildConfig configures Wasm compilation, optimization, and precompression.

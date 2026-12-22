@@ -1435,7 +1435,8 @@
               "overflow",
               "console",
               "text",
-              "layoutShift"
+              "layoutShift",
+              "a11y"
             ],
             "type": "string"
           },

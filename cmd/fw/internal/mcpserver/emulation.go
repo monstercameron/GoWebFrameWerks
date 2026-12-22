@@ -157,7 +157,7 @@ const (
 )
 
 // MatrixChecks are the checks fw_matrix can run in a cell.
-var MatrixChecks = []string{"screenshot", "overflow", "console", "text", "layoutShift"}
+var MatrixChecks = []string{"screenshot", "overflow", "console", "text", "layoutShift", "a11y"}
 
 var defaultMatrixChecks = []string{"screenshot", "overflow", "console"}
 

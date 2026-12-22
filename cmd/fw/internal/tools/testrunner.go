@@ -64,6 +64,8 @@ type TestOptions struct {
 	Browser      BrowserTestOptions
 	SoakDuration time.Duration
 	SoakSeed     int64
+	// Matrix runs the matrix lane; nil fails that lane with a diagnostic.
+	Matrix MatrixRunner
 	// ArtifactDir, when set, is passed to the go test lanes as FW_TEST_ARTIFACTS,
 	// where testkit replays write the artifacts of a failing test.
 	ArtifactDir string
@@ -195,6 +197,8 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 		return execGoTest(ctx, projectDir, lane, laneEnv(opts), args)
 	case "browser":
 		return RunBrowserTests(ctx, projectDir, cfg, opts.Browser)
+	case "matrix":
+		return matrixLane(ctx, projectDir, cfg, opts.Matrix)
 	case "soak":
 		return runSoakLane(ctx, opts)
 	case "perf":

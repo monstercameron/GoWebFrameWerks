@@ -310,6 +310,14 @@ func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserve
 			cell.Findings = append(cell.Findings, f)
 		}
 	}
+	if slices.Contains(req.Checks, "a11y") {
+		// Last: the focus walk moves focus, which the other checks should not see.
+		findings, err := matrixA11yFindings(ctx, mb)
+		if err != nil {
+			return err
+		}
+		cell.Findings = append(cell.Findings, findings...)
+	}
 	return nil
 }
 
