@@ -125,7 +125,7 @@ type manifestFile struct {
 // asset paths, SRI hashes, and buildHash are wired automatically.
 func WithAssets(fsys fs.FS) HandlerOption {
 	return handlerOptFn(func(c *handlerConfig) {
-		c.assets = fsys
+		c.assets = devAssets(fsys)
 	})
 }
 

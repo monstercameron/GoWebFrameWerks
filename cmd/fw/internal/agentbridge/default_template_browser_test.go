@@ -2,6 +2,7 @@ package agentbridge_test
 
 import (
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,7 +42,39 @@ func writeDefaultTemplateApp(t *testing.T, fw, work string) string {
 // template under `fw dev` with a release build in dist/. The page hydrates in a
 // managed browser and a click updates it. A source edit then loads a new build,
 // and dist/ still holds exactly the bytes it had.
+//
+// The second case opens dist at run time instead of embedding it, as the
+// bundled examples do.
 func TestDefaultTemplateUnderDevLeavesReleaseDistAlone(t *testing.T) {
+	t.Run("embedded dist", func(t *testing.T) { checkDevLeavesReleaseDistAlone(t, writeDefaultTemplateApp) })
+	t.Run("dist opened at run time", func(t *testing.T) { checkDevLeavesReleaseDistAlone(t, writeDiskAssetsApp) })
+}
+
+// writeDiskAssetsApp is writeDefaultTemplateApp with a server that reads dist
+// from disk.
+func writeDiskAssetsApp(t *testing.T, fw, work string) string {
+	t.Helper()
+	appDir := writeDefaultTemplateApp(t, fw, work)
+	found := false
+	err := filepath.WalkDir(appDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".go" {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(raw), "//go:embed all:dist") {
+			return err
+		}
+		found = true
+		return os.WriteFile(path, []byte("package assets\n\nimport (\n\t\"io/fs\"\n\t\"os\"\n)\n\n// Dist opens the client build.\nfunc Dist() fs.FS { return os.DirFS(\"dist\") }\n"), 0o600)
+	})
+	if err != nil || !found {
+		t.Fatalf("replace the embedded dist: found=%v err=%v", found, err)
+	}
+	return appDir
+}
+
+func checkDevLeavesReleaseDistAlone(t *testing.T, write func(t *testing.T, fw, work string) string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("builds and runs an app in a browser; skipped with -short")
 	}
@@ -52,7 +85,7 @@ func TestDefaultTemplateUnderDevLeavesReleaseDistAlone(t *testing.T) {
 		}
 		t.Skip("no Chrome, Chromium or Edge found (set FW_CHROME to run this test)")
 	}
-	f := startDevFixtureWith(t, browser, writeDefaultTemplateApp)
+	f := startDevFixtureWith(t, browser, write)
 
 	s := &session{c: &httpClient{info: f.info}, calls: map[string]int{}}
 	var lease struct {

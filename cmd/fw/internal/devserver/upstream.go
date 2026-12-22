@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/builder"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
@@ -243,6 +244,11 @@ func (u *upstreamManager) startOrRestart(ctx context.Context) error {
 		// Lets the fwdev server renderer tag component roots with data-fw-owner.
 		"FW_DEV_COMPONENTS=1",
 	)
+	// A server that opens dist at run time, and so misses the overlay, reads the
+	// dev build from here (app.WithAssets in fwdev builds).
+	if devDir, err := filepath.Abs(builder.DevOutDir(u.projectDir)); err == nil {
+		env = append(env, "FW_DEV_ASSETS_DIR="+devDir)
+	}
 	if u.configPath != "" {
 		env = append(env, "FW_CONFIG_PATH="+u.configPath)
 	}
