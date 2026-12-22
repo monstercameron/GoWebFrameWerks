@@ -404,6 +404,8 @@ func UserBadge(ctx context.Context) h.Node {
 }
 ```
 
+**Build tags:** `fw vet` checks only the files the server can build. A file named `*_js.go` or `*_wasm.go`, or one whose `//go:build` line needs the `js` or `wasm` tag (such as `js && wasm`), is skipped. A file that some server build includes, such as `js || linux`, is checked. A signal that only exists in the browser can therefore go in a `//go:build js && wasm` file, with a server-side stand-in in a `//go:build !(js && wasm)` file. The hint names this split.
+
 ---
 
 ## Inspecting & Registering Codes in Application Code

@@ -93,7 +93,9 @@ func RunVet(rootDir string) (VetResult, error) {
 			serverOnlyWasmFiles = append(serverOnlyWasmFiles, wf)
 		}
 
-		checkGlobalSignals(fset, f, relSlash, &res)
+		if serverBuildable(relSlash, src) {
+			checkGlobalSignals(fset, f, relSlash, &res)
+		}
 		checkCallAudits(fset, f, relSlash, &res)
 		checkWasmBannedImports(fset, f, relSlash, &res)
 		checkParallelClosures(fset, f, relSlash, &res)
@@ -110,7 +112,7 @@ func RunVet(rootDir string) (VetResult, error) {
 		res.Diagnostics = append(res.Diagnostics, checkA11Y(fset, f, relSlash)...)
 		checkA11yWarnings(fset, f, relSlash, &res.Diagnostics)
 		res.Diagnostics = append(res.Diagnostics, checkEffectSSRServerOnly(fset, f, relSlash, res.Diagnostics)...)
-		checkPerfTraps(fset, f, relSlash, &res)
+		checkPerfTraps(fset, f, relSlash, src, &res)
 		return nil
 	})
 	if err != nil {
@@ -415,7 +417,7 @@ func checkGlobalSignals(fset *token.FileSet, f *ast.File, file string, res *VetR
 						Line:     pos.Line,
 						Col:      pos.Column,
 						Message:  "package-level mutable rx.Signal/Memo is forbidden in shared/SSR code",
-						Hint:     "Move the signal inside a component function or request-scoped rx.Provide.",
+						Hint:     "Move the signal inside a component function or request-scoped rx.Provide. If the value only exists in the browser, split the file by build tag: keep the signal in a //go:build js && wasm (or _wasm.go) file and a server-side stand-in in a //go:build !(js && wasm) file.",
 						Docs:     "docs/error-codes.md#fw-vet-global-signal",
 					})
 				}

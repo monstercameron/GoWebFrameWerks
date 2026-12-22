@@ -53,7 +53,7 @@ func RunPerfVet(rootDir string) (VetResult, error) {
 		if err != nil {
 			rel = path
 		}
-		checkPerfTraps(fset, f, filepath.ToSlash(rel), &res)
+		checkPerfTraps(fset, f, filepath.ToSlash(rel), src, &res)
 		return nil
 	})
 	return res, err
@@ -70,7 +70,7 @@ func formatExpr(fset *token.FileSet, expr ast.Expr) string {
 	return buf.String()
 }
 
-func checkPerfTraps(fset *token.FileSet, f *ast.File, file string, res *VetResult) {
+func checkPerfTraps(fset *token.FileSet, f *ast.File, file string, src []byte, res *VetResult) {
 	isNativeOnly := strings.HasSuffix(file, "_native.go") || strings.Contains("/"+file, "/cmd/server/")
 	sortAliases, sortDot := importIdents(f, "sort", false)
 	rxAliases, rxDot := importIdents(f, "rx", true)
@@ -181,27 +181,19 @@ func checkPerfTraps(fset *token.FileSet, f *ast.File, file string, res *VetResul
 				} else if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "SliceStable" {
 					fnName = "SortStableFunc"
 				}
-				oldStr := formatExpr(fset, node)
-				sliceArg := ""
-				if len(node.Args) > 0 {
-					sliceArg = formatExpr(fset, node.Args[0])
-				}
-				res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{
+				d := diag.Diagnostic{
 					Code:     "FW-VET-WASM-REFLECT-SORT",
 					Severity: "warning",
 					File:     file,
 					Line:     pos.Line,
 					Col:      pos.Column,
 					Message:  "sort.Slice/sort.SliceStable uses reflection-based swapping (~20x slower in Wasm)",
-					Hint:     "Prefer generic slices." + fnName + " (zero reflect overhead).",
-					Patch: &diag.SuggestedPatch{
-						File:        file,
-						Line:        pos.Line,
-						Old:         oldStr,
-						New:         "slices." + fnName + "(" + sliceArg + ", func(a, b T) int { /* return cmp.Compare(...) */ })",
-						Explanation: "Switch from reflection-based sort.Slice* to generic slices." + fnName + " to eliminate reflect.Swapper overhead in Wasm.",
-					},
-				})
+					Hint:     "Prefer generic slices." + fnName + " (zero reflect overhead). A plain a[i] < a[j] less func on an ordered type becomes slices.Sort(a).",
+				}
+				if p := sortSlicePatch(src, fset, f, file, node, sortAliases, sortDot, fnName); p != nil {
+					d.Patch = p
+				}
+				res.Diagnostics = append(res.Diagnostics, d)
 			}
 
 			// Trap 3: list.All(t) inside reactive watchers/effects/memos copies all N rows per mutation.

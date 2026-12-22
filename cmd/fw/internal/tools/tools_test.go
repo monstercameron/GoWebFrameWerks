@@ -83,15 +83,14 @@ func TestRunVet(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(badFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// bad_wasm.go is a _wasm.go file, which the server never builds, so the
+	// package-level signal lives in a server-buildable file (issue #172).
 	src := `package main
 
 import (
 	"reflect"
 	"github.com/monstercameron/GoWebFrameWerks/h"
-	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
-
-var globalSig = rx.New(0)
 
 func View() h.Node {
 	_ = reflect.TypeOf(0)
@@ -99,6 +98,19 @@ func View() h.Node {
 }
 `
 	if err := os.WriteFile(badFile, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stateFile := filepath.Join(dir, "cmd", "server", "state.go")
+	if err := os.MkdirAll(filepath.Dir(stateFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const state = `package main
+
+import "github.com/monstercameron/GoWebFrameWerks/rx"
+
+var globalSig = rx.New(0)
+`
+	if err := os.WriteFile(stateFile, []byte(state), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
