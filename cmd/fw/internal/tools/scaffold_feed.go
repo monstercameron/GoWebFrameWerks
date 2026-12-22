@@ -529,8 +529,8 @@ func TestStatusNeedsTheOperatorToken(t *testing.T) {
 	}
 }
 
-// TestFeedPagesAndRPCNeedTheSession checks that the page and both procedures
-// refuse a caller without the feed session, before any procedure runs.
+// TestFeedSignInPageAndFormSignIn checks that a browser without a session gets
+// the sign-in form, and that posting the token opens the feed.
 func TestFeedSignInPageAndFormSignIn(t *testing.T) {
 	a := ui.NewApp()
 	registerFeed(a, nil)
@@ -605,6 +605,8 @@ func TestFeedSignInPageAndFormSignIn(t *testing.T) {
 	}
 }
 
+// TestFeedPagesAndRPCNeedTheSession checks that the page and both procedures
+// refuse a caller without the feed session, before any procedure runs.
 func TestFeedPagesAndRPCNeedTheSession(t *testing.T) {
 	a := ui.NewApp()
 	registerFeed(a, nil)

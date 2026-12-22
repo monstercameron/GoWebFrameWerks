@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -29,5 +30,17 @@ func TestBrowserFaviconRequestGetsNoContent(t *testing.T) {
 		if rec.Body.Len() != 0 {
 			t.Errorf("%s /favicon.ico has a %d byte body", method, rec.Body.Len())
 		}
+	}
+}
+
+// TestFaviconRouteStillRenders checks that an application route registered at
+// /favicon.ico is not replaced by the empty answer.
+func TestFaviconRouteStillRenders(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/favicon.ico", func(context.Context, *router.Context) h.Node { return h.Main(h.T("own icon route")) })
+	rec := httptest.NewRecorder()
+	New(mux).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "own icon route") {
+		t.Errorf("the application route got %d, want 200 with its page", rec.Code)
 	}
 }

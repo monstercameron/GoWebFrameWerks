@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -275,9 +276,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		}
 		// Browsers ask for /favicon.ico on every page whether or not it is linked.
 		// Without a favicon file (checked above) the answer is 204, not a 404 that
-		// the router logs as a missing route. This shadows an application route at
-		// this exact path; ship the icon as a public file to serve one.
-		if p == "/favicon.ico" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		// the router logs as a missing route. An application route registered at
+		// this exact path still renders.
+		if p == "/favicon.ico" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !slices.Contains(a.mux.Patterns(), p) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
