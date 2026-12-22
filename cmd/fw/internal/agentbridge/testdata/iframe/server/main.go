@@ -16,9 +16,12 @@ import (
 
 func main() {
 	a := ui.NewApp()
+	mux := http.NewServeMux()
+	mux.Handle("/boot_replay.js", app.BootReplayHandler())
+	mux.Handle("/", a.Handler(app.WithAssets(assets.Dist())))
 	srv := &http.Server{
 		Addr:              os.Getenv("ADDR"),
-		Handler:           a.Handler(app.WithAssets(assets.Dist())),
+		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

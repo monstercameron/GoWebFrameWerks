@@ -108,10 +108,10 @@ vm.createContext(sandbox);
 script.runInContext(sandbox);
 script.runInContext(sandbox);
 
-assert.strictEqual(added.length, 5, "expected 5 capture listeners");
+assert.strictEqual(added.length, 7, "expected 7 capture listeners");
 assert.strictEqual(timers.length, 1, "expected 1 auto-detach fallback timer");
 assert.strictEqual(timers[0].delay, 15000, "expected 15000ms auto-detach fallback timer");
-const expectedTypes = ["click", "input", "change", "keydown", "submit"];
+const expectedTypes = ["click", "input", "change", "keydown", "submit", "load", "error"];
 for (const ty of expectedTypes) {
 	assert.ok(added.some(a => a.type === ty && a.capture === true), "missing capture listener for " + ty);
 }
@@ -171,7 +171,7 @@ assert.strictEqual(overflowSubmitPrevented, true, "FW submit must still call pre
 const drained = sandbox.__FW_BOOT_DRAIN__();
 assert.strictEqual(drained.length, 64, "drain must return all 64 buffered events");
 assert.strictEqual(sandbox.__FW_BOOT_EVENTS__.length, 0, "drain must atomically clear __FW_BOOT_EVENTS__");
-assert.strictEqual(removed.length, 5, "drain must remove all 5 capture listeners");
+assert.strictEqual(removed.length, 7, "drain must remove all 7 capture listeners");
 assert.deepStrictEqual(clearedTimers, [timers[0].id], "drain must clear auto-detach timer");
 for (const ty of expectedTypes) {
 	assert.ok(removed.some(r => r.type === ty && r.capture === true), "missing removeEventListener for " + ty);
@@ -203,6 +203,35 @@ assert.strictEqual(drained[4].fw, "form-1");
 // Draining again returns empty array.
 assert.strictEqual(sandbox.__FW_BOOT_DRAIN__().length, 0);
 
+const listeners3 = new Map();
+const sandbox3 = {
+	document: {
+		addEventListener(type, fn) { listeners3.set(type, fn); },
+		removeEventListener() {},
+	},
+	setTimeout() { return 1; },
+	clearTimeout() {},
+};
+sandbox3.window = sandbox3;
+vm.createContext(sandbox3);
+script.runInContext(sandbox3);
+function dispatch3(type, target) { listeners3.get(type)({ type, target }); }
+
+// load and error are buffered only for a framework-managed target itself, and
+// stop at 32 queued events so they cannot push out user input.
+const frame = { nodeType: 1, id: "f", getAttribute(k) { return k === "data-fw" ? "2" : null; }, closest() { return this; } };
+const plain = { nodeType: 1, id: "p", closest() { return null; } };
+const child = { nodeType: 1, id: "c", closest() { return frame; } };
+dispatch3("load", plain);
+dispatch3("load", child);
+dispatch3("load", frame);
+dispatch3("error", frame);
+assert.deepStrictEqual(Array.from(sandbox3.__FW_BOOT_EVENTS__, (e) => e.type + ":" + e.id + ":" + e.fw), ["load:f:2", "error:f:2"]);
+for (let i = 0; i < 70; i++) dispatch3("load", frame);
+assert.strictEqual(sandbox3.__FW_BOOT_EVENTS__.length, 32, "load events must stop at 32");
+for (let i = 0; i < 70; i++) dispatch3("click", btn);
+assert.strictEqual(sandbox3.__FW_BOOT_EVENTS__.length, 64);
+
 // Verify 15s fallback timer auto-detaches capture listeners if Wasm never boots.
 const added2 = [];
 const removed2 = [];
@@ -219,11 +248,11 @@ const sandbox2 = {
 sandbox2.window = sandbox2;
 vm.createContext(sandbox2);
 script.runInContext(sandbox2);
-assert.strictEqual(added2.length, 5);
+assert.strictEqual(added2.length, 7);
 assert.strictEqual(timers2.length, 1);
 assert.strictEqual(timers2[0].delay, 15000);
 timers2[0].fn();
-assert.strictEqual(removed2.length, 5, "15s fallback timer must detach all 5 capture listeners");
+assert.strictEqual(removed2.length, 7, "15s fallback timer must detach all 7 capture listeners");
 `
 	cmd := exec.Command(nodePath, "-e", harness)
 	cmd.Stdin = strings.NewReader(BootReplayScript)

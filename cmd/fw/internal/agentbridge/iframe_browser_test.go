@@ -48,6 +48,7 @@ func writeIFrameApp(port int) func(t *testing.T, fw, work string) string {
 			"ui/frame_native.go": "ui/frame_native.go",
 			"server/main.go":     "cmd/server/main.go",
 			"public/frame.html":  "public/frame.html",
+			"public/dot.svg":     "public/dot.svg",
 		} {
 			raw, err := os.ReadFile(filepath.Join(iframeFixture, filepath.FromSlash(from)))
 			if err != nil {
@@ -101,10 +102,11 @@ func pinDevAddr(t *testing.T, cfgPath, addr string) {
 // TestIFrameInManagedBrowser runs the IFrame fixture under `fw dev` in a managed
 // browser. It proves that h.IFrame keeps its attributes (sandbox="" included)
 // in the server-rendered HTML and after hydration, that h.Ref resolves to the
-// connected frame on the hydrated page, and that a frame the client mounts on a
-// click keeps its attributes. Hydration is judged by fw_console: no FW-HYDRATE,
-// FW-IFRAME or FW-SEC entry may appear. It does not prove h.On("load"); see the
-// report of the IFrame proof for why that is still open.
+// connected frame on the hydrated page, that a frame the client mounts on a
+// click keeps its attributes, and that h.On("load") runs once for an image and
+// a frame that loaded before hydration (through the boot replay), for a lazy
+// frame that loads after it and for a client-mounted frame. Hydration is judged
+// by fw_console: no FW-HYDRATE, FW-IFRAME or FW-SEC entry may appear.
 func TestIFrameInManagedBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs an app in a browser; skipped with -short")
@@ -153,10 +155,31 @@ func TestIFrameInManagedBrowser(t *testing.T) {
 	// After hydration the ref resolves to the frame, which keeps sandbox="".
 	s.ok(t, "fw_wait_for", map[string]any{"condition": "signalEquals", "key": "hydratedState", "value": "sandbox= connected=true"}, nil)
 
+	// waitLoads waits for the handler that key counts to have run exactly once.
+	waitLoads := func(key string) {
+		t.Helper()
+		s.ok(t, "fw_wait_for", map[string]any{"condition": "signalEquals", "key": key, "value": 1}, nil)
+	}
+	// The image and the first frame loaded before Wasm booted: the boot replay
+	// hands each of them its load event.
+	waitLoads("imageLoads")
+	waitLoads("hydratedLoads")
+	// The far frame is lazy, so it loads only once it is scrolled into view,
+	// after hydration attached its handler.
+	s.ok(t, "fw_wait_for", map[string]any{"condition": "signalEquals", "key": "farLoads", "value": 0}, nil)
+	s.drive(t, map[string]any{"type": "scroll", "selector": "#far"})
+	waitLoads("farLoads")
+
 	// The frame the client mounts on a click gets its own attributes.
 	const late = "sandbox=allow-scripts allow=fullscreen connected=true"
 	s.drive(t, map[string]any{"type": "click", "selector": "#show"})
 	s.ok(t, "fw_wait_for", map[string]any{"condition": "signalEquals", "key": "lateState", "value": late}, nil)
+	s.drive(t, map[string]any{"type": "scroll", "selector": "#late"})
+	waitLoads("lateLoads")
+	// No load was delivered twice.
+	for _, key := range []string{"imageLoads", "hydratedLoads", "farLoads"} {
+		waitLoads(key)
+	}
 
 	for _, e := range s.console(t, map[string]any{}).Entries {
 		if strings.HasPrefix(e.Code, "FW-HYDRATE") || strings.HasPrefix(e.Code, "FW-IFRAME") || strings.HasPrefix(e.Code, "FW-SEC") {

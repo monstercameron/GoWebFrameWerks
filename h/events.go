@@ -457,7 +457,9 @@ func OnPaste(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("paste", fn, false, opts)
 }
 
-// OnLoad attaches a load event listener.
+// OnLoad attaches a load event listener. An element that the server rendered
+// can load before Wasm has hydrated it, and the browser does not fire load
+// again: see app.BootReplayScript to have that load delivered.
 func OnLoad(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("load", fn, false, opts)
 }

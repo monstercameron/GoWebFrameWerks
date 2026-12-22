@@ -136,9 +136,11 @@ var iframeOwnedAttrs = map[string]bool{
 // Items after opts are applied to the frame like any element's items, so
 // h.ID, h.TestID, h.On("load", ...) and h.Ref all work in SSR, client mount and
 // hydration alike. A server-rendered frame that loads before Wasm boots fires
-// its load event before hydration attaches the handler, and the handler never
-// sees it. Frames that wait for the user to scroll to them, or that the client
-// mounts later, do deliver load.
+// its load event before hydration attaches the handler, so the handler sees it
+// only when the page uses the boot replay (app.BootReplayScript with
+// app.OnMountReplayBootEvents). A lazy frame is no exception: the browser starts
+// it up to a few thousand pixels ahead of the viewport. Frames that load after
+// hydration, or that the client mounts, deliver load without the replay.
 //
 // Sandbox has no default allow-list. A frame that needs scripts usually lists
 // allow-scripts; combining allow-scripts with allow-same-origin lets the
