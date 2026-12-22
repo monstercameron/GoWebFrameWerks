@@ -97,10 +97,10 @@ Nothing to change: every addition is opt-in and existing code builds and behaves
 
 ## Migrating to v1.15.0 <!-- fw:history -->
 
-Existing applications can keep their current build and check commands. Only the optional Wire operations need the [Wire adapter](https://github.com/monstercameron/GoWebFrameWire/blob/89a29001e99fb430ac3405b982ae642b0c7ffe7a/docs/fw-adapter.md). Install the reviewed adapter with Go 1.28rc1 and set `FW_WIRE_ADAPTER` to the absolute path of the installed binary in a trusted directory. Werks and its CLI keep their Go 1.25 minimum.
+Existing applications can keep their current build and check commands. Only the optional Wire operations need the [Wire adapter](https://github.com/monstercameron/GoWebFrameWire/blob/v0.3.0/docs/fw-adapter.md), published as `providers/sql/cmd/fw-wire` at Wire v0.3.0. Install the reviewed adapter with Go 1.28rc1 and set `FW_WIRE_ADAPTER` to the absolute path of the installed binary in a trusted directory. Werks and its CLI keep their Go 1.25 minimum.
 
 ```sh
-GOWORK=off GOTOOLCHAIN=go1.28rc1 go install github.com/monstercameron/GoWebFrameWire/providers/sql/cmd/fw-wire@v0.0.0-20261220211843-89a29001e99f
+GOWORK=off GOTOOLCHAIN=go1.28rc1 go install github.com/monstercameron/GoWebFrameWire/providers/sql/cmd/fw-wire@v0.3.0
 export FW_WIRE_ADAPTER="$(go env GOPATH)/bin/fw-wire"  # adjust if GOBIN is set
 fw check --wire wire.json --json
 fw migrate plan migrations.json --json
@@ -110,7 +110,7 @@ fw status --url https://admin.example.org/status --app feed-a --json
 ```
 
 - **Check.** Start with `{"drainDelay":"3s","secrets":{"db":"env:APP_DB"}}` in `wire.json`. The static validator reports the effective delay, its source and the number of unresolved secrets in `data.wire`. It rejects gateway routes, developer MCP mounts, unknown or duplicate fields and documents over 1 MiB. It opens no listeners and reads no secrets. A valid document proceeds to the usual project checks, which execute project tests. Run them only in a trusted checkout, without operator credentials.
-- **Migrate.** Use the [reviewed SQL format](https://github.com/monstercameron/GoWebFrameWire/blob/89a29001e99fb430ac3405b982ae642b0c7ffe7a/providers/sql/README.md#explicit-migrations). Plan assumes an empty ledger and never opens the database. Only apply reads `WIRE_MIGRATION_DSN`. For SQLite supply a file path. For MySQL or PostgreSQL supply the appropriate driver DSN. Review the ledger after any interruption.
+- **Migrate.** Use the [reviewed SQL format](https://github.com/monstercameron/GoWebFrameWire/blob/v0.3.0/providers/sql/README.md#explicit-migrations). Plan assumes an empty ledger and never opens the database. Only apply reads `WIRE_MIGRATION_DSN`. For SQLite supply a file path. For MySQL or PostgreSQL supply the appropriate driver DSN. Review the ledger after any interruption.
 - **Serve.** The application executable receives the same validated JSON on stdin, inherits application settings and writes directly to stdout and stderr. Serve strips both operator credentials and the adapter path. It accepts no `--json`. The compiled app must consume stdin, check runtime policies and registrations, and handle shutdown. Static validation cannot inspect routes compiled into an arbitrary binary. Never mount development tools in that binary.
 - **Status.** Supply `WIRE_STATUS_TOKEN` through the environment for this operation only. Choose a trusted HTTPS URL without user info, query or fragment. Redirects are disabled. The snapshot must match `--app`. Check the returned readiness field even on success.
 
