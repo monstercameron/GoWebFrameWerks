@@ -35,6 +35,7 @@ var liveToolCalls = map[string]struct{ args, forwards string }{
 	"fw_emulate":         {`{"colorScheme":"dark"}`, "fw_emulate"},
 	"fw_matrix":          {`{"url":"/","axes":{"width":[375]}}`, "fw_matrix"},
 	"fw_drive":           {`{"actions":[{"type":"click","selector":"#a"}]}`, "fw_drive"},
+	"fw_replay_run":      {`{"sessionId":"s1","sessionJson":"{}"}`, "fw_replay_run"},
 	"fw_highlight":       {`{"name":"Row"}`, "fw_highlight"},
 	"fw_inspect":         {`{}`, "fw_inspect"},
 	"fw_navigate":        {`{"url":"/about"}`, "fw_navigate"},

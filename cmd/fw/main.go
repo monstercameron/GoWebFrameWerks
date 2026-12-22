@@ -154,6 +154,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return runWireCommand(ctx, cmdName, cmdArgs, jsonOut, configPath, stdout, stderr, emit)
 	case "debug":
 		return runDebugCommand(ctx, wd, cmdArgs, jsonOut, stdin, stdout, stderr, emit)
+	case "replay":
+		return runReplayCommand(ctx, wd, cmdArgs, jsonOut, stdout, stderr, emit)
 	case "version":
 		if len(cmdArgs) != 0 {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "version takes no arguments"}}, nil)

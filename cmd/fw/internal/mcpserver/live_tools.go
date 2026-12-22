@@ -13,7 +13,7 @@ var liveSessionTools = []string{
 	"fw_console", "fw_network", "fw_screenshot", "fw_wait_for",
 	"fw_crash_report", "fw_navigate", "fw_owner_tree", "fw_reload", "fw_session_list",
 	"fw_signal_get", "fw_signal_list", "fw_signal_set", "fw_trace_causal",
-	"fw_drive", "fw_inspect", "fw_profile", "fw_snapshot", "fw_why",
+	"fw_drive", "fw_inspect", "fw_profile", "fw_replay_run", "fw_snapshot", "fw_why",
 	"fw_recording_start", "fw_recording_stop",
 	"fw_net_fault", "fw_offline",
 	"fw_emulate", "fw_matrix",

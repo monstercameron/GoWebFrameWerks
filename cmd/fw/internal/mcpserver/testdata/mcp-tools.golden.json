@@ -1946,6 +1946,61 @@
     }
   },
   {
+    "name": "fw_replay_run",
+    "inputSchema": {
+      "properties": {
+        "appFactory": {
+          "description": "Go expression returning the *app.App for the testkit target, for example mypkg.NewApp()",
+          "type": "string"
+        },
+        "headless": {
+          "description": "Replay in the testkit instead of a browser",
+          "type": "boolean"
+        },
+        "imports": {
+          "description": "Import paths the appFactory expression needs (testkit target)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (browser target)",
+          "type": "string"
+        },
+        "path": {
+          "description": "Project-scoped path to a .fwreplay.json session file (optional if sessionJson is set)",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Managed browser session to replay into (browser target)",
+          "type": "string"
+        },
+        "sessionJson": {
+          "description": "Inline .fwreplay.json session JSON (optional if path is set)",
+          "type": "string"
+        },
+        "stampHashes": {
+          "description": "Return the session with the DOM hash of every replayed step",
+          "type": "boolean"
+        },
+        "stopAtStep": {
+          "description": "Replay only steps up to this 1-based sequence number",
+          "type": "integer"
+        },
+        "target": {
+          "description": "browser or testkit (default browser when sessionId is set or headless is false)",
+          "type": "string"
+        },
+        "withHTML": {
+          "description": "With stampHashes, also keep each step's serialized DOM so a later divergence has a diff",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_replay_to_test",
     "inputSchema": {
       "properties": {

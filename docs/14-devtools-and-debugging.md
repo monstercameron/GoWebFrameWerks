@@ -293,6 +293,21 @@ When working with an AI coding agent connected to `fw mcp`, two read-only MCP to
 - **`fw_replay_inspect`:** Validates and summarizes a project-scoped `.fwreplay.json` file (format version, initial URL/locale, step count, step timeline, `expectedError`, and `expectedDOMHash`).
 - **`fw_replay_to_test`:** Accepts either a project-scoped `path` or inline `sessionJson` (plus optional `packageName` and `testName`) and returns a `gofmt`-formatted, runnable `testkit` Go regression test preview with `env.AssertNoLeaks()`.
 
+### Replaying a Session and Finding the First Divergence
+
+`fw_replay_run` plays a `.fwreplay.json` into a managed browser (`sessionId`, through the same driver as `fw_drive`) or into the `testkit` (`headless: true`, which compiles a generated runner in the project and needs `appFactory`). Each step reports its DOM hash, its duration, the console errors it raised and, in a browser, its causal events.
+
+A step's expected hash lives in `Step.Meta` under `domHash` (and the optional serialized `domHTML`), so the `.fwreplay.json` wire format does not change. Run once with `stampHashes: true` (add `withHTML: true` to keep the HTML) to record a baseline from a known-good app. The next replay compares every step against it. On the first step that differs, the result carries:
+
+- the step (`seq`, `kind`, selector);
+- a structural DOM diff: added, removed and changed nodes, attributes and text, listed up to a cap with CSS paths such as `main:nth-child(2) > p:nth-child(2)`;
+- the signal writes of the step (testkit replays report `signal_set` steps);
+- a `why` line, plus a `fw_why` explanation of the first differing node in a browser.
+
+The replay never evaluates code from the file. Session size, step count, hash format and HTML size are validated before anything runs.
+
+From the command line, `fw replay run <file.fwreplay.json> --app-factory "newApp()" --import <path>` runs the testkit target, and `--session <id>` runs a managed browser. `--stamp <out.fwreplay.json> --with-html` writes the stamped session, `--stop-at <n>` replays a prefix, and `--json` prints the envelope. The command exits 1 when a step diverges, and the diagnostic `FW-REPLAY-DIVERGED` names the step.
+
 ---
 
 ## 8. Daily `fw vet` + `testkit` Debugging Workflow

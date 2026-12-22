@@ -252,6 +252,10 @@ const (
 
 	// Replay JSON decoding (replay)
 	ReplayDecode Code = "FW-REPLAY-DECODE"
+	// ReplayDiverged reports a replayed step whose DOM differs from its recorded hash.
+	ReplayDiverged Code = "FW-REPLAY-DIVERGED"
+	// ReplayRun reports a replay that could not run on its target.
+	ReplayRun Code = "FW-REPLAY-RUN"
 
 	// Content frontmatter (content)
 	ContentFrontmatter Code = "FW-CONTENT-FRONTMATTER"
@@ -354,6 +358,8 @@ var catalog = []Spec{
 	{RuntimeExit, "runtime", "Fatal Go WebAssembly runtime exit, OOM, or unrecovered raw JS callback panic", "Inspect crash beacon/console, wrap custom JS callbacks with app.Expose/interop.SafeFunc, and bound Wasm memory below 4 GiB.", false, "fatal-exit"},
 
 	{ReplayDecode, "replay", "Malformed replay session JSON", "Check the session file is complete, valid UTF-8 JSON as written by replay.EncodeJSON.", true, "always-error"},
+	{ReplayDiverged, "replay", "A replayed step produced a DOM that differs from its recorded hash", "Read the divergence: the step, the structural DOM diff and the why explanation name the node that changed. Fix the handler, or re-record the session if the change is intended.", true, "always-error"},
+	{ReplayRun, "replay", "The replay could not run on its target", "Check the session file. A browser run needs a managed session from fw_browser_open, and a testkit run needs an appFactory expression that compiles in the project.", true, "always-error"},
 	{ContentFrontmatter, "content", "Malformed frontmatter in a content document", "Fix the frontmatter block (the YAML subset) at the reported line.", true, "always-error"},
 	{ValidatePattern, "validate", "Invalid regular expression pattern syntax", "Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString.", true, "always-error"},
 	{TWInvalidToken, "tw", "Unknown or malformed Tailwind-style utility token", "Use a supported utility or variant, or fix the token syntax passed to tw.Parse.", true, "always-error"},
