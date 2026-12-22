@@ -429,6 +429,12 @@ func TestPlatformToolsInBrowser(t *testing.T) {
 		if got := state("geolocation"); got != "prompt" {
 			t.Errorf("geolocation after reset: got %q, want prompt", got)
 		}
+		// The emulated orientation reaches the page's deviceorientation listeners.
+		set(mcpserver.PermissionsRequest{Orientation: &mcpserver.Orientation{Alpha: 10, Beta: 20, Gamma: 30}})
+		if got := p.eval(sid, `new Promise((ok) => { const f = (e) => { removeEventListener("deviceorientation", f); ok([e.alpha, e.beta, e.gamma].join(",")); }; addEventListener("deviceorientation", f); })`); got != "10,20,30" {
+			t.Errorf("deviceorientation: got %q, want 10,20,30", got)
+		}
+		set(mcpserver.PermissionsRequest{Reset: true})
 		// A second tab's grant is undone when its session closes.
 		other := p.open(mcpserver.BrowserOpenRequest{URL: local, SameContext: sid})
 		if _, err := p.hub.Permissions(ctx, other, mcpserver.PermissionsRequest{Grant: []string{"notifications"}}); err != nil {
@@ -487,6 +493,14 @@ func TestPlatformToolsInBrowser(t *testing.T) {
 		t.Errorf("after closing the first session: got %+v, want no sessions (%s was its tab)", list, second)
 	}
 	requireNoLeftovers(t, root, pid)
+	// Nothing persists between sessions: a new browser starts from an empty profile.
+	fresh := p.open(mcpserver.BrowserOpenRequest{URL: local})
+	if got := p.eval(fresh, `localStorage.getItem("shared") === null && localStorage.getItem("authToken") === null ? "fresh" : "kept"`); got != "fresh" {
+		t.Errorf("localStorage in a new session: got %q, want fresh", got)
+	}
+	if res, raw := p.storage(fresh, mcpserver.StorageRequest{Op: "list", Area: mcpserver.AreaIndexedDB}); len(res.Databases) != 0 {
+		t.Errorf("indexedDB in a new session: got %s, want none", raw)
+	}
 	p.hub.RegisterSession(mcpserver.SessionInfo{ID: "manual-tab"})
 	_, err := p.hub.Storage(ctx, "manual-tab", mcpserver.StorageRequest{Op: "list", Area: mcpserver.AreaCookies})
 	var coded interface{ FWCode() string }
