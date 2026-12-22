@@ -704,6 +704,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if errMsg != "" {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
+		testOpts.Matrix = mcpserver.RunMatrixLane
 		testOpts.Managed = mcpserver.RunManagedLane
 		rep := tools.RunTestsWithOptions(ctx, wd, cfg, testOpts)
 		var allDiags []diag.Diagnostic
@@ -1743,7 +1744,7 @@ Commands:
   export              Export static/CDN bundle (--out <dir> --target <host> [--ppr] | --target static --ssr to prerender pages)
   deploy              Deploy to fly, cloudflare, github-pages, k8s, or systemd (--target <host> [--app <name>] [--dry-run])
   audit               Run security scorecard audit (--json)
-  test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf [--experimental] | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)
+  test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf,matrix [--experimental] | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)
   soak                Run headless Chromium randomized UI soak test (--url <url> [--duration 30s] [--actions 0] [--seed 1] [--interval-ms 25])
   vet                 Run GoWebFrameWerks static AST checks ([dir|./...] [--perf for scaling trap audit])
   fix                 Run automated AST codemods (--dry-run | --write)
