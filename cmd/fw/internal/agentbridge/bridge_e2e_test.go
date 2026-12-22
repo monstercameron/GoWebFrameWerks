@@ -748,6 +748,65 @@ func exercise(t *testing.T, s *session) {
 		t.Errorf("fw_export_test: got %.300s, want a Go test", exported.Code)
 	}
 
+	// Replay: a stamped run of a navigate and a click records the hash of every
+	// step, and the stamped session replays against the same page with the same
+	// hashes on every step.
+	const bridgeReplay = `{"formatVersion":1,"initialURL":"/","steps":[` +
+		`{"seq":1,"offsetMs":0,"kind":"navigate","target":"/"},` +
+		`{"seq":2,"offsetMs":1,"kind":"click","selector":"#inc"}]}`
+	var stamped struct {
+		OK      bool            `json:"ok"`
+		Session json.RawMessage `json:"session"`
+		Steps   []struct {
+			Status   string `json:"status"`
+			DOMHash  string `json:"domHash"`
+			Expected string `json:"expectedDOMHash"`
+			Error    string `json:"error"`
+		} `json:"steps"`
+	}
+	// A hard reload resets the page's state, so each run starts from the same page.
+	freshPage := func() {
+		t.Helper()
+		s.ok(t, "fw_reload", map[string]any{"hard": true}, nil)
+		s.waitText(t, "Bridge fixture")
+		s.ready(t)
+	}
+	replayArgs := func(sessionJSON string, extra map[string]any) map[string]any {
+		args := map[string]any{"sessionId": s.sid, "sessionJson": sessionJSON}
+		if s.lease != "" {
+			args["leaseId"] = s.lease
+		}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return args
+	}
+	freshPage()
+	s.ok(t, "fw_replay_run", replayArgs(bridgeReplay, map[string]any{"stampHashes": true, "withHTML": true}), &stamped)
+	if !stamped.OK || len(stamped.Steps) != 2 || len(stamped.Session) == 0 {
+		t.Fatalf("fw_replay_run stamp: got ok=%v steps=%+v session=%d bytes, want a stamped session of 2 steps", stamped.OK, stamped.Steps, len(stamped.Session))
+	}
+	var replayed struct {
+		OK         bool            `json:"ok"`
+		Divergence json.RawMessage `json:"divergence"`
+		Steps      []struct {
+			Status   string `json:"status"`
+			DOMHash  string `json:"domHash"`
+			Expected string `json:"expectedDOMHash"`
+			Error    string `json:"error"`
+		} `json:"steps"`
+	}
+	freshPage()
+	s.ok(t, "fw_replay_run", replayArgs(string(stamped.Session), nil), &replayed)
+	if !replayed.OK || (len(replayed.Divergence) > 0 && string(replayed.Divergence) != "null") {
+		t.Errorf("fw_replay_run: got ok=%v divergence=%s, want the stamped session to replay clean", replayed.OK, replayed.Divergence)
+	}
+	for i, st := range replayed.Steps {
+		if st.Status != "ok" || st.Expected == "" || st.Expected != st.DOMHash {
+			t.Errorf("fw_replay_run step %d: got status %q hash %q, want ok with the recorded hash %q", i+1, st.Status, st.DOMHash, st.Expected)
+		}
+	}
+
 	// No CSP violation and no console error up to here.
 	if errs := s.console(t, map[string]any{"level": "error"}); len(errs.Entries) != 0 {
 		t.Errorf("console errors before the deliberate panic: %+v\nnetwork: %.2000s", errs.Entries,
