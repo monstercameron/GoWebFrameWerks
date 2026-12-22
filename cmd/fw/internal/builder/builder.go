@@ -1224,6 +1224,42 @@ func LoaderJS() string {
     __fwCurrentRun = run;
     return run;
   }
+  // __fwStartWhen runs start according to fw-load, which app.WithClientLoad
+  // sets. eager (or no fw-load) starts at once. after-paint starts after the
+  // load event and two animation frames, and idle starts when the browser is
+  // idle after load. A pointer, key or touch before then starts it at once.
+  // start runs exactly once, whichever trigger fires first.
+  function __fwStartWhen(start) {
+    const mode = meta("fw-load");
+    if (mode !== "after-paint" && mode !== "idle") {
+      start();
+      return;
+    }
+    let started = false;
+    const go = () => {
+      if (started) return;
+      started = true;
+      start();
+    };
+    if (typeof window.addEventListener === "function") {
+      ["pointerdown", "keydown", "touchstart"].forEach((t) => {
+        window.addEventListener(t, go, { capture: true, passive: true, once: true });
+      });
+    }
+    const afterLoad = () => {
+      if (mode === "idle" && typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(go, { timeout: 2000 });
+      } else if (mode === "idle") {
+        setTimeout(go, 200);
+      } else if (typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(go));
+      } else {
+        setTimeout(go, 0);
+      }
+    };
+    if (document.readyState === "complete") afterLoad();
+    else if (typeof window.addEventListener === "function") window.addEventListener("load", afterLoad, { once: true });
+  }
   // Boot state. The loader owns data-fw-boot on <html>: "loading" from its
   // first run until the app dispatches fw:ready, and "error" when boot or the
   // program fails. fw:boot-progress {loaded,total} and fw:boot-error {code,error}
@@ -1332,13 +1368,22 @@ func LoaderJS() string {
     const got = __fwB64(new Uint8Array(await crypto.subtle.digest(__fwSRIAlgs[best], buf)));
     return toks.some((t) => t.alg === best && t.b64 === got);
   }
+  // __fwWasmInit is the fetch init for the Wasm module. It must match the
+  // preload's credentials mode (crossorigin="anonymous" is same-origin), or
+  // the browser downloads the module twice. Under SSR (fw-load present) the
+  // fetch is low priority, the same as the preload.
+  function __fwWasmInit(extra) {
+    const init = { credentials: "same-origin" };
+    if (meta("fw-load")) init.priority = "low";
+    return extra ? Object.assign(init, extra) : init;
+  }
   async function bootWasm(url, sri, total) {
     const go = new Go();
     let mod, inst;
     if (sri && typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
       // The digest needs the whole body, so the module is read in full, then
       // compiled. The integrity check runs before compilation.
-      const resp = await fetch(url, { credentials: "same-origin" });
+      const resp = await fetch(url, __fwWasmInit());
       const buf = await __fwReadAll(resp, total);
       if (!(await __fwVerifySRI(buf, sri))) {
         throw new TypeError("Failed to find a valid digest in the 'integrity' attribute for resource '" + url + "' with computed SHA digest");
@@ -1346,17 +1391,17 @@ func LoaderJS() string {
       mod = await WebAssembly.compile(buf);
       inst = await WebAssembly.instantiate(mod, go.importObject);
     } else if (sri) {
-      const resp = await fetch(url, { integrity: sri, credentials: "same-origin" });
+      const resp = await fetch(url, __fwWasmInit({ integrity: sri }));
       mod = await WebAssembly.compile(await __fwReadAll(resp, total));
       inst = await WebAssembly.instantiate(mod, go.importObject);
     } else if (WebAssembly.instantiateStreaming) {
-      const resp = await fetch(url, { credentials: "same-origin" });
+      const resp = await fetch(url, __fwWasmInit());
       const src = resp.body && typeof resp.body.getReader === "function" ? __fwProgressResponse(resp, total) : resp;
       const res = await WebAssembly.instantiateStreaming(src, go.importObject);
       mod = res.module;
       inst = res.instance;
     } else {
-      const resp = await fetch(url, { credentials: "same-origin" });
+      const resp = await fetch(url, __fwWasmInit());
       mod = await WebAssembly.compile(await __fwReadAll(resp, total));
       inst = await WebAssembly.instantiate(mod, go.importObject);
     }
@@ -1540,7 +1585,9 @@ func LoaderJS() string {
         window.addEventListener("fw:ready", () => __fwSetBoot("ready"), { once: true });
       }
     }
-    bootWasm(selectedWasmURL, selectedWasmSRI, __fwUseSIMD ? simdSize : wasmSize).catch((err) => handleWasmExit(1, err));
+    __fwStartWhen(() => {
+      bootWasm(selectedWasmURL, selectedWasmSRI, __fwUseSIMD ? simdSize : wasmSize).catch((err) => handleWasmExit(1, err));
+    });
   }
 })();
 `

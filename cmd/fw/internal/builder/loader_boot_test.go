@@ -24,6 +24,7 @@ const payload = new Uint8Array(Buffer.from(cfg.payloadB64, "base64"));
 const attrs = {};
 const events = [];
 const calls = { compile: 0, streaming: 0, instantiate: 0, fetch: 0 };
+const fetchInits = [];
 const docEl = {
   setAttribute(k, v) { attrs[k] = String(v); },
   getAttribute(k) { return attrs[k] === undefined ? null : attrs[k]; }
@@ -42,6 +43,7 @@ globalThis.document = {
     if (m && metas[m[1]] !== undefined) return { content: String(metas[m[1]]) };
     return null;
   },
+  readyState: cfg.readyState || "loading",
   createElement: fakeEl,
   getElementById() { return null; },
   addEventListener() {},
@@ -50,6 +52,8 @@ globalThis.document = {
   head: { appendChild() {} }
 };
 globalThis.navigator = {};
+win.requestAnimationFrame = (cb) => setImmediate(cb);
+win.requestIdleCallback = (cb) => setImmediate(cb);
 globalThis.CustomEvent = CustomEvent;
 globalThis.Go = class { constructor() { this.importObject = {}; } run() { return new Promise(() => {}); } };
 globalThis.WebAssembly = {
@@ -73,6 +77,7 @@ function bodyStream(bytes, chunk) {
 }
 globalThis.fetch = async (url, opts) => {
   calls.fetch++;
+  fetchInits.push(opts || null);
   if (cfg.fetchFails) throw new TypeError("network down");
   return new Response(bodyStream(payload, 10), { status: 200, headers: { "Content-Type": "application/wasm", "Content-Encoding": "br" } });
 };
@@ -84,6 +89,18 @@ const out = {};
   const settle = async () => { for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r)); };
   await settle();
   out.afterBoot = attrs["data-fw-boot"] || "";
+  out.fetchBeforeLoad = calls.fetch;
+  if (cfg.fireLoad) {
+    win.dispatchEvent(new Event("load"));
+    await settle();
+  }
+  out.fetchAfterLoad = calls.fetch;
+  if (cfg.interact) {
+    win.dispatchEvent(new Event("pointerdown"));
+    await settle();
+  }
+  out.fetchAfterInteract = calls.fetch;
+  out.fetchInit = fetchInits[0] || null;
   if (cfg.fireReady) {
     win.dispatchEvent(new Event("fw:ready"));
     await settle();
@@ -97,9 +114,13 @@ const out = {};
 `
 
 type bootRun struct {
-	AfterBoot string `json:"afterBoot"`
-	Final     string `json:"final"`
-	Events    []struct {
+	AfterBoot          string         `json:"afterBoot"`
+	FetchBeforeLoad    int            `json:"fetchBeforeLoad"`
+	FetchAfterLoad     int            `json:"fetchAfterLoad"`
+	FetchAfterInteract int            `json:"fetchAfterInteract"`
+	FetchInit          map[string]any `json:"fetchInit"`
+	Final              string         `json:"final"`
+	Events             []struct {
 		Type   string `json:"type"`
 		Loaded int64  `json:"loaded"`
 		Total  int64  `json:"total"`
@@ -120,6 +141,10 @@ type bootCase struct {
 	fetchFails bool
 	ready      bool // readyBeforeStart
 	fireReady  bool
+	loadMode   string // fw-load meta; "" omits it
+	readyState string
+	fireLoad   bool
+	interact   bool
 }
 
 func runBootCase(t *testing.T, loaderPath string, payload []byte, c bootCase) bootRun {
@@ -142,6 +167,9 @@ func runBootCase(t *testing.T, loaderPath string, payload []byte, c bootCase) bo
 		metas["fw-wasm-sri"] = "sha384-" + base64.StdEncoding.EncodeToString(sum[:])
 	}
 	metas["fw-wasm"] = "/_fw/assets/app.test.wasm"
+	if c.loadMode != "" {
+		metas["fw-load"] = c.loadMode
+	}
 	cfgJSON, err := json.Marshal(map[string]any{
 		"payloadB64":       base64.StdEncoding.EncodeToString(payload),
 		"streaming":        c.streaming,
@@ -149,6 +177,9 @@ func runBootCase(t *testing.T, loaderPath string, payload []byte, c bootCase) bo
 		"fetchFails":       c.fetchFails,
 		"readyBeforeStart": c.ready,
 		"fireReady":        c.fireReady,
+		"readyState":       c.readyState,
+		"fireLoad":         c.fireLoad,
+		"interact":         c.interact,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -241,6 +272,58 @@ func TestLoaderBootStateAndProgress(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestLoaderStartModes checks when the loader starts the one Wasm download for
+// each fw-load mode, and that SSR pages fetch it at low priority.
+func TestLoaderStartModes(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available for loader start test")
+	}
+	minified, err := minifyScript("loader.js", []byte(LoaderJS()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	variants := map[string]string{"readable": LoaderJS(), "minified": string(minified)}
+	for vname, src := range variants {
+		loaderPath := filepath.Join(t.TempDir(), "loader.js")
+		if err := os.WriteFile(loaderPath, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Run(vname+"/eager-low-priority", func(t *testing.T) {
+			got := runBootCase(t, loaderPath, bootPayload, bootCase{loadMode: "eager", readyState: "loading"})
+			if got.FetchBeforeLoad != 1 || got.FetchInit["priority"] != "low" || got.FetchInit["credentials"] != "same-origin" {
+				t.Fatalf("eager: fetches=%d init=%v, want one same-origin low-priority fetch at start", got.FetchBeforeLoad, got.FetchInit)
+			}
+		})
+		t.Run(vname+"/no-ssr-unchanged", func(t *testing.T) {
+			got := runBootCase(t, loaderPath, bootPayload, bootCase{readyState: "complete"})
+			if got.FetchBeforeLoad != 1 {
+				t.Fatalf("CSR page: fetches=%d, want 1 at start", got.FetchBeforeLoad)
+			}
+			if _, ok := got.FetchInit["priority"]; ok {
+				t.Fatalf("CSR page fetch must not set priority: %v", got.FetchInit)
+			}
+		})
+		t.Run(vname+"/after-paint-waits-for-load", func(t *testing.T) {
+			got := runBootCase(t, loaderPath, bootPayload, bootCase{loadMode: "after-paint", readyState: "loading", fireLoad: true})
+			if got.FetchBeforeLoad != 0 || got.FetchAfterLoad != 1 {
+				t.Fatalf("after-paint: fetches before load=%d after load=%d, want 0 then 1", got.FetchBeforeLoad, got.FetchAfterLoad)
+			}
+		})
+		t.Run(vname+"/interaction-starts-early-once", func(t *testing.T) {
+			got := runBootCase(t, loaderPath, bootPayload, bootCase{loadMode: "after-paint", readyState: "loading", interact: true, fireLoad: true})
+			if got.FetchBeforeLoad != 0 || got.FetchAfterInteract != 1 || got.FetchAfterLoad != 1 {
+				t.Fatalf("interaction: before=%d afterInteract=%d afterLoad=%d, want 0, 1, 1", got.FetchBeforeLoad, got.FetchAfterInteract, got.FetchAfterLoad)
+			}
+		})
+		t.Run(vname+"/idle-waits-for-load", func(t *testing.T) {
+			got := runBootCase(t, loaderPath, bootPayload, bootCase{loadMode: "idle", readyState: "loading", fireLoad: true})
+			if got.FetchBeforeLoad != 0 || got.FetchAfterLoad != 1 {
+				t.Fatalf("idle: fetches before load=%d after load=%d, want 0 then 1", got.FetchBeforeLoad, got.FetchAfterLoad)
+			}
+		})
 	}
 }
 
