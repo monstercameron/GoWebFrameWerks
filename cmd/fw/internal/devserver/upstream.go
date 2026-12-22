@@ -29,6 +29,9 @@ type upstreamManager struct {
 	projectDir string
 	serverPkg  string
 	configPath string
+	// distDir is app.outDir, the directory the app server embeds. The dev
+	// build overlays it (see writeDevOverlay); "" means the default dist.
+	distDir string
 	// logs receives the app server's stdout and stderr and keeps a bounded ring.
 	logs *serverLog
 
@@ -205,7 +208,14 @@ func (u *upstreamManager) startOrRestart(ctx context.Context) error {
 	}
 	nextBin := filepath.Join(fwDir, fmt.Sprintf("dev-server-%d%s", seq, ext))
 
-	buildCmd := exec.CommandContext(ctx, "go", "build", "-tags=fwdev", "-o", nextBin, u.serverPkg)
+	// The server embeds app.outDir, which a release build owns. The overlay makes
+	// it embed the dev build in .fw/dev instead, so it always matches the Wasm
+	// this start follows (#174).
+	overlay, err := writeDevOverlay(u.projectDir, u.distDir)
+	if err != nil {
+		return fmt.Errorf("prepare dev overlay: %w", err)
+	}
+	buildCmd := exec.CommandContext(ctx, "go", "build", "-tags=fwdev", "-overlay="+overlay, "-o", nextBin, u.serverPkg)
 	buildCmd.Dir = u.projectDir
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		_ = os.Remove(nextBin)

@@ -123,6 +123,7 @@ func New(opts Options) (*Server, error) {
 
 	if opts.UpstreamAddr == "" && hasGoPackageFiles(opts.ProjectDir, opts.Config.App.ServerPkg) {
 		s.upstream = newUpstreamManager(opts.ProjectDir, opts.Config.App.ServerPkg)
+		s.upstream.distDir = opts.Config.App.OutDir
 	}
 
 	s.watcher = newWatchCoordinator(opts.ProjectDir, opts.Config.Dev.DebounceMs, func(buildCtx context.Context) {
