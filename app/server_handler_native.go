@@ -174,6 +174,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 	}
 
 	earlyLinks := earlyHintLinksFor(opts, assets, a.clientLoadMode())
+	publicCache := publicCachePolicyFor(opts)
 	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if cfg.resolvedPeer {
@@ -263,7 +264,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			return
 		}
 
-		if servePublicFile(w, r, cfg.publicFiles, p, cfg.coiEnabled, cfg.coepMode) {
+		if servePublicFile(w, r, cfg.publicFiles, p, cfg.coiEnabled, cfg.coepMode, publicCache) {
 			return
 		}
 

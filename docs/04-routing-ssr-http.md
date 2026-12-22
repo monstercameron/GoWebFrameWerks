@@ -173,6 +173,35 @@ All of these report false or empty outside a request. The buffered and streamed 
 
 ---
 
+### Public Files, Cache Policy & Revalidation (`app.WithPublicFiles`, `app.PublicCache`)
+
+`app.WithPublicFiles(fsys)` serves files from `fsys` at the same path, except the
+framework's own namespace, `index.html`, source maps and symbol maps. Each file gets
+a strong `ETag` derived from its content and a `Last-Modified` when the file system
+reports a modification time (`embed.FS` does not). A matching `If-None-Match` gets a
+`304` with no body. `If-Modified-Since`, `HEAD` and `Range` with `If-Range` follow the
+standard rules. A gzip response carries its own tag with a `-gzip` suffix, and a
+conditional request with either tag matches the same content.
+
+By default a public file is sent with `Cache-Control: public, max-age=0, must-revalidate`,
+so every navigation costs a revalidation. Pass `app.PublicCache` to choose the header
+per path:
+
+```go
+app.WithPublicFiles(assets),
+app.PublicCache(func(path string) string {
+	if strings.HasPrefix(path, "/fonts/") || strings.HasPrefix(path, "/img/") {
+		return "public, max-age=604800, stale-while-revalidate=86400"
+	}
+	return "" // keep the default
+}),
+```
+
+Use a long `max-age` only for files whose URL changes when their content does, or
+where a stale copy for that long is acceptable. The public files are not fingerprinted,
+so a changed file under the same URL is served from the browser cache until the
+`max-age` runs out.
+
 ## Hydration & Browser Execution
 
 On the client (`//go:build js && wasm`), `a.Mount("#app")` (or `a.MountContext(ctx, "#app")`) inspects the mount root:

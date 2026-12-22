@@ -223,6 +223,11 @@ func (gw *gzipResponseWriter) startGzip(nextChunk []byte) error {
 	gw.decided = true
 	gw.compressing = true
 	h.Del("Content-Length")
+	// The gzip body has its own tag, so a cache that holds the identity copy
+	// never mistakes it for the same representation.
+	if etag := h.Get("ETag"); etag != "" && h.Get("Content-Encoding") == "" {
+		h.Set("ETag", withCodingTag(etag, "gzip"))
+	}
 	h.Set("Content-Encoding", "gzip")
 	appendVaryHeader(h, "Accept-Encoding")
 	gw.w.WriteHeader(gw.status)
