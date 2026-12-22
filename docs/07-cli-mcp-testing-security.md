@@ -367,7 +367,7 @@ func TestCounterHydrationAndClicks(t *testing.T) {
 
 `app.RenderNodeSSR` exists only in native builds. Its js/wasm stub has the same signature so that a package which also builds for Wasm still compiles, but a call panics with `FW-APP-INVALID-CONFIG` because a `string` return cannot carry an error. A test file that calls `RenderNodeSSR` or `(*app.App).Handler` must therefore carry the native constraint at the top (`Handler` is native-only for the same reason):
 
-```go
+```text
 //go:build !js || !wasm
 
 package example
