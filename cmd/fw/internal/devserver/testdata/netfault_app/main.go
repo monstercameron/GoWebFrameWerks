@@ -15,6 +15,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rpc/grpcws"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/validate"
 	"github.com/monstercameron/GoWebFrameWerks/web/realtime"
 )
 
@@ -81,6 +82,15 @@ func button(id string, onClick func()) {
 	doc.Get("body").Call("appendChild", b)
 }
 
+// paragraph appends an empty paragraph with id and returns it.
+func paragraph(id string) js.Value {
+	doc := js.Global().Get("document")
+	p := doc.Call("createElement", "p")
+	p.Set("id", id)
+	doc.Get("body").Call("appendChild", p)
+	return p
+}
+
 func on(event string, fn func()) {
 	js.Global().Call("addEventListener", event, js.FuncOf(func(js.Value, []js.Value) any {
 		fn()
@@ -102,6 +112,18 @@ func main() {
 		reply, err := save.Call(ctx, message{Message: "b"})
 		report("save", reply, err)
 	})
+	// The form submits save and shows its error in #form-error, so a test can
+	// check the page text, not only the log.
+	formCtx, _ := rx.NewRootContext(ctx)
+	form := validate.NewTypedForm(formCtx, message{Message: "form"})
+	formError := paragraph("form-error")
+	rx.Effect(formCtx, func(_ context.Context, t *rx.Track) {
+		formError.Set("textContent", form.SubmitError(t))
+	})
+	button("form", form.Submit(formCtx, func(c context.Context, m message) error {
+		_, err := save.Call(c, m)
+		return err
+	}))
 
 	var cursor int
 	var cancel func()

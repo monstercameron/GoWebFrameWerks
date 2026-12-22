@@ -417,6 +417,21 @@ func TestNetFaultManagedBrowser(t *testing.T) {
 		}
 	})
 
+	t.Run("csrf 403 shows in the form", func(t *testing.T) {
+		f.mark(t)
+		before := fx.reached("save")
+		f.tool(t, "fw_net_fault", map[string]any{"rules": []map[string]any{{"rpc": "save", "status": 403}}})
+		f.click(t, "form")
+		// The page text, not the log, must carry the typed error.
+		env := f.ss.tool(t, "fw_wait_for", map[string]any{"sessionId": f.sid, "condition": "textPresent", "text": "FW-RPC-CSRF", "timeoutMs": 20000})
+		if env["ok"] != true {
+			t.Fatalf("wait for the CSRF error in the page: %v", env["code"])
+		}
+		if got := fx.reached("save"); got != before {
+			t.Errorf("the faulted request reached the server")
+		}
+	})
+
 	t.Run("offline and resume from cursor", func(t *testing.T) {
 		f.tool(t, "fw_net_fault", map[string]any{"clear": true})
 		f.mark(t)

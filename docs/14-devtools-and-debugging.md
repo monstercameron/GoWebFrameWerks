@@ -108,8 +108,8 @@ Run these helpers directly in the Chrome DevTools Console while running `fw dev`
 
 | Tool | What It Does |
 | --- | --- |
-| `fw_net_fault` with `rules` | Matches requests by `url` (substring or `*` glob) or `rpc` (procedure name) and answers with `status` (plus optional `body` and `headers`), `abort`s, `hang`s or delays them (`delayMs`), limited by `once` or `times`. `clear` removes every rule; with no argument it reports rules and hit counts. |
-| `fw_net_fault` with `closeSockets` | Closes open WebSockets with code 1000 or 3000-4999. |
+| `fw_net_fault` with `rules` | Matches requests by `url` (substring or `*` glob) or `rpc` (procedure name) and answers with `status` (plus optional `body` and `headers`), `abort`s, `hang`s or delays them (`delayMs`), limited by `once` or `times`. `body` is JSON. `bodyBase64` is the exact bytes of a typed codec's binary output, sent as `application/octet-stream`: encode the value with the app's codec, then base64 it. `clear` removes every rule; with no argument it reports rules and hit counts. |
+| `fw_net_fault` with `closeSockets` | Closes open WebSockets with code 1000 or 3000-4999. `url` matches like a rule's URL. `method` closes the socket that carried a gRPC-WS call of that method, found from the frames the dev server recorded; it cannot be combined with `url`, and matching no socket fails with `FW-NETFAULT-NO-SOCKET`. |
 | `fw_offline` | Emulates going offline and back: new requests fail and the page gets `offline` and `online` events. |
 | `fw_network` | Lists each WebSocket's newest 200 frames with direction and size, and for gRPC-WS v1 the frame type, stream ID and method. Payloads need `includeBodies`, are redacted, and binary ones appear only when they are JSON. |
 
@@ -121,7 +121,7 @@ For example, `{"rules":[{"rpc":"flaky","status":503,"times":2}]}` shows a query'
 
 | Tool | What It Does |
 | --- | --- |
-| `fw_trace` | Records a Chrome trace while running optional `fw_drive` `actions`. Writes `.fw/traces/run-*.json`, which the Performance panel opens, and returns long animation frames and long tasks with the reactive flush or event handler inside them, layout, style recalculation, paint, layout shifts, GC and the `GoWebFrameWerks` track spans. A dev build records an `Events` span such as `on:click` (`button#save`) around each handler and the flush it causes. |
+| `fw_trace` | Records a Chrome trace while running optional `fw_drive` `actions`. Writes `.fw/traces/run-*.json`, which the Performance panel opens, and returns long animation frames and long tasks with the reactive flush or event handler inside them, layout, style recalculation, paint, layout shifts, GC and the `GoWebFrameWerks` track spans. A dev build records an `Events` span such as `on:click` (`button#save`) around each handler and the flush it causes. The saved file is checked against the Trace Event Format that the Performance panel reads (a `traceEvents` array, and each event with a name, a known phase, a finite `ts`, integer `pid` and `tid`, and the `dur`, `id` or `args` its phase needs), and an invalid trace fails the call. |
 | `fw_cpu_profile` | Samples the CPU while running optional `actions`. Writes `.fw/profiles/run-*.pb.gz` for `go tool pprof` and returns the top functions by self time (`top`) and the application's own by total time (`appTop`), with Go names for Wasm frames. Web Workers are not sampled. |
 | `fw_metrics` | Returns LCP, FCP, TTFB, CLS and INP (after trusted input such as `fw_drive`) with `Performance.getMetrics` values. |
 
