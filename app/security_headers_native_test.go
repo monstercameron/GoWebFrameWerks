@@ -217,3 +217,33 @@ func TestSecurityHeaderOptionsRejectBadValues(t *testing.T) {
 		})
 	}
 }
+
+func TestSecurityHeadersHSTSSkipsLoopbackAndIPHosts(t *testing.T) {
+	a := secTestApp(t)
+	hd := a.Handler(WithSSRMode(SSRBuffered))
+	tests := []struct {
+		name, host string
+		want       bool
+	}{
+		{"localhost with port", "localhost:8443", false},
+		{"localhost bare", "localhost", false},
+		{"subdomain of localhost", "app.localhost:8443", false},
+		{"ipv6 loopback with port", "[::1]:8443", false},
+		{"ipv4 loopback", "127.0.0.1:8443", false},
+		{"ipv4 literal", "192.0.2.10", false},
+		{"ipv6 literal", "[2001:db8::1]", false},
+		{"public host with port", "example.com:8443", true},
+		{"public host", "example.com", true},
+		{"public subdomain", "www.example.com", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := secTLSRequest("/")
+			req.Host = tc.host
+			got := secServe(t, hd, req).Header().Get("Strict-Transport-Security")
+			if has := got != ""; has != tc.want {
+				t.Errorf("host %q: HSTS = %q, want present=%v", tc.host, got, tc.want)
+			}
+		})
+	}
+}

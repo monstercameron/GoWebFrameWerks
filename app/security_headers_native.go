@@ -3,6 +3,7 @@
 package app
 
 import (
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -97,6 +98,11 @@ func WithCrossOriginResourcePolicy(policy string) HandlerOption {
 // WithHSTS sets Strict-Transport-Security on SSR responses served over HTTPS.
 // The default is max-age=31536000 with neither includeSubDomains nor preload.
 //
+// The header is never sent for a loopback host (localhost, *.localhost) or an IP
+// literal, even over TLS. One HSTS header on a development https://localhost
+// would make the browser refuse http://localhost on every port until max-age
+// runs out. The host is the validated peer host when ResolvePeer ran.
+//
 // The header is sent only when the request arrived over TLS, or when
 // ResolvePeer has validated an https scheme from a trusted proxy. A raw
 // X-Forwarded-Proto header is never trusted. A maxAge below zero omits the
@@ -182,6 +188,30 @@ func requestIsHTTPS(r *http.Request) bool {
 	return ok && peer.Scheme == "https"
 }
 
+// hstsHostEligible reports whether HSTS may be sent for the request's host. The
+// host is the validated peer host when ResolvePeer ran, and otherwise r.Host
+// without its port. Loopback names and IP literals are refused. A single HSTS
+// header on https://localhost would make the browser refuse http://localhost
+// on every port for the max-age, and browsers ignore HSTS on IP addresses anyway.
+func hstsHostEligible(r *http.Request) bool {
+	host := r.Host
+	if peer, ok := PeerFrom(r.Context()); ok && peer.Host != "" {
+		host = peer.Host
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if host == "" {
+		return false
+	}
+	if net.ParseIP(host) != nil {
+		return false
+	}
+	lower := strings.ToLower(host)
+	return lower != "localhost" && !strings.HasSuffix(lower, ".localhost")
+}
+
 // applyPageHeaders writes the non-CSP security headers for one SSR response.
 // Cross-origin isolation overrides the opener policy with same-origin, because
 // browsers require that for crossOriginIsolated. locale, when not empty, becomes
@@ -210,7 +240,7 @@ func (s securityHeaders) applyPageHeaders(h http.Header, r *http.Request, locale
 	if locale != "" {
 		h.Set("Content-Language", locale)
 	}
-	if r != nil && s.hsts.maxAge >= 0 && requestIsHTTPS(r) {
+	if r != nil && s.hsts.maxAge >= 0 && requestIsHTTPS(r) && hstsHostEligible(r) {
 		h.Set("Strict-Transport-Security", s.hsts.render())
 	}
 }
