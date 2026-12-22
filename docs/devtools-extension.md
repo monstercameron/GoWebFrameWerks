@@ -18,7 +18,9 @@ Unzip it, open `chrome://extensions`, turn on **Developer mode**, choose **Load 
 
 To load the source folder directly, choose `devtools-extension/` instead. It also contains the tests, so the packed zip is the clean copy.
 
-The CI workflow `.github/workflows/devtools-extension.yml` runs the unit tests, the static checks and the real-Chrome tests, then uploads the same zip as the workflow artifact `gowebframewerks-devtools-extension`. CI publishes nothing and has no secrets.
+**Release artifact.** Each GitHub release built from a `v` tag attaches the same zip, `gowebframewerks-devtools-extension.zip`, next to the `fw` binaries. Its SHA-256 is in `SHA256SUMS.txt`, and it has a SLSA build attestation like the binaries. The extension version is the repository `VERSION`, and `npm run check` fails if they differ. The release job only packs the zip; it uploads nothing to a store.
+
+The CI workflow `.github/workflows/devtools-extension.yml` runs the unit tests, the static checks and the real-Chrome tests on every pull request, then uploads the zip as the workflow artifact `gowebframewerks-devtools-extension`. CI publishes nothing and has no secrets.
 
 **Chrome Web Store publishing is not automated.** It needs the owner's developer account and a listing, so a person uploads the artifact. The store listing also needs screenshots and a privacy statement: the extension collects nothing and makes no network requests.
 
@@ -33,6 +35,29 @@ The panel is in the DevTools tab bar. Every view polls the page once a second, a
 - **Probes.** Enable and disable probe patterns such as `cart.*`, and read the probe records.
 
 **Source links.** The component details link to the Go source with an editor template, set in the **Editor link** box in the header. The default is `vscode://file/{file}:{line}`. `{file}` is the path as the framework recorded it, and `{line}` is the line. The template is kept in the panel's own storage, not in `fw.json`. Allowed schemes are `vscode`, `vscode-insiders`, `cursor` and `zed`. Any other scheme, a path with `..`, or a template with whitespace gets no link, and the location is shown as text.
+
+## Async stacks
+
+With `-tags fwdev`, an event handler and an `rx.Effect` run inside `console.createTask` tasks, labelled `event:<type>` and `effect`. A task created inside another records the outer task as its async parent, so DevTools shows the chain for work that runs later. For example, a timer scheduled by an effect that a click caused shows, in its async stack, `setTimeout`, then `effect`, then `event:click`.
+
+- Without `-tags fwdev` the wrapping is compiled out: the hook is a constant false in an `if`, so production and default wasm builds have the same bytes as before. This was checked against the committed tree with `scripts/ci prodbytes` and `scripts/ci wasm-deps`, and by building `examples/01-counter/client` both ways (the sizes matched exactly).
+- Chrome's `console.createTask` is feature-detected. Where it is missing, the handler runs directly.
+- Setting `window.__FW_ASYNC_STACKS = false` before the app starts turns the wrapping off, so you can compare with and without.
+- Timers and RPC callbacks that the framework schedules itself are **not** wrapped yet. A timer a page script creates inside an effect is covered, because it is created inside the effect's task.
+
+The browser test `devtools-extension/test/e2e/async-stacks.e2e.test.mjs` proves the chain with the Debugger domain (`Debugger.setAsyncCallStackDepth`) on an exception thrown by a timer. With the hooks turned off, the same test fails at the first assertion. Run that negative check with `FW_ASYNC_HOOKS_OFF=1`, through `gw env` so the variable is not dropped.
+
+**Cost (headless Chrome, loaded machine, `devtools-extension/test/bench/async-cost.mjs`).** Per click of a fixture button whose handler and effect run in the tasks, with the probe timer replaced by a no-op. The median of 5 rounds was 1119 µs with the hooks on and 562 µs off. The median of 9 rounds was 1402 µs on and 962 µs off. The rounds overlap widely, so the difference is about 0.4 to 0.6 ms per click, but this machine could not pin it more tightly.
+
+**Custom Performance tracks.** The tracks are emitted by `emitPerfToChrome`, which calls `console.timeStamp` with track arguments and then `performance.measure`. Per span, median of 5 rounds:
+
+| Call | Idle | With Chrome tracing running |
+| --- | --- | --- |
+| Full path, `__FW_DEVTOOLS__.traceSpan` (what the app calls) | 181 µs | 135 µs |
+| `console.timeStamp` alone | 0.085 µs | 1.4 µs |
+| `performance.measure` alone | 2.4 µs | 2.3 µs |
+
+The 9-round rerun gave 271, 240, 0.095, 1.7 and 3.2 µs. `timeStamp` is cheaper per call, but the full path costs 100 times more, and most of that is on the Go side, not in either browser call. Moving the tracks would save about 2 µs of roughly 180 µs per span and would drop the `performance.measure` entries that the tracks also create. So the tracks are **not moved**. The Go-side cost of the span path is a separate question, and it is not explained here.
 
 ## Recorder export (`.fwreplay.json`)
 
@@ -55,7 +80,7 @@ Replay the file with the CLI, which needs no browser:
 fw replay run path/to/recording.fwreplay.json --app-factory "mypkg.NewApp()" --import example.com/mod/mypkg
 ```
 
-The browser target, `fw replay run --session <id>` or `fw_replay_run` with a `sessionId`, plays the same file in a managed browser. The **Replay** button of the plugin does not run the file: it says to use `fw replay run`.
+The browser target, `fw replay run --session <id>` or `fw_replay_run` with a `sessionId`, plays the same file in a managed browser. The plugin defines no replay method, so the Recorder shows no Replay button for it, and it defines no `stringifySection`, which is not part of the Recorder extension API. The unit test `test/unit/devtools.test.mjs` loads `devtools.js` with a stubbed `chrome` and checks the registration arguments, the media type and that no `replay` is defined. Replay the saved file with `fw replay run`, which checks each step's DOM hash, as above.
 
 ## Security
 
@@ -82,7 +107,7 @@ What is mocked, stated exactly: the only mock is `window.chrome.devtools` in the
 
 ## Not done
 
-- **Go language plugin for Sources.** It depends on the #145 research, which has not landed, so there is no Go line-table mapping to build on. Chrome still cannot step Go source (#124).
-- **Async stacks (`console.createTask`).** Wrapping effects, timers, RPC callbacks and event handlers needs hooks in `app` and `rx`, which the extension does not own. Not started.
+- **Async stacks for framework timers and RPC callbacks.** Only event handlers and effects are wrapped (see Async stacks above).
+- **Go language plugin for Sources (left out on purpose).** It depends on the #145 research (pclntab mapping of Wasm offsets to Go lines). #145 has not landed, so there is no measured precision to build on, and a plugin without it would guess. Chrome still cannot step Go source (#124). It can be added once #145 lands.
 - **Causality per component.** The causal ring is not tagged by owner, so the details match events by component name or read key.
 - **Editor settings from `fw.json`.** The editor template is stored in the panel.

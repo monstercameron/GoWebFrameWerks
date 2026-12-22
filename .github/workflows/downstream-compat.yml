@@ -16,6 +16,11 @@ on:
         required: false
         type: string
         default: ""
+      wire_ref:
+        description: "Wire tag, branch, or commit for the site and feed lanes (defaults to v0.3.0, the version the feed template pins)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -25,6 +30,259 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  refs:
+    name: Resolve exact Werks, Widgets and Wire refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      werks_sha: ${{ steps.werks.outputs.sha }}
+      werks_ref: ${{ steps.werks.outputs.ref }}
+      widgets_ref: ${{ steps.widgets.outputs.ref }}
+      wire_ref: ${{ steps.wire.outputs.ref }}
+    steps:
+      - name: Resolve Werks commit
+        id: werks
+        env:
+          INPUT_REF: ${{ inputs.werks_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_REF" ]; then
+            REF="$INPUT_REF"
+            if [[ "$REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              SHA="$REF"
+            else
+              SHA="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/heads/$REF" "refs/tags/$REF" "refs/tags/$REF^{}" | awk 'END {print $1}')"
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            REF="$REF_NAME"
+            SHA="$EVENT_SHA"
+          else
+            REF="$EVENT_SHA"
+            SHA="$EVENT_SHA"
+          fi
+          if [ -z "$SHA" ]; then
+            echo "Could not resolve Werks ref: $REF" >&2
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve Widgets release
+        id: widgets
+        env:
+          INPUT_REF: ${{ inputs.widgets_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$INPUT_REF" ]; then
+            REF="$INPUT_REF"
+          else
+            REF="$(gh release view --repo monstercameron/GoWebFrameWidgets --json tagName --jq .tagName 2>/dev/null || true)"
+            if [ -z "$REF" ]; then
+              REF="$(git ls-remote --tags --refs https://github.com/monstercameron/GoWebFrameWidgets.git \
+                | sed 's|.*refs/tags/||' \
+                | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+                | sort -V | tail -n 1)"
+            fi
+          fi
+          if [ -z "$REF" ]; then
+            echo "No Widgets ref or latest release was found" >&2
+            exit 1
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve Wire ref
+        id: wire
+        env:
+          INPUT_REF: ${{ inputs.wire_ref }}
+        run: |
+          REF="${INPUT_REF:-v0.3.0}"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+  wire-site:
+    name: Wire site build against exact Werks, Widgets and Wire refs
+    needs: refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Werks under test
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: workspace/werks
+          ref: ${{ needs.refs.outputs.werks_sha }}
+
+      - name: Checkout Widgets
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: monstercameron/GoWebFrameWidgets
+          ref: ${{ needs.refs.outputs.widgets_ref }}
+          path: workspace/widgets
+
+      - name: Checkout Wire
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: monstercameron/GoWebFrameWire
+          ref: ${{ needs.refs.outputs.wire_ref }}
+          path: workspace/wire
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.27.x"
+          cache: false
+
+      - name: Create isolated workspace and verify resolved directories
+        working-directory: workspace
+        env:
+          EXPECTED_WERKS: ${{ needs.refs.outputs.werks_sha }}
+        run: |
+          test "$(git -C werks rev-parse HEAD)" = "$EXPECTED_WERKS" || { echo "Werks checkout mismatch" >&2; exit 1; }
+          cat > "$RUNNER_TEMP/downstream-site.work" <<EOF
+          go 1.28rc1
+
+          use (
+            $GITHUB_WORKSPACE/workspace/werks
+            $GITHUB_WORKSPACE/workspace/widgets
+            $GITHUB_WORKSPACE/workspace/wire
+            $GITHUB_WORKSPACE/workspace/wire/site
+          )
+          EOF
+          echo "GOWORK=$RUNNER_TEMP/downstream-site.work" >> "$GITHUB_ENV"
+          echo "GOTOOLCHAIN=go1.28rc1" >> "$GITHUB_ENV"
+          for pair in "github.com/monstercameron/GoWebFrameWerks=werks" "github.com/monstercameron/GoWebFrameWidgets=widgets"; do
+            path="${pair%%=*}"
+            dir="${pair#*=}"
+            resolved="$(GOWORK="$RUNNER_TEMP/downstream-site.work" GOTOOLCHAIN=go1.28rc1 go list -m -f '{{if eq .Path "'"$path"'"}}{{.Dir}}{{end}}' all | grep .)"
+            test "$resolved" = "$GITHUB_WORKSPACE/workspace/$dir" || { echo "$path resolved to $resolved" >&2; exit 1; }
+          done
+          echo "Werks commit: $(git -C werks rev-parse HEAD)"
+          echo "Widgets commit: $(git -C widgets rev-parse HEAD)"
+          echo "Wire commit: $(git -C wire rev-parse HEAD)"
+
+      - name: Build and test the Wire site
+        working-directory: workspace/wire
+        run: |
+          go -C site build -tags production ./...
+          go -C site test -tags production -count=1 ./...
+
+  feed:
+    name: Generated feed against exact Werks, Widgets and Wire refs
+    needs: refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Werks under test
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: workspace/werks
+          ref: ${{ needs.refs.outputs.werks_sha }}
+
+      - name: Checkout Widgets
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: monstercameron/GoWebFrameWidgets
+          ref: ${{ needs.refs.outputs.widgets_ref }}
+          path: workspace/widgets
+
+      - name: Checkout Wire
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: monstercameron/GoWebFrameWire
+          ref: ${{ needs.refs.outputs.wire_ref }}
+          path: workspace/wire
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.27.x"
+          cache: false
+
+      - name: Build fw from the Werks checkout and generate the feed app
+        working-directory: workspace
+        env:
+          EXPECTED_WERKS: ${{ needs.refs.outputs.werks_sha }}
+        run: |
+          test "$(git -C werks rev-parse HEAD)" = "$EXPECTED_WERKS" || { echo "Werks checkout mismatch" >&2; exit 1; }
+          # Build fw from the Werks checkout without a workspace, then generate
+          # the app. The workspace file lists the app, so it is written after.
+          GOWORK=off GOTOOLCHAIN=go1.28rc1 go -C werks/cmd/fw build -o "$RUNNER_TEMP/bin/fw" .
+          mkdir -p "$RUNNER_TEMP/feed"
+          (cd "$RUNNER_TEMP/feed" && "$RUNNER_TEMP/bin/fw" new app --template=feed)
+          cat > "$RUNNER_TEMP/downstream-feed.work" <<EOF
+          go 1.28rc1
+
+          use (
+            $GITHUB_WORKSPACE/workspace/werks
+            $GITHUB_WORKSPACE/workspace/widgets
+            $GITHUB_WORKSPACE/workspace/wire
+            $RUNNER_TEMP/feed/app
+          )
+          EOF
+          echo "GOWORK=$RUNNER_TEMP/downstream-feed.work" >> "$GITHUB_ENV"
+          echo "GOTOOLCHAIN=go1.28rc1" >> "$GITHUB_ENV"
+          export GOWORK="$RUNNER_TEMP/downstream-feed.work" GOTOOLCHAIN=go1.28rc1
+          resolved="$(go list -m -f '{{if eq .Path "github.com/monstercameron/GoWebFrameWerks"}}{{.Dir}}{{end}}' all | grep .)"
+          test "$resolved" = "$GITHUB_WORKSPACE/workspace/werks" || { echo "Werks resolved to $resolved" >&2; exit 1; }
+          echo "Werks commit: $(git -C werks rev-parse HEAD)"
+          echo "Widgets commit: $(git -C widgets rev-parse HEAD)"
+          echo "Wire commit: $(git -C wire rev-parse HEAD)"
+          echo "fw: $("$RUNNER_TEMP/bin/fw" version 2>/dev/null || echo unknown)"
+
+      - name: Build the generated server and Wasm client
+        working-directory: ${{ runner.temp }}/feed/app
+        run: |
+          go mod tidy
+          # fw build writes dist first: the server embeds dist when it is compiled.
+          "$RUNNER_TEMP/bin/fw" build
+          go build -o "$RUNNER_TEMP/feed/feed-server" ./cmd/server
+          GOOS=js GOARCH=wasm go build -o "$RUNNER_TEMP/feed/client.wasm" ./cmd/client
+
+      - name: Native smoke test
+        env:
+          FEED_TOKEN: downstream-ci-token
+          ADDR: 127.0.0.1:18080
+        run: |
+          "$RUNNER_TEMP/feed/feed-server" > "$RUNNER_TEMP/feed/server.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/feed/server.pid"
+          # Wait for this process to answer. If it exits (for example because
+          # the port is taken), fail rather than test whatever else is listening.
+          for _ in $(seq 1 60); do
+            if ! kill -0 "$(cat "$RUNNER_TEMP/feed/server.pid")" 2>/dev/null; then
+              cat "$RUNNER_TEMP/feed/server.log" >&2
+              echo "feed server exited before it became healthy" >&2
+              exit 1
+            fi
+            curl -s -o /dev/null "http://$ADDR/healthz" && break
+            sleep 1
+          done
+          curl -s -o /dev/null -f "http://$ADDR/healthz" || { echo "feed server never became healthy" >&2; exit 1; }
+          bash "$GITHUB_WORKSPACE/workspace/werks/scripts/downstream/feed-smoke.sh" "http://$ADDR" "$FEED_TOKEN"
+
+      - name: Browser form and hydration test
+        env:
+          FEED_TOKEN: downstream-ci-token
+          ADDR: 127.0.0.1:18080
+        working-directory: workspace/werks
+        run: |
+          go run ./scripts/downstream/browser -chrome google-chrome -base "http://$ADDR" -token "$FEED_TOKEN"
+
+      - name: Stop the feed server this job started
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/feed/server.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/feed/server.pid")" || true
+          fi
+
+      - name: Record unavailable checks
+        run: |
+          cat <<'EOF' | tee "$GITHUB_STEP_SUMMARY"
+          ## Feed lane
+          - Native smoke (health, session gate, SSR, typed read and write) and browser form interaction (real key input, submit, hydrated DOM, no page exceptions or console errors): run against the exact tuple below.
+          - Cancelled stream: NOT_AVAILABLE. The feed template has no streaming procedure, so no cancellation fixture exists here. The grpc-ws cancellation fixtures run in `rpc/grpcws` and the browser probe, not in this lane.
+          - SSR-to-hydration: partly covered. The server-rendered post is checked in HTML, and the form submit that needs the Wasm handler succeeds. No separate hydration marker is asserted.
+          EOF
+
   widgets:
     name: Widgets against exact Werks commit
     runs-on: ubuntu-latest
@@ -155,8 +413,8 @@ jobs:
         run: |
           cat <<'EOF' | tee "$GITHUB_STEP_SUMMARY"
           ## NOT_DONE
-          - Wire runtime/feed-driven runtime checks: unavailable; Wire runtime does not exist yet and the generated feed from issue #95 is not available here.
-          - Wire site build, browser form interaction, SSR-to-hydration, and cancelled stream: not run because this workflow is scoped to the requested Widgets compatibility lane; these checks remain required before claiming full downstream compatibility.
+          - Wire site build: run by the `wire-site` job against the same Werks commit.
+          - Generated feed (native smoke, browser form and hydration): run by the `feed` job. Cancelled stream: NOT_AVAILABLE, because the feed template has no streaming procedure.
           - Widgets development revision: not run automatically; dispatch this workflow with `widgets_ref` set to the development commit to replay that lane.
 
           EOF

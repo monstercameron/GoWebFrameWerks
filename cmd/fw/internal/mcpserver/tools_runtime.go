@@ -60,11 +60,11 @@ func (s *Server) registerRuntimeTools() {
 			}
 			sid, _ := args["sessionId"].(string)
 			key, _ := args["key"].(string)
-			sig, err := s.opts.Runtime.GetSignal(sid, key)
+			sig, err := s.opts.Runtime.GetSignal(sid, runtimeSignalKey(key))
 			if err != nil {
 				return hubErr("FW-MCP-SIGNAL", err, ""), nil
 			}
-			return toolOK("", redactSignal(sig)), nil
+			return toolOK("", redactSignal(s.nameSignals([]SignalSnapshot{sig})[0])), nil
 		},
 	})
 
@@ -89,11 +89,11 @@ func (s *Server) registerRuntimeTools() {
 			}
 			sid, _ := args["sessionId"].(string)
 			key, _ := args["key"].(string)
-			sig, err := s.opts.Runtime.SetSignal(ctx, sid, key, args["value"])
+			sig, err := s.opts.Runtime.SetSignal(ctx, sid, runtimeSignalKey(key), args["value"])
 			if err != nil {
 				return hubErr("FW-MCP-SIGNAL", err, ""), nil
 			}
-			return toolOK("", redactSignal(sig)), nil
+			return toolOK("", redactSignal(s.nameSignals([]SignalSnapshot{sig})[0])), nil
 		},
 	})
 
@@ -212,7 +212,7 @@ func (s *Server) runtimeSignals(ctx context.Context, sessionID string) ([]Signal
 	if err != nil {
 		return nil, &rpcError{Code: CodeInvalidParams, Message: err.Error()}
 	}
-	return sigs, nil
+	return s.nameSignals(sigs), nil
 }
 
 func (s *Server) runtimeOwners(ctx context.Context, sessionID string) (OwnerNode, *rpcError) {
@@ -273,4 +273,4 @@ func (s *Server) forwardRuntimeTool(ctx context.Context, name string, args map[s
 
 // signalListEmptyHint explains an empty fw_signal_list. A dev build names every
 // signal, so an empty list means a release build or a page with no signals.
-const signalListEmptyHint = "fw_signal_list lists the signals of a dev build (-tags fwdev). Each signal without a DevKey is named from its source location (auto: true, for example ui/app.go:16); add DevKey to choose a name. Signals of a release build are not listed, so an empty list means a release build or a page with no signals."
+const signalListEmptyHint = "fw_signal_list lists the signals of a dev build (-tags fwdev). Each signal without a DevKey is named from its source location (auto: true, for example ui/app.go:16, followed by the variable name when the source gives one: ui/app.go:16 open); add DevKey to choose a name. Signals of a release build are not listed, so an empty list means a release build or a page with no signals."
