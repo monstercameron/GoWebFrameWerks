@@ -399,20 +399,6 @@ func (m *Module) Lookup(index, offset uint32) ([]Frame, error) {
 		return nil, fmt.Errorf("offset %#x of wasm function %d is not an instruction start", offset, index)
 	}
 	seg := cb.instrs[i].seg
-	if seg < 0 {
-		// Before the dispatch (the prologue and the br_table itself) no resume
-		// point has been passed, so the position is the function's entry, PC_B 0.
-		frames, err := m.logicalFrames(fn, 0)
-		if err != nil {
-			return nil, err
-		}
-		lines, err := m.blockLines(fn, 0, 0)
-		if err != nil {
-			return nil, err
-		}
-		frames[0].Lines = lines
-		return frames, nil
-	}
 	if isResumedCall(cb.instrs, i) {
 		frames, err := m.logicalFrames(fn, cb.lastPC[seg])
 		for j := range frames {
@@ -523,9 +509,6 @@ func (m *Module) body(k int, fn goFunc) (*codeBody, error) {
 	if !b.dispatched {
 		// Without a dispatch the function is one segment of every block.
 		cb.firstPC, cb.lastPC = []uint32{0}, []uint32{end - 1}
-		for i := range cb.instrs {
-			cb.instrs[i].seg = 0
-		}
 		m.code[k] = cb
 		return cb, nil
 	}

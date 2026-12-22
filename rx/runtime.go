@@ -1627,14 +1627,7 @@ func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track)) {
 			return
 		}
 		effCtx := WithOwner(ctx, next)
-		// The Enabled guard is a constant false without -tags fwdev, so the closure is dead
-		// code and production builds keep their bytes; TasksEnabled skips it in fwdev builds
-		// that install no runner (native tests).
-		if devhook.Enabled && devhook.TasksEnabled() {
-			devhook.RunTask("effect", "", func() { fn(effCtx, t) })
-		} else {
-			fn(effCtx, t)
-		}
+		fn(effCtx, t)
 	}
 	o.cleanups = append(o.cleanups, func() {
 		if prev := effOwner.Swap(nil); prev != nil {

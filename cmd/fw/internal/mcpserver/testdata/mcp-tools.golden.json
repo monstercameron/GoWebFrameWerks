@@ -2260,6 +2260,18 @@
     }
   },
   {
+    "name": "fw_server_log",
+    "inputSchema": {
+      "properties": {
+        "lines": {
+          "description": "Recent lines to return (default 200, at most 500)",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_session_list",
     "inputSchema": {
       "properties": {},

@@ -80,7 +80,7 @@ var offlineTools = []string{
 	"fw_flag_delete", "fw_flag_update", "fw_i18n_add_key", "fw_i18n_audit",
 	"fw_import_html", "fw_job_cancel", "fw_job_status", "fw_lease_acquire",
 	"fw_lease_release", "fw_lease_renew", "fw_lease_status", "fw_parallel_create",
-	"fw_parallel_list", "fw_replay_inspect", "fw_replay_to_test", "fw_reprobuild",
+	"fw_parallel_list", "fw_replay_inspect", "fw_replay_to_test", "fw_reprobuild", "fw_server_log",
 	"fw_route_create", "fw_route_delete", "fw_route_list", "fw_route_update",
 	"fw_rpc_create", "fw_rpc_delete", "fw_rpc_list", "fw_scaffold_new", "fw_size_analyze",
 	"fw_skill_read", "fw_skills_list", "fw_symbolicate", "fw_test_run",

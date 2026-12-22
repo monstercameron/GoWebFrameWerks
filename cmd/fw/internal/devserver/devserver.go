@@ -125,6 +125,7 @@ func New(opts Options) (*Server, error) {
 		s.upstream = newUpstreamManager(opts.ProjectDir, opts.Config.App.ServerPkg)
 		s.upstream.distDir = opts.Config.App.OutDir
 	}
+	hub.upstream = s.upstream
 
 	s.watcher = newWatchCoordinator(opts.ProjectDir, opts.Config.Dev.DebounceMs, func(buildCtx context.Context) {
 		s.runBuild(buildCtx)

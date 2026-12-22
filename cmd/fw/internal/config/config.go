@@ -142,15 +142,12 @@ type BudgetsConfig struct {
 
 // Manifest is the compiled dist/fw-manifest.json consumed by app.Handler and fw export.
 type Manifest struct {
-	SchemaVersion int    `json:"schemaVersion"`
-	BuildHash     string `json:"buildHash"`
-	// Profile is the build profile that wrote the bundle: release, dev or tinygo.
-	// It is empty in manifests written before the field existed.
-	Profile  string            `json:"profile,omitempty"`
-	Features FeaturesConfig    `json:"features"`
-	Security SecurityConfig    `json:"security"`
-	Assets   ManifestAssets    `json:"assets"`
-	SRI      map[string]string `json:"sri,omitempty"`
+	SchemaVersion int               `json:"schemaVersion"`
+	BuildHash     string            `json:"buildHash"`
+	Features      FeaturesConfig    `json:"features"`
+	Security      SecurityConfig    `json:"security"`
+	Assets        ManifestAssets    `json:"assets"`
+	SRI           map[string]string `json:"sri,omitempty"`
 	// Sizes holds the decoded (uncompressed) byte size of each Wasm bundle
 	// file, keyed by file name. The loader uses it as the progress total,
 	// because Content-Length counts the compressed bytes.

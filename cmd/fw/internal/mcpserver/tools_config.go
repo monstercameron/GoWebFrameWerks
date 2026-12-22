@@ -378,10 +378,13 @@ func (s *Server) registerConfigAndBuildTools() {
 					Profile:     builder.Profile(profile),
 					FastNoDwarf: fastNoDwarf,
 				})
+				// The app server's output comes with the build, so a server that
+				// panics on start is seen without reading the dev log (#161).
+				server := s.serverOutput(runCtx, serverLogDefaultLines)
 				if err != nil {
-					return toolErr("FW-BUILD-FAILED", err.Error(), "Inspect diagnostics.", false, map[string]any{"diagnostics": res.Diagnostics})
+					return toolErr("FW-BUILD-FAILED", err.Error(), "Inspect diagnostics.", false, map[string]any{"diagnostics": res.Diagnostics, "server": server})
 				}
-				return toolOK("", res, res.Warnings...)
+				return toolOK("", buildOutput{BuildResult: res, Server: server}, res.Warnings...)
 			}
 			if async, _ := args["async"].(bool); async {
 				job := s.startAsyncJob("fw_build", run)

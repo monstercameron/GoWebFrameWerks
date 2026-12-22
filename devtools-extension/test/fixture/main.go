@@ -10,7 +10,6 @@ package main
 import (
 	"context"
 	"strconv"
-	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/devtools"
@@ -34,14 +33,6 @@ func root(ctx context.Context) h.Node {
 	status := rx.New("ready")
 	items := rx.NewKeyedList([]row{{ID: 41, Label: "apples"}, {ID: 42, Label: "pears"}, {ID: 43, Label: "plums"}},
 		func(r row) int { return r.ID })
-	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
-		n := count.Get(t)
-		// __asyncProbe is defined by the page. It schedules a timer that throws, so the async
-		// stack of that throw shows the effect and the event that caused it.
-		if probe := js.Global().Get("__asyncProbe"); n > 0 && probe.Type() == js.TypeFunction {
-			probe.Invoke(n)
-		}
-	})
 	return h.Div(
 		h.ID("app"),
 		h.Button(h.ID("inc"), h.Click(func() {

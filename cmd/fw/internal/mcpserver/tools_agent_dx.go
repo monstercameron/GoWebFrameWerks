@@ -18,8 +18,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
 
 const fwModulePath = "github.com/monstercameron/GoWebFrameWerks"
@@ -163,7 +161,7 @@ func (s *Server) registerAgentDXTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_budget_check",
-		Description: "Evaluate Wasm binary size and interaction latency budgets against fw.json, a .wasm artifact, and/or a benchmark/soak JSON report. With no wasmPath or reportPath, it measures the Wasm that the last build wrote, as its fw-manifest.json names it, and returns wasmFile and wasmProfile (wasmDevBuild is true for a dev build)",
+		Description: "Evaluate Wasm binary size and interaction latency budgets against fw.json, a .wasm artifact, and/or a benchmark/soak JSON report",
 		InputSchema: objSchema(map[string]any{
 			"sizeBudgetBytes":     intProp("Optional raw Wasm size budget override in bytes (defaults to fw.json budgets.maxWasmRawBytes)"),
 			"wasmPath":            strProp("Optional project-relative path to a .wasm binary to measure"),
@@ -472,22 +470,6 @@ func (s *Server) handleFWBudgetCheck(_ context.Context, args map[string]any) (mc
 		wasmSource  string
 	)
 
-	var wasmProfile string
-	if wasmPathArg == "" && reportPathArg == "" {
-		// Why: with no path given, measure the bundle the last build wrote, as
-		// its fw-manifest.json names it, and say which file and profile that was.
-		if m, rel, ok, note := readBuildManifestWasm(s.effectiveProjectDir(), cfg.App.OutDir); ok {
-			wasmPathArg = rel
-			wasmProfile = m.Profile
-			if wasmProfile == "" {
-				note = "fw-manifest.json predates the profile field, so whether the measured build is a dev build is unknown"
-			}
-			warnings = append(warnings, note)
-		} else if note != "" {
-			warnings = append(warnings, note)
-		}
-	}
-
 	if wasmPathArg != "" {
 		wasmAbs, wasmRel, pathErr := s.resolveProjectPath(wasmPathArg)
 		if pathErr != nil {
@@ -579,9 +561,6 @@ func (s *Server) handleFWBudgetCheck(_ context.Context, args map[string]any) (mc
 		"sizeBudgetBytes":     sizeBudget,
 		"wasmBytes":           wasmBytes,
 		"wasmMeasured":        hasWasmSize,
-		"wasmFile":            wasmSource,
-		"wasmProfile":         wasmProfile,
-		"wasmDevBuild":        wasmProfile == "dev",
 		"interactionBudgetMs": interactionBudget,
 		"reportPath":          reportRel,
 		"checkedCount":        len(checks),
@@ -1526,24 +1505,4 @@ func round2(v float64) float64 {
 		return float64(int64(v*100+0.5)) / 100
 	}
 	return float64(int64(v*100-0.5)) / 100
-}
-
-// readBuildManifestWasm reads <outDir>/fw-manifest.json and returns the manifest
-// with the project-relative path of the Wasm file it names. When there is no
-// manifest, ok is false and note says why, unless there was simply no build.
-func readBuildManifestWasm(projectDir, outDir string) (config.Manifest, string, bool, string) {
-	if outDir == "" {
-		outDir = "dist"
-	}
-	rel := filepath.ToSlash(filepath.Join(outDir, "fw-manifest.json"))
-	raw, err := os.ReadFile(filepath.Join(projectDir, filepath.FromSlash(rel)))
-	if err != nil {
-		return config.Manifest{}, "", false, fmt.Sprintf("no wasmPath given and no build manifest at %s; run fw build, or pass wasmPath", rel)
-	}
-	var m config.Manifest
-	if err := json.Unmarshal(raw, &m); err != nil || m.Assets.Wasm == "" {
-		return config.Manifest{}, "", false, fmt.Sprintf("%s has no assets.wasm; pass wasmPath", rel)
-	}
-	wasmRel := filepath.ToSlash(filepath.Join(outDir, m.Assets.Wasm))
-	return m, wasmRel, true, fmt.Sprintf("measured %s from %s (profile %q)", wasmRel, rel, m.Profile)
 }

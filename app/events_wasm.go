@@ -597,11 +597,6 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 
 func (em *eventManager) execUserHandlerSync(e *eventEntry, data view.EventData) {
 	defer jsutil.EnterEventDispatch(e.ctx)()
-	// The guard keeps the closure out of production and out of runner-less builds (see rx.Effect).
-	if devhook.Enabled && devhook.TasksEnabled() {
-		devhook.RunTask("event", e.handler.Event, func() { em.execUserHandler(e, data) })
-		return
-	}
 	em.execUserHandler(e, data)
 }
 

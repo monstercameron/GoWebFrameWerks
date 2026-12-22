@@ -322,7 +322,6 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	manifest := config.Manifest{
 		SchemaVersion: config.SchemaVersionV1,
 		BuildHash:     buildHash,
-		Profile:       string(opts.Profile),
 		Features:      opts.Config.Features,
 		Security:      opts.Config.Security,
 		Assets: config.ManifestAssets{

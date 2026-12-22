@@ -52,6 +52,7 @@ var _ mcpserver.AgentDebugHub = (*AgentHub)(nil)
 // owner trees, causal traces, and crash reports, and implements mcpserver.RuntimeHub.
 type AgentHub struct {
 	mu           sync.RWMutex
+	upstream     *upstreamManager // the app server this hub reports on; nil when there is none
 	browserToken string
 	startedAt    time.Time
 	addr         string

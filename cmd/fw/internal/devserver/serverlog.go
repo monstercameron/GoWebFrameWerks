@@ -6,6 +6,8 @@ import (
 	"io"
 	"strings"
 	"sync"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 )
 
 // serverLogCap bounds the ring of app-server output lines kept for agents and
@@ -17,11 +19,7 @@ const serverLogCap = 500
 const maxServerLogLine = 16 << 10
 
 // ServerLogLine is one line the app server wrote to stdout or stderr.
-type ServerLogLine struct {
-	Seq    uint64 `json:"seq"`
-	Stream string `json:"stream"`
-	Text   string `json:"text"`
-}
+type ServerLogLine = mcpserver.ServerLogLine
 
 // serverLog keeps the most recent app-server output and echoes each line to
 // the fw dev log with a [server] prefix. The ring is redacted before storage
