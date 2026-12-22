@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## Unreleased — Go Lines From Wasm, Without DWARF (#145, `2026-12-21`)
+
+- Precision. Go's own line table (`pclntab`) maps a Wasm function and offset to `file:line`, on `-s -w` builds too. It is exact at a call, because a call resumes from its own position, and block-granular elsewhere. In the measured builds about two thirds of calls were exact, calls were about 1% of instructions, and about three quarters of the other instructions sat in a block of one line; the rest held up to 15. It holds no variable names, types or locations. The `funcdata` pointer maps say which words of a frame are live pointers at a call, not which variables they are. The numbers and method are in `docs/wasm-line-mapping.md`.
+- The browser stack is not the Go stack. Go unwinds the Wasm stack on a goroutine switch or stack growth, so a recovered panic is logged with none of the panicking frames. Mapping Wasm frames alone could not say which call failed; `fwdev` builds now print Go's own trace, and the dev server maps the Wasm frames that other console entries do have, with the module of the build the page fetched.
+- What breaks across Go releases. The `pclntab` header, the `_func` record, the offset of `gofunc` in `moduledata` (it moved in go1.27) and the Wasm PC encoding are all internal. go1.28rc1 changed the encoding, so go1.28 is refused by name: `fw_cpu_profile` keeps Wasm names with a warning, console frames stay as they were, and `fw_wasm_debug` refuses. A new Go release needs the golden tests run and the version bound raised.
+- `fw_wasm_debug` ships, for managed browsers of `fw dev`: break at a line, the Go stack, stepping by line, and raw memory. It is for finding where the running page is, not for inspecting values; native `fw_debug_*` with Delve remains the way to do that. Stepping is slow (about 600 Wasm instructions a second over CDP) and gives up after 10 s, and lines that share a block without a call cannot be stepped apart.
+
+---
+
 ## Unreleased — An Agent Debugging Loop, Measured (`2026-12-22`)
 
 - The `debug-a-page` and `test-a-change` skills and their MCP prompts name only tools in the registry; `TestDebugSkillsNameOnlyRegisteredTools` fails when they drift. Every example call in `docs/14` section 9 and `docs/07` is checked against its tool's input schema.
