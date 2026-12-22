@@ -202,9 +202,15 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      # The previous-release Wasm compatibility test builds v1.19.0 from its tag,
+      # so the checkout needs tags and the test must fail rather than skip.
+      FW_REQUIRE_RELEASE_COMPAT: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0

@@ -111,6 +111,42 @@ CONNECT. No third-party ingress was tested. The only ingress is the in-repo
 `UpstreamProxy`. `TestDrain` runs the same messaging, cancellation and drain scenarios
 over both Upgrade and Extended CONNECT for the server and proxy.
 
+## Client inventory
+
+Each client below was checked in source at this tree, the `v1.19.0` tag, and
+the Wire `v0.3.0` and Widgets `v0.15.3` tags. Widgets has no tunnel client.
+
+| Client | Source | Offers | Notes |
+| --- | --- | --- | --- |
+| Native `Dial` | `rpc/grpcws/conn_native.go`, `client.go` | `grpc-ws.v1` over HTTP/1.1 Upgrade by default | `WithExtendedConnect(true)` selects RFC 8441 on Go 1.28. It never falls back to HTTP/1.1, and it rejects a 101 or 200 response that omits `grpc-ws.v1`. |
+| Wasm `Dial` | `rpc/grpcws/conn_wasm.go` | `grpc-ws.v1` through the browser `WebSocket` | Rejects a response that does not select `grpc-ws.v1`. It returns an error for Extended CONNECT. |
+| Browser page | `rpc/grpcws/browserprobe/page.html` | `grpc-ws.v1` through the browser `WebSocket` | Speaks the frames directly from JavaScript. It is a probe, not a library client. |
+| `UpstreamProxy` | `rpc/grpcws/proxy_native.go` | Browser edge only. It calls the backend with gRPC over HTTP/2 POST. | Accepts Extended CONNECT on the edge when the owning server enables it. |
+| Wire `interop/ingress/browserwasm` | Wire `v0.3.0` | Wasm `Dial` to `wss://.../ws` | Runs in Wire's own interop harness. Not run here. |
+| Wire `interop/native`, `interop/ingress` | Wire `v0.3.0` | Native `Dial` and `UpstreamProxy`; its own Extended CONNECT ingress | Wire's ingress is third-party code to this repository. Not run here, and not installed here. |
+
+## Previous-release Wasm compatibility
+
+`TestWasmClientPreviousReleaseCompatibility` builds the `v1.19.0` server and
+Wasm client from the local git objects at test time. It does not commit
+binaries. It runs each combination of previous and current server and Wasm
+client over the upgrade tunnel. The Wasm client runs under Node.js, whose
+`WebSocket` global is the one the Wasm client uses. The test runs messaging
+(a unary echo), cancellation (a server stream reset by the client), and drain
+(an in-flight stream that finishes during `Drain`, followed by a refused new
+connection). It skips with a message when the tag, git, Node.js or the Go root
+is missing. Set `FW_REQUIRE_RELEASE_COMPAT=1` to fail instead. The `test-native`
+job in `.github/workflows/ci.yml` sets that variable and fetches full history.
+
+This test does not use Chrome, and it does not cover the Extended CONNECT path.
+The browser probe above covers Chromium over Extended CONNECT.
+
+## Ingress captured
+
+Only the in-repo `grpcws.UpstreamProxy` was captured. No third-party ingress was
+installed, configured or tested. Wire's `interop/ingress` contains its own
+Extended CONNECT ingress, and its results are not evidence for this tree.
+
 ## Golden vectors
 
 | Frame | Header and payload (hex) |
