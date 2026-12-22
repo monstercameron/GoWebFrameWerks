@@ -81,6 +81,8 @@ func scopeNode(n Node, rc, page context.Context) view.Node {
 	switch v := n.(type) {
 	case *view.ElementNode:
 		return &view.ElementNode{Tag: v.Tag, Items: scopeItems(v.Items, page), SafeTag: v.SafeTag}
+	case *view.FragmentNode:
+		return &view.FragmentNode{Items: scopeItems(v.Items, page)}
 	case *view.CondNode:
 		return &view.CondNode{
 			When:      v.When,
