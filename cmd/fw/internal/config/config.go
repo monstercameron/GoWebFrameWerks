@@ -120,6 +120,10 @@ type Manifest struct {
 	Security      SecurityConfig    `json:"security"`
 	Assets        ManifestAssets    `json:"assets"`
 	SRI           map[string]string `json:"sri,omitempty"`
+	// Sizes holds the decoded (uncompressed) byte size of each Wasm bundle
+	// file, keyed by file name. The loader uses it as the progress total,
+	// because Content-Length counts the compressed bytes.
+	Sizes map[string]int64 `json:"sizes,omitempty"`
 }
 
 // ManifestAssets lists the content-hashed client bundle filenames.

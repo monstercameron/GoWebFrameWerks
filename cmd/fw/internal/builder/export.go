@@ -408,6 +408,9 @@ func buildExportIndexHTMLAt(m config.Manifest, assetPrefix, basePath string) []b
 		if sri := m.SRI[m.Assets.Wasm]; sri != "" {
 			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-sri" content="%s">`+"\n", html.EscapeString(sri))
 		}
+		if size := m.Sizes[m.Assets.Wasm]; size > 0 {
+			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-size" content="%d">`+"\n", size)
+		}
 	}
 	if m.Assets.WasmSIMD != "" {
 		simdHref := assetPrefix + m.Assets.WasmSIMD
@@ -418,6 +421,9 @@ func buildExportIndexHTMLAt(m config.Manifest, assetPrefix, basePath string) []b
 		}
 		if simdSRI != "" {
 			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-simd-sri" content="%s">`+"\n", html.EscapeString(simdSRI))
+		}
+		if size := m.Sizes[m.Assets.WasmSIMD]; size > 0 {
+			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-simd-size" content="%d">`+"\n", size)
 		}
 	}
 

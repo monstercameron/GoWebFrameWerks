@@ -28,6 +28,7 @@ type App struct {
 	ssrShell      *ssrShellFallback
 	parallel      ParallelRunner
 	portalSlots   []string
+	bootIndicator bool
 	globalCSS     []css.GlobalRule
 	onError       func(ctx context.Context, err error)
 	onMount       func(ctx context.Context)

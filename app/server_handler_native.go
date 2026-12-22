@@ -38,6 +38,7 @@ func normalizeAssetsFS(fsys fs.FS) (fs.FS, assetRefs, *manifestFile) {
 	refs.wasmExec = mf.Assets.WasmExec
 	refs.loader = mf.Assets.Loader
 	refs.sri = mf.SRI
+	refs.sizes = mf.Sizes
 	return fsys, refs, &mf
 }
 

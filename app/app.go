@@ -196,6 +196,9 @@ func New(mux *router.Mux, opts ...Option) *App {
 			fn(a)
 		}
 	}
+	if a.bootIndicator {
+		a.globalCSS = append(a.globalCSS, bootIndicatorRules()...)
+	}
 	// An explicit WithBootCodec wins. Otherwise an RPC registry that can decode
 	// JSON supplies the codec, so apps with WithRPC need not wire one by hand.
 	if p, ok := a.rpcProv.(bootCodecProvider); ok && a.bootCodec == nil {

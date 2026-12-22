@@ -26,6 +26,7 @@ type App struct {
 	parallel      ParallelRunner
 	docFn         DocumentFunc
 	portalSlots   []string
+	bootIndicator bool
 	globalCSS     []css.GlobalRule
 	onError       func(ctx context.Context, err error)
 	onMount       func(ctx context.Context)

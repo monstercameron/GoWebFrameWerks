@@ -304,6 +304,12 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 			SymMap:            res.SymMap,
 		},
 		SRI: sriMap,
+		Sizes: map[string]int64{
+			wasmName: int64(len(finalWasmBytes)),
+		},
+	}
+	if simdName != "" {
+		manifest.Sizes[simdName] = int64(len(simdWasmBytes))
 	}
 	if err := config.EmitManifest(outDir, manifest); err != nil {
 		return res, err
@@ -1148,6 +1154,8 @@ func LoaderJS() string {
       route: window.location ? (window.location.pathname + (window.location.search || "")) : "",
       recentActions: __fwRecentActions.slice()
     };
+    __fwSetBoot("error");
+    __fwDispatch("fw:boot-error", { code: info.fwCode, error: info.error });
     try {
       const endpoint = meta("fw-telemetry") || window.__FW_TELEMETRY_ENDPOINT__ || "";
       if (endpoint && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
@@ -1216,6 +1224,93 @@ func LoaderJS() string {
     __fwCurrentRun = run;
     return run;
   }
+  // Boot state. The loader owns data-fw-boot on <html>: "loading" from its
+  // first run until the app dispatches fw:ready, and "error" when boot or the
+  // program fails. fw:boot-progress {loaded,total} and fw:boot-error {code,error}
+  // are dispatched on window. total is the decoded Wasm size from
+  // fw-wasm-size, or 0 when unknown; loaded never exceeds a known total.
+  const __fwRoot = document.documentElement;
+  function __fwSetBoot(state) {
+    if (__fwRoot && typeof __fwRoot.setAttribute === "function") __fwRoot.setAttribute("data-fw-boot", state);
+  }
+  function __fwDispatch(name, detail) {
+    try {
+      if (typeof CustomEvent === "function" && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(new CustomEvent(name, { detail: detail }));
+      }
+    } catch (_) {}
+  }
+  function __fwBootProgress(loaded, total) {
+    const t = total > 0 ? total : 0;
+    const l = t > 0 ? Math.min(loaded, t) : loaded;
+    __fwDispatch("fw:boot-progress", { loaded: l, total: t });
+    const track = typeof document.querySelector === "function" ? document.querySelector("[data-fw-boot-indicator] .fw-boot-track") : null;
+    if (!track) return;
+    const bar = track.firstElementChild;
+    if (t > 0) {
+      const pct = Math.round((l / t) * 100);
+      track.removeAttribute("data-fw-indeterminate");
+      track.setAttribute("aria-valuenow", String(pct));
+      if (bar) bar.style.width = pct + "%";
+    } else {
+      track.setAttribute("data-fw-indeterminate", "");
+      track.removeAttribute("aria-valuenow");
+      if (bar) bar.style.width = "";
+    }
+  }
+  // __fwReadAll reads a response body in full, reporting progress per chunk.
+  // The body is decoded, so its length is compared with the decoded total.
+  async function __fwReadAll(resp, total) {
+    if (!resp.body || typeof resp.body.getReader !== "function") {
+      const buf = await resp.arrayBuffer();
+      __fwBootProgress(buf.byteLength, total);
+      return buf;
+    }
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      chunks.push(r.value);
+      loaded += r.value.byteLength;
+      __fwBootProgress(loaded, total);
+    }
+    const out = new Uint8Array(loaded);
+    let off = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      out.set(chunks[i], off);
+      off += chunks[i].byteLength;
+    }
+    return out.buffer;
+  }
+  // __fwProgressResponse re-wraps a fetch response so instantiateStreaming keeps
+  // streaming compilation while the bytes still pass through the progress reader.
+  function __fwProgressResponse(resp, total) {
+    const reader = resp.body.getReader();
+    let loaded = 0;
+    const body = new ReadableStream({
+      async pull(controller) {
+        const r = await reader.read();
+        if (r.done) {
+          controller.close();
+          return;
+        }
+        loaded += r.value.byteLength;
+        __fwBootProgress(loaded, total);
+        controller.enqueue(r.value);
+      },
+      cancel(reason) {
+        return reader.cancel(reason);
+      }
+    });
+    const type = resp.headers && typeof resp.headers.get === "function" ? resp.headers.get("Content-Type") : "";
+    return new Response(body, {
+      status: resp.status,
+      statusText: resp.statusText,
+      headers: type ? { "Content-Type": type } : {}
+    });
+  }
   // Firefox reuses a preload only when the request's integrity matches the
   // preload's, and Chrome ignores integrity on as="fetch" preloads, so the
   // module is fetched without it and the digest is checked here instead.
@@ -1237,12 +1332,14 @@ func LoaderJS() string {
     const got = __fwB64(new Uint8Array(await crypto.subtle.digest(__fwSRIAlgs[best], buf)));
     return toks.some((t) => t.alg === best && t.b64 === got);
   }
-  async function bootWasm(url, sri) {
+  async function bootWasm(url, sri, total) {
     const go = new Go();
     let mod, inst;
     if (sri && typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
+      // The digest needs the whole body, so the module is read in full, then
+      // compiled. The integrity check runs before compilation.
       const resp = await fetch(url, { credentials: "same-origin" });
-      const buf = await resp.arrayBuffer();
+      const buf = await __fwReadAll(resp, total);
       if (!(await __fwVerifySRI(buf, sri))) {
         throw new TypeError("Failed to find a valid digest in the 'integrity' attribute for resource '" + url + "' with computed SHA digest");
       }
@@ -1250,15 +1347,17 @@ func LoaderJS() string {
       inst = await WebAssembly.instantiate(mod, go.importObject);
     } else if (sri) {
       const resp = await fetch(url, { integrity: sri, credentials: "same-origin" });
-      mod = await WebAssembly.compile(await resp.arrayBuffer());
+      mod = await WebAssembly.compile(await __fwReadAll(resp, total));
       inst = await WebAssembly.instantiate(mod, go.importObject);
     } else if (WebAssembly.instantiateStreaming) {
-      const res = await WebAssembly.instantiateStreaming(fetch(url, { credentials: "same-origin" }), go.importObject);
+      const resp = await fetch(url, { credentials: "same-origin" });
+      const src = resp.body && typeof resp.body.getReader === "function" ? __fwProgressResponse(resp, total) : resp;
+      const res = await WebAssembly.instantiateStreaming(src, go.importObject);
       mod = res.module;
       inst = res.instance;
     } else {
       const resp = await fetch(url, { credentials: "same-origin" });
-      mod = await WebAssembly.compile(await resp.arrayBuffer());
+      mod = await WebAssembly.compile(await __fwReadAll(resp, total));
       inst = await WebAssembly.instantiate(mod, go.importObject);
     }
     const buildHashAttr = meta("fw-build") || (preload && preload.getAttribute("data-fw-build")) || (loaderScript && loaderScript.getAttribute("data-fw-build")) || "";
@@ -1430,7 +1529,19 @@ func LoaderJS() string {
       }
     }
   };
-  if (selectedWasmURL) bootWasm(selectedWasmURL, selectedWasmSRI).catch((err) => handleWasmExit(1, err));
+  if (selectedWasmURL) {
+    const wasmSize = Number(meta("fw-wasm-size")) || 0;
+    const simdSize = Number(meta("fw-wasm-simd-size")) || 0;
+    if (window.__FW_WASM_READY__) {
+      __fwSetBoot("ready");
+    } else {
+      __fwSetBoot("loading");
+      if (typeof window.addEventListener === "function") {
+        window.addEventListener("fw:ready", () => __fwSetBoot("ready"), { once: true });
+      }
+    }
+    bootWasm(selectedWasmURL, selectedWasmSRI, __fwUseSIMD ? simdSize : wasmSize).catch((err) => handleWasmExit(1, err));
+  }
 })();
 `
 }

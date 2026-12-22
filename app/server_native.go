@@ -113,7 +113,8 @@ type manifestFile struct {
 		WasmExec string `json:"wasmExec"`
 		Loader   string `json:"loader"`
 	} `json:"assets"`
-	SRI map[string]string `json:"sri"`
+	SRI   map[string]string `json:"sri"`
+	Sizes map[string]int64  `json:"sizes"`
 }
 
 // WithAssets configures the static asset filesystem served at /_fw/assets/*.

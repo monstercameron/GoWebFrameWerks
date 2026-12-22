@@ -150,6 +150,7 @@ type assetRefs struct {
 	wasmExec  string
 	loader    string
 	sri       map[string]string
+	sizes     map[string]int64
 }
 
 type ssrPendingSuspense struct {
@@ -1661,6 +1662,11 @@ func (a *App) buildDocumentSlots(
 		if sri := assets.sri[assets.wasm]; sri != "" {
 			headItems = append(headItems, h.Meta(h.Name("fw-wasm-sri"), h.Content(sri)))
 		}
+		// The decoded size is the progress total; Content-Length counts the
+		// compressed bytes, so the loader cannot use it.
+		if size := assets.sizes[assets.wasm]; size > 0 {
+			headItems = append(headItems, h.Meta(h.Name("fw-wasm-size"), h.Content(strconv.FormatInt(size, 10))))
+		}
 	}
 	if requestID != "" {
 		headItems = append(headItems, h.Meta(h.Name("fw-request-id"), h.Content(requestID)))
@@ -1723,7 +1729,7 @@ func (a *App) buildDocumentSlots(
 		Head:        h.Fragment(headItems...),
 		Styles:      h.Style(styleAttrs...),
 		Preloads:    preloadNode,
-		Body:        documentBody(documentMountNode(shellHTML), a.portalSlotNodes()),
+		Body:        documentBody(h.Fragment(documentMountNode(shellHTML), a.bootIndicatorNode()), a.portalSlotNodes()),
 		BootScripts: h.Fragment(bootItems...),
 		Nonce:       nonce,
 		HTMLAttrs:   attrText(attrs.htmlAttrs()),
