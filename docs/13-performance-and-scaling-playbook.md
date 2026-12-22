@@ -373,6 +373,17 @@ is the decoded Wasm size, and `fw:boot-error` with `{code, error}`. `app.WithBoo
 draws a progress bar from these signals. It appears only after 300 ms of loading, so a
 cached load never flashes it. Under `prefers-reduced-motion` the bar does not animate. Style the bar with the `--fw-boot-fill` and `--fw-boot-track` custom properties.
 
+**Early hints.** `app.WithEarlyHints(hints...)` sends the bundle's preloads, and any
+`app.PreloadHint` you pass, before the document is ready. A GET document with a 200
+status gets `Link: <...>; rel=preload` headers. On HTTP/2 and HTTP/3 it also gets a
+`103 Early Hints` response first, so a CDN or the browser can start fetching while the
+server renders. HTTP/1.1 gets the Link headers on the final response only, because
+1xx responses are not safe through every proxy. The hints follow the load mode: a
+deferred `WithClientLoad` mode never hints the Wasm module, the same as it never
+preloads it. Redirects, errors, HEAD requests and static assets get no hints. Hints are
+off unless you pass the option, and a `PreloadHint` with a path that could break out of
+the Link header is ignored.
+
 ---
 
 **Previous:** [&larr; 12 — Security Threat Model](12-security-threat-model.md) &middot; **Next:** [14 — Chrome DevTools, Replay &amp; Debugging Guide &rarr;](14-devtools-and-debugging.md) &middot; **Up:** [Documentation Index](README.md)
