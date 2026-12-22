@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/reqdep"
 )
 
 type storageCtxKey struct{}
@@ -255,7 +257,9 @@ func ListFiles(ctx context.Context) ([]string, error) {
 	return files, nil
 }
 
-// Cookie returns the value of the named cookie, or ErrNotFound if absent.
+// Cookie returns the value of the named cookie, or ErrNotFound if absent. During
+// SSR it reads the request's cookies, and the read marks the render as
+// request-dependent, so the SSR route cache does not store it.
 func Cookie(ctx context.Context, name string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -263,6 +267,7 @@ func Cookie(ctx context.Context, name string) (string, error) {
 	if name == "" {
 		return "", ErrInvalidKey
 	}
+	reqdep.NoteRead(ctx)
 	st := storageFromContext(ctx)
 	st.mu.RLock()
 	val, ok := st.cookies[name]
