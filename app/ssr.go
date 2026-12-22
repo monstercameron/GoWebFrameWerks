@@ -1519,6 +1519,12 @@ func (a *App) negotiateLocale(r *http.Request) (locale, dir string) {
 	}
 	var urlPath, cookieVal, acceptLang string
 	if r != nil {
+		// A locale that outer middleware bound on the request context (for
+		// example a per-language route wrapper) is the route's locale, so
+		// <html lang> and dir follow it instead of the negotiation below.
+		if loc, ok := i18n.BoundLocale(r.Context()); ok {
+			return loc, i18n.Dir(loc)
+		}
 		if r.URL != nil {
 			urlPath = r.URL.Path
 		}

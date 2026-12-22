@@ -184,6 +184,15 @@ See [examples/07-animations-flip-virtual/ui.go](../examples/07-animations-flip-v
 
 ### Reactive CLDR `i18n` with RTL Support
 
+`intl.DateTimeOptions` also takes the `Year`, `Month`, `Day` and `Weekday` component fields of `Intl.DateTimeFormat`, for formats no date style produces. When one is set, `DateStyle`, `TimeStyle` and `HourCycle` are ignored. Name a locale and a `TimeZone` so server and client print the same text; native builds carry component layouts for `en`, `en-GB`, `es`, `es-MX`, `ar`, `ar-EG`, `de`, `fr`, `it`, `nl`, `pl`, `pt`, `ja`, `ko` and `zh`.
+
+```go
+// t is 15 June 2026.
+intl.FormatDateTime("es", t, intl.DateTimeOptions{Month: intl.FieldShort, TimeZone: "UTC"})                          // jun
+intl.FormatDateTime("en", t, intl.DateTimeOptions{Month: intl.FieldShort, Day: intl.FieldNumeric, TimeZone: "UTC"}) // Jun 15
+intl.FormatDateTime("es", t, intl.DateTimeOptions{Month: intl.FieldLong, Year: intl.FieldNumeric, TimeZone: "UTC"}) // junio de 2026
+```
+
 Package `i18n` pairs SSR locale negotiation (URL prefix, cookie, `Accept-Language` quality weights) with reactive per-request/per-app getters (`i18n.Locale(ctx)`, `i18n.SetLocale`, `i18n.BindDir`), `{name}` interpolation, CLDR plural forms (`i18n.Plural` / `i18n.BindPlural`), and `web/intl` formatting (`BindNumber`, `BindCurrency`, `BindDateTime`, `BindRelativeTime`):
 
 ```go
@@ -226,6 +235,8 @@ func newLocalizedApp() *app.App {
 	}))
 }
 ```
+
+**Locale from the URL only.** A site that serves each language at its own path (`/` and `/es/encores`) sets `NoAcceptLanguage: true` (and `NoCookie: true` if it never uses the cookie). Negotiation then ignores the browser's `Accept-Language` header and the cookie, so an unprefixed route gets `DefaultLocale` and `<html lang>` cannot disagree with the content. Outer middleware that binds a locale on the request context with `i18n.WithLocale` also sets the route's `lang` and `dir`, because the SSR document follows `i18n.BoundLocale(r.Context())` before any header negotiation. Build links with `i18n.Path(ctx, "/encores")`, which returns `/es/encores` in Spanish and `/encores` in the default locale; `i18n.WithDefaultLocale(ctx, def)` changes which locale stays unprefixed when it is not `en`.
 
 Audit missing translations across locales at test or CI time using `bundle.MissingKeys(locale)` or the MCP tool `fw_i18n_audit`. See [examples/04-i18n-rtl-dashboard/ui.go](../examples/04-i18n-rtl-dashboard/ui.go).
 
