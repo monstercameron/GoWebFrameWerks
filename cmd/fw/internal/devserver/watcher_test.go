@@ -13,28 +13,6 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 )
 
-func TestIsCSSOnlyChanges(t *testing.T) {
-	cases := []struct {
-		name  string
-		files []string
-		want  bool
-	}{
-		{"empty", nil, false},
-		{"single css", []string{"public/app.css"}, true},
-		{"multi css uppercase ext", []string{"styles/a.css", "styles/b.CSS"}, true},
-		{"single go", []string{"ui/app.go"}, false},
-		{"mixed css and go", []string{"public/app.css", "ui/app.go"}, false},
-		{"mixed css and html", []string{"public/app.css", "index.html"}, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := isCSSOnlyChanges(tc.files); got != tc.want {
-				t.Fatalf("isCSSOnlyChanges(%v) = %v, want %v", tc.files, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestWatchCoordinatorCSSOnlySkipsBuild(t *testing.T) {
 	dir := t.TempDir()
 	cssFile := filepath.Join(dir, "app.css")

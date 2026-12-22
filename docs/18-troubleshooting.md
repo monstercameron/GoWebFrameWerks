@@ -16,6 +16,7 @@ Symptom-indexed fixes for common GoWebFrameWerks build, hydration, storage, inte
 | `FW-PARALLEL-COI-REQUIRED` | `parallel.NewSharedRing` called without `COOP`/`COEP` headers | Enable `app.WithCrossOriginIsolation()` or fall back to Transferable `parallel.Bytes`. |
 | `FW-APP-BLOCKING-HANDLER` | Synchronous RPC or Promise await inside `h.Click` / `h.Submit` | Move async work to `rx.Action` (`act.Submit`) or `app.Go(ctx, ...)`. |
 | Missing Go symbols in Chrome DevTools stack trace | Stripped production `.wasm` (`-ldflags="-s -w"` + `wasm-opt`) | Use `fw dev` (`-tags fwdev`) locally, or run `fw symbolicate` with your saved `.sym.json`. |
+| An edit has no effect under `fw dev` | The build fails, so the last good build keeps serving | Read the error on the terminal running `fw dev`. For a full disk or a missing `TMPDIR`, fix the machine and save a file again. `watch-error` means the system refused to watch a directory; on Linux raise `fs.inotify.max_user_watches`. |
 | Blank page under `fw dev` with precompressed HTML (`ERR_CONTENT_DECODING_FAILED`) | Older `fw dev` added its meta tags to a `Content-Encoding: br` or `gzip` page | Upgrade `fw`. The dev proxy asks the app for identity on page requests and decodes gzip or br before it adds the tags; a coding it cannot read is passed through unchanged. |
 
 ---

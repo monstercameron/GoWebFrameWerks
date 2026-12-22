@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
 )
 
 // firstBuildTimeout bounds how long an MCP call waits for the first build to
@@ -51,9 +54,24 @@ func (h *AgentHub) setBuildError(payload map[string]any) []byte {
 	}
 	h.mu.Lock()
 	h.buildErrorJSON = b
-	h.buildErrorMsg, _ = payload["message"].(string)
+	h.buildErrorMsg = buildErrorText(payload)
 	h.mu.Unlock()
 	return b
+}
+
+// buildErrorText is the failure as text: the diagnostics as the terminal shows
+// them, or the message when there are none.
+func buildErrorText(payload map[string]any) string {
+	diags, _ := payload["diagnostics"].([]diag.Diagnostic)
+	if len(diags) == 0 {
+		msg, _ := payload["message"].(string)
+		return msg
+	}
+	lines := make([]string, len(diags))
+	for i, d := range diags {
+		lines[i] = diag.FormatLine(d)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // awaitFirstBuild waits until the first build has succeeded, for an MCP call

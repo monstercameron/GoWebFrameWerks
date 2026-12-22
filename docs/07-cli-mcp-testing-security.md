@@ -25,7 +25,7 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | Command | Purpose & Common Flags |
 | --- | --- |
 | `fw new <name>` | Scaffold a new GoWebFrameWerks workspace (`fw.json`, shared UI, Wasm client, SSR server, tests). |
-| `fw dev` | Run the in-process dev server with `fsnotify` debounced rebuilds, in-flight cancel, and 3-step `.wasm` hot swap (`__FW_HOTSWAP__`). |
+| `fw dev` | Run the in-process dev server with `fsnotify` debounced rebuilds, in-flight cancel, and 3-step `.wasm` hot swap (`__FW_HOTSWAP__`). A failed build is printed as `fw build` prints it; see [Failed builds under `fw dev`](#failed-builds-under-fw-dev). |
 | `fw browser open\|close\|list` | Start, stop or list the headless browsers of the running `fw dev` (`--url`, `--viewport`, `--locale`, `--color-scheme`, `--reduced-motion`, `--timeout`). `fw dev --browser` opens one at start. |
 | `fw debug test\|replay` | Step through a test or a `.fwreplay.json` session with Delve (`-run`, `--break`, `--app-factory`, `--import`, `--pkg`, `--vscode`, `--dry-run`). |
 | `fw build` | Build client `.wasm` bundle (`--profile` `dev` / `release` / `tinygo`, `--fast-no-dwarf`, `--simd`, `--out`). |
@@ -47,6 +47,14 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw status` | Fetch the protected snapshot for one application over HTTPS. |
 | `fw migrate` | Review an offline plan or explicitly apply a migration history. |
 | `fw mcp` | Start the hardened stdio / loopback MCP server for AI coding agents. |
+
+### Failed builds under `fw dev`
+
+- **Terminal.** Every failed build is printed on stderr in the format of `fw build`: `[CODE] file:line: message`. This covers the client, the app server, invalid `css/tw` classes, and errors outside the source, such as a full disk or a missing `TMPDIR`. A server that builds but does not start is reported as `[FW-DEV-SERVER]`. The first good build after a failure prints `fw dev: build ok`.
+- **Page.** While no app server is up, pages answer `500` with the error and load the app once it builds. If an earlier build still runs, it keeps serving and the page shows the error over it.
+- **JSON.** `fw dev --json` writes one JSON event per line on stdout (`build-start`, `build-error` with `diagnostics`, `build-ok` and others).
+- **What starts a build.** Go and HTML files, C and assembly sources, `fw.json`, `go.mod`, `go.sum`, `go.work`, and every file that a `//go:embed` pattern names, also when the pattern matched nothing before. After a failed build, a stylesheet or a source picture of the `images` section starts one too.
+- **What does not.** `.git`, `.fw` and `app.outDir` are never watched. Directories named `dist`, `node_modules` or `vendor` are watched only where a `//go:embed` pattern reaches into them.
 
 ---
 
