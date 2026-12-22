@@ -3,7 +3,6 @@ package perf
 import (
 	"cmp"
 	"encoding/json"
-	"io"
 	"slices"
 	"strings"
 )
@@ -160,20 +159,6 @@ type TraceEvent struct {
 	ID   json.RawMessage `json:"id"`
 	ID2  json.RawMessage `json:"id2"`
 	Args json.RawMessage `json:"args"`
-}
-
-// ReadTrace decodes a trace written by Tracing with the JSON stream format.
-func ReadTrace(r io.Reader) ([]TraceEvent, error) {
-	var doc struct {
-		TraceEvents []TraceEvent `json:"traceEvents"`
-	}
-	if err := json.NewDecoder(r).Decode(&doc); err != nil {
-		return nil, &Error{Code: CodeRecord, Message: "decode the trace", Cause: err}
-	}
-	if len(doc.TraceEvents) == 0 {
-		return nil, &Error{Code: CodeRecord, Message: "the trace holds no events"}
-	}
-	return doc.TraceEvents, nil
 }
 
 type threadKey struct{ pid, tid int }

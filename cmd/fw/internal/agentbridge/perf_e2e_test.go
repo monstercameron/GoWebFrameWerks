@@ -53,6 +53,25 @@ func checkPerformanceTools(t *testing.T, s *session) {
 		}
 	}
 
+	var shift struct {
+		Path string `json:"path"`
+		perf.TraceSummary
+	}
+	s.ok(t, "fw_trace", map[string]any{"actions": []map[string]any{{"type": "click", "selector": "#shift"}}, "durationMs": 1500}, &shift)
+	if shift.LayoutShifts.Count == 0 || shift.LayoutShifts.Score <= 0 {
+		t.Errorf("fw_trace: got layout shifts %+v, want one from the banner inserted after the click", shift.LayoutShifts)
+	}
+
+	var churn struct {
+		Path string `json:"path"`
+		perf.TraceSummary
+	}
+	s.ok(t, "fw_trace", map[string]any{"actions": []map[string]any{{"type": "click", "selector": "#churn"}}, "durationMs": 1500}, &churn)
+	goGC := slices.ContainsFunc(churn.Spans, func(sp perf.SpanStat) bool { return sp.Track == "Go GC" })
+	if churn.GC.Count == 0 && !goGC {
+		t.Errorf("fw_trace: got gc %+v and no Go GC span, want a collection during the churn", churn.GC)
+	}
+
 	var throttled struct {
 		Path string `json:"path"`
 	}
