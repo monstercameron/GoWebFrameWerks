@@ -278,6 +278,10 @@ func (w *world) stepRead(t *testing.T) *tab {
 	if out, err = w.native(t, w.builds.current, "none", "list", "team"); err == nil || !strings.Contains(out, "Unauthenticated") {
 		t.Fatalf("native list without a token: %v %s", err, out)
 	}
+	// A refetch after hydration would have replaced the server's nodes by now.
+	if got := page.eval(`window.__ssr.every(e => e.isConnected)`); got != "true" {
+		t.Fatal("the server-rendered posts were replaced after hydration")
+	}
 	return page
 }
 
