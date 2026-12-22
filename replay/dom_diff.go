@@ -2,6 +2,7 @@ package replay
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
 // Limits for DiffHTML. They bound the work a replay file from someone else can
@@ -234,7 +235,11 @@ func clip(s string) string {
 	if len(s) <= maxDiffValueBytes {
 		return s
 	}
-	return s[:maxDiffValueBytes]
+	end := maxDiffValueBytes
+	for end > maxDiffValueBytes-utf8.UTFMax && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
 }
 
 func itoa(n int) string {
@@ -314,7 +319,7 @@ func parseDOM(html string) (*domNode, error) {
 				continue
 			}
 			if n.tag == "script" || n.tag == "style" {
-				closing := strings.Index(strings.ToLower(html[i:]), "</"+n.tag)
+				closing := indexEndTag(html[i:], n.tag)
 				if closing < 0 {
 					return nil, domParseErr("unterminated " + n.tag + " block")
 				}
@@ -338,6 +343,23 @@ func parseDOM(html string) (*domNode, error) {
 		}
 	}
 	return root, nil
+}
+
+// indexEndTag returns the offset of the first "</tag" in s, ignoring ASCII case,
+// or -1. It compares bytes in place: searching a lower-cased copy would give
+// offsets into a string whose length can differ from s.
+func indexEndTag(s, tag string) int {
+	for off := 0; ; {
+		i := strings.Index(s[off:], "</")
+		if i < 0 {
+			return -1
+		}
+		off += i
+		if hasFoldPrefix(s[off+2:], tag) {
+			return off
+		}
+		off += 2
+	}
 }
 
 func isTagStart(c byte) bool {
