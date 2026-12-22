@@ -304,17 +304,20 @@ func IsBlockedAttr(attrName string) bool {
 // Policy configures allowlist HTML sanitization.
 //
 // Naming an attribute in AllowedAttrs lets it through, and its value is
-// escaped. Two attributes have value rules that apply whenever they are
-// allowed: id values must match [A-Za-z0-9_:-]+ and anything else is dropped,
-// and when classPrefixes is set (ProsePolicy sets it) each class token must
-// start with one of the prefixes. A policy built as a literal has no
-// classPrefixes, so its class values are not restricted.
+// escaped. A policy built as a literal passes every allowed attribute through
+// unchanged, so existing policies keep their behaviour. Only ProsePolicy adds
+// value rules, and Clone and With keep them:
+//   - id values must match [A-Za-z0-9_:-]+, and any other id is dropped.
+//   - class tokens must start with one of classPrefixes, when it is set.
+//     A nil slice leaves class unrestricted. A non-nil, empty slice allows
+//     no class tokens at all.
 type Policy struct {
 	AllowedTags  map[string]bool
 	AllowedAttrs map[string]bool
 
-	// classPrefixes is nil for an unrestricted class attribute. A non-nil,
-	// empty slice allows no class tokens at all.
+	// restrictID applies the id charset rule. Set only by ProsePolicy.
+	restrictID bool
+	// classPrefixes is nil for an unrestricted class attribute.
 	classPrefixes []string
 }
 
@@ -325,6 +328,7 @@ func (p Policy) Clone() Policy {
 	return Policy{
 		AllowedTags:   cloneSet(p.AllowedTags),
 		AllowedAttrs:  cloneSet(p.AllowedAttrs),
+		restrictID:    p.restrictID,
 		classPrefixes: cloneStrings(p.classPrefixes),
 	}
 }
@@ -426,6 +430,7 @@ func ProsePolicy() Policy {
 			"datetime", "cite", "lang", "sizes", "media", "type", "open",
 		},
 	)
+	p.restrictID = true
 	p.classPrefixes = []string{"language-", "lang-", "footnote"}
 	return p
 }
@@ -807,7 +812,7 @@ func writeSanitizedAttrs(out *strings.Builder, s string, policy Policy) {
 					continue
 				}
 				val = safeSrcset
-			case name == "id":
+			case name == "id" && policy.restrictID:
 				// Checked after unescaping, so &#x22; cannot smuggle a quote in.
 				if !isValidID(val) {
 					continue
@@ -829,7 +834,7 @@ func writeSanitizedAttrs(out *strings.Builder, s string, policy Policy) {
 		} else {
 			// A bare id names nothing and a bare restricted class has no
 			// tokens, so neither is written.
-			if name == "id" || (name == "class" && policy.classPrefixes != nil) {
+			if (name == "id" && policy.restrictID) || (name == "class" && policy.classPrefixes != nil) {
 				continue
 			}
 			out.WriteByte(' ')

@@ -157,25 +157,32 @@ func TestDefaultPolicyUnchangedByProsePolicy(t *testing.T) {
 	}
 }
 
-// TestPolicyIDRuleAppliesToLiteralPolicies checks that the id charset is
-// enforced in any policy that allows id, including one written as a literal,
-// and that a literal policy without classPrefixes leaves class unrestricted.
-func TestPolicyIDRuleAppliesToLiteralPolicies(t *testing.T) {
-	pol := Policy{
+// TestPolicyIDRuleOnlyForProsePolicy checks that the id charset rule is opt-in:
+// a literal policy that allows id passes it through unchanged, as before,
+// while ProsePolicy, and copies made from it, enforce the rule.
+func TestPolicyIDRuleOnlyForProsePolicy(t *testing.T) {
+	literal := Policy{
 		AllowedTags:  map[string]bool{"p": true},
 		AllowedAttrs: map[string]bool{"id": true, "class": true},
 	}
+	prose := ProsePolicy()
 	cases := []struct {
 		name string
+		pol  Policy
 		raw  string
 		want string
 	}{
-		{name: "bad id dropped", raw: `<p id="a b" class="x">y</p>`, want: `<p class="x">y</p>`},
-		{name: "good id kept", raw: `<p id="ok-1">y</p>`, want: `<p id="ok-1">y</p>`},
+		{name: "literal keeps a dotted id", pol: literal, raw: `<p id="a.b" class="x">y</p>`, want: `<p id="a.b" class="x">y</p>`},
+		{name: "literal keeps a spaced id", pol: literal, raw: `<p id="a b">y</p>`, want: `<p id="a b">y</p>`},
+		{name: "literal keeps a bare id", pol: literal, raw: `<p id>y</p>`, want: `<p id>y</p>`},
+		{name: "prose drops a dotted id", pol: prose, raw: `<p id="a.b">y</p>`, want: `<p>y</p>`},
+		{name: "clone of prose keeps the id rule", pol: prose.Clone(), raw: `<p id="a.b">y</p>`, want: `<p>y</p>`},
+		{name: "With on prose keeps the id rule", pol: prose.With([]string{"em"}, nil), raw: `<p id="a.b">y</p>`, want: `<p>y</p>`},
+		{name: "With on literal does not add the rule", pol: literal.With(nil, []string{"title"}), raw: `<p id="a.b">y</p>`, want: `<p id="a.b">y</p>`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := HTML(tc.raw, pol).String(); got != tc.want {
+			if got := HTML(tc.raw, tc.pol).String(); got != tc.want {
 				t.Fatalf("HTML(%q) = %q, want %q", tc.raw, got, tc.want)
 			}
 		})
