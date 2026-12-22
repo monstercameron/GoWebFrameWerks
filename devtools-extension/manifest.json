@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "GoWebFrameWerks DevTools",
+  "short_name": "GoWebFrameWerks",
+  "version": "0.1.0",
+  "description": "Components, signals, causality, breaks and probes for GoWebFrameWerks dev builds, with Recorder export to .fwreplay.json.",
+  "minimum_chrome_version": "129",
+  "devtools_page": "devtools.html",
+  "permissions": [],
+  "host_permissions": [],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+  },
+  "icons": {
+    "128": "icons/icon128.png"
+  }
+}

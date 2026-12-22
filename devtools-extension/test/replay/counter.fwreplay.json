@@ -1,0 +1,24 @@
+{
+  "formatVersion": 1,
+  "initialURL": "/",
+  "steps": [
+    {
+      "seq": 1,
+      "offsetMs": 0,
+      "kind": "navigate",
+      "target": "/"
+    },
+    {
+      "seq": 2,
+      "offsetMs": 0,
+      "kind": "click",
+      "selector": "#inc"
+    },
+    {
+      "seq": 3,
+      "offsetMs": 0,
+      "kind": "click",
+      "selector": "#inc"
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+name: DevTools extension
+
+# Builds, tests and packs the Chrome DevTools extension in devtools-extension/. The job
+# publishes nothing and needs no secrets: the store package is uploaded as a workflow
+# artifact, and a person uploads it to the Chrome Web Store with the owner's account.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  extension:
+    name: Build, test and pack the DevTools extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Unit tests (node:test, no dependencies)
+        working-directory: devtools-extension
+        run: npm test
+
+      - name: Static checks (manifest, CSP, no code-from-string or raw-HTML sinks, no remote code)
+        working-directory: devtools-extension
+        run: npm run check
+
+      - name: Build the fwdev fixture for js/wasm
+        run: |
+          set -euo pipefail
+          GOOS=js GOARCH=wasm go vet ./devtools-extension/test/fixture
+          GOOS=js GOARCH=wasm go build -tags fwdev -o "$RUNNER_TEMP/fixture.wasm" ./devtools-extension/test/fixture
+
+      - name: Build fw and replay the Recorder export with fw replay run
+        working-directory: devtools-extension
+        run: node --test test/e2e/replay-run.e2e.test.mjs
+
+      - name: Real-Chrome panel test (unpacked extension, mocked chrome.devtools only)
+        working-directory: devtools-extension
+        env:
+          FW_CHROME: /usr/bin/google-chrome
+          FW_DEVTOOLS_E2E_REQUIRED: "1"
+        run: node --test test/e2e/panel.e2e.test.mjs
+
+      - name: Pack the store package and check its contents
+        working-directory: devtools-extension
+        run: |
+          set -euo pipefail
+          npm run pack -- "$RUNNER_TEMP/gowebframewerks-devtools.zip"
+          python3 - "$RUNNER_TEMP/gowebframewerks-devtools.zip" <<'PY'
+          import sys, zipfile, json
+          z = zipfile.ZipFile(sys.argv[1])
+          assert z.testzip() is None, "corrupt zip"
+          names = set(z.namelist())
+          assert "manifest.json" in names, "manifest.json must be at the zip root"
+          forbidden = [n for n in names if n.startswith(("test/", "scripts/")) or n.endswith((".mjs", "package.json"))]
+          assert not forbidden, "test or script files in the store package: %r" % forbidden
+          m = json.loads(z.read("manifest.json"))
+          assert m["manifest_version"] == 3 and m["permissions"] == [], "manifest must be MV3 with no permissions"
+          print("store package:", sorted(names))
+          PY
+
+      - name: Upload the store package (not published)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gowebframewerks-devtools-extension
+          path: ${{ runner.temp }}/gowebframewerks-devtools.zip
+          if-no-files-found: error
+          retention-days: 14
