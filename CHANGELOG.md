@@ -114,6 +114,7 @@ Smaller pages and safer responses by default (gzip, SSR security headers, ETags 
 
 ### Changed
 
+- The feed from `fw new` keeps its server-rendered posts at hydration (#97).
 - A keyed RPC query (`rx.WithKey`) puts its server-rendered value in the page's boot data without a codec option. The client reuses it at hydration and does not fetch again. The page then carries the whole query result, so return only what the visitor may see (#97).
 - A streamed SSR frame carries its CSS and resource data before its template and ends with an empty comment (no issue).
 - The default inline CSS merges adjacent rules of one `@layer`, which keeps the cascade order and shrinks the page (#169).

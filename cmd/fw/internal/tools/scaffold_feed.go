@@ -97,7 +97,9 @@ import (
 )
 
 func feedPage(ctx context.Context, _ *router.Context) h.Node {
-	feed := shared.List.Resource(ctx, func(*rx.Track) struct{} { return struct{}{} })
+	// The key puts the server-rendered posts in the page's boot data, so the
+	// browser keeps the server's list and does not fetch it again.
+	feed := shared.List.Resource(ctx, func(*rx.Track) struct{} { return struct{}{} }, rx.WithKey[[]shared.Post]("feed.posts"))
 	publish := shared.Publish.Bind(ctx)
 	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
 		if _, ok := publish.Data(t); ok {

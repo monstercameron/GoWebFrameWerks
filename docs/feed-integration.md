@@ -102,9 +102,6 @@ passed a codec option, so the server's nodes were replaced after a refetch.
 - **GitHub runs.** The `feed` and `feed-exit` jobs of the `Downstream
   Compatibility` workflow have not run on GitHub. No compatibility claim is made
   until they pass.
-- **Generated template hydration.** The template passes no resource key, so it
-  refetches after hydration and replaces the server's nodes. Its browser
-  scenario checks the nodes right after readiness, which is too early to see this.
 - **Generated template state.** It stays in process memory and has no event, job
   or delegated caller. The proof app's overlay is not part of the template.
 - **Production ingress (#94).** Extended CONNECT was run through the test's own

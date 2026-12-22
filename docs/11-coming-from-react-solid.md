@@ -280,6 +280,7 @@ import (
 	"context"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -293,7 +294,8 @@ func ProfileCard(ctx context.Context, fetchProfile func(context.Context, string)
 		ctx,
 		userID.Get,
 		fetchProfile,
-		rx.WithKey[Profile]("active-profile"), // hydrates automatically via __fw_boot on SSR
+		rx.WithKey[Profile]("active-profile"),  // reused at hydration from __fw_boot
+		rx.WithCodec[Profile](rpc.JSONCodec()), // how the value is stored there
 	)
 
 	return h.ErrorBoundary(
@@ -317,7 +319,7 @@ func ProfileCard(ctx context.Context, fetchProfile func(context.Context, string)
 }
 ```
 
-When rendered under `app.SSRStream`, `h.Suspense` + `h.Await` automatically streams the resolved HTML chunk over the open HTTP response as soon as `fetchProfile` completes, and `rx.WithKey` embeds the result in `__fw_boot` so the client skips re-fetching on hydration.
+When rendered under `app.SSRStream`, `h.Suspense` + `h.Await` automatically streams the resolved HTML chunk over the open HTTP response as soon as `fetchProfile` completes, and `rx.WithKey` with a codec embeds the result in `__fw_boot` so the client skips re-fetching on hydration.
 
 ---
 

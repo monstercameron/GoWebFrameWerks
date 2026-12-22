@@ -42,7 +42,10 @@ type resourceOptionFn[T any] func(*resourceConfig[T])
 
 func (f resourceOptionFn[T]) resourceOption(c *resourceConfig[T]) { f(c) }
 
-// WithKey sets the SSR hydration boot key for a Resource.
+// WithKey names a Resource in the page's boot data, so a value rendered on the
+// server is reused at hydration and not fetched again. The value is written and
+// read with the Resource's codec: pass WithCodec or WithTypedCodec too. An rpc
+// query's Resource supplies its own codec. Without one the key has no effect.
 func WithKey[T any](key string) ResourceOption[T] {
 	return resourceOptionFn[T](func(c *resourceConfig[T]) { c.key = key })
 }

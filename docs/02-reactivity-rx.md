@@ -270,6 +270,7 @@ package example
 import (
 	"context"
 
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -285,6 +286,7 @@ func loadUser(ctx context.Context, userID *rx.Signal[string], fetch func(context
 		fetch,
 		rx.WithKeepPrevious[User](),
 		rx.WithKey[User]("active-user"),
+		rx.WithCodec[User](rpc.JSONCodec()), // WithKey needs a codec to reuse the server's value
 	)
 }
 ```
