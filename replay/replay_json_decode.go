@@ -234,8 +234,10 @@ func unescapeJSONString(raw string) (string, error) {
 				return "", replayErr("replay: invalid \\u escape in JSON string")
 			}
 			i += 5
-			if utf16.IsSurrogate(r1) && i+6 <= len(raw) && raw[i] == '\\' && raw[i+1] == 'u' {
-				if r2, ok2 := parseHex4(raw[i+2:]); ok2 {
+			// Only a high surrogate followed by a low one forms a pair. Any other
+			// \u escape after a lone high surrogate must stay in the input.
+			if r1 >= 0xD800 && r1 <= 0xDBFF && i+6 <= len(raw) && raw[i] == '\\' && raw[i+1] == 'u' {
+				if r2, ok2 := parseHex4(raw[i+2:]); ok2 && r2 >= 0xDC00 && r2 <= 0xDFFF {
 					b.WriteRune(utf16.DecodeRune(r1, r2))
 					i += 6
 					continue
