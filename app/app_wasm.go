@@ -436,6 +436,14 @@ func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
 		hm.appendJSONLD(d.Value)
 	case "canonical":
 		hm.applyCanonical(d.Value)
+	case "metaMedia":
+		name, media := decodeHeadKeyPair(d.Key)
+		if name == "" {
+			return
+		}
+		hm.upsertMetaMedia(name, media, d.Value)
+	case "link":
+		hm.applyLink(d.Key, d.Value)
 	}
 }
 

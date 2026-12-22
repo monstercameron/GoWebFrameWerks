@@ -4,9 +4,11 @@ package app
 
 import (
 	"context"
+	"strings"
 	"syscall/js"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 )
 
@@ -174,5 +176,78 @@ func TestPreloadChangeReplacesConnectedLink(t *testing.T) {
 	}
 	if d.insertedVals[len(d.insertedVals)-1]["crossorigin"] != "anonymous" {
 		t.Fatal("replacement was connected without its crossorigin")
+	}
+}
+
+// TestHeadLinkHydrationDoesNotDuplicate covers server-rendered link and meta
+// tags. Hydration does not reset the head, so applying the same directives
+// must reuse the server nodes, and a changed value must update them in place.
+func TestHeadLinkHydrationDoesNotDuplicate(t *testing.T) {
+	dirs := []view.HeadDirective{
+		head.Link("icon", "/favicon.svg", head.WithLinkType("image/svg+xml"), head.WithLinkSizes("any")).(view.HeadDirective),
+		head.Link("manifest", "/site.webmanifest").(view.HeadDirective),
+		head.Link("alternate", "/feed.xml", head.WithLinkType("application/atom+xml"), head.WithLinkTitle("Blog")).(view.HeadDirective),
+		head.MetaMedia("theme-color", "#ffffff", "(prefers-color-scheme: light)").(view.HeadDirective),
+		head.MetaMedia("theme-color", "#000000", "(prefers-color-scheme: dark)").(view.HeadDirective),
+		{Kind: "canonical", Value: "https://example.test/a"},
+		{Kind: "preload", Key: "/fonts/x.woff2", Value: "font\x00anonymous\x00font/woff2\x00"},
+	}
+	ssr := bugfixIssue21SSR(dirs...)
+	if !strings.Contains(ssr, `media="(prefers-color-scheme: dark)"`) {
+		t.Fatalf("SSR markup missing dark theme-color: %s", ssr)
+	}
+
+	d := newHeadLinkDOM(t)
+	d.addSSR(t, ssr)
+	before := len(d.head.kids)
+	hm := newHeadManager(&jsGlobals{doc: d.doc})
+	for _, dir := range dirs {
+		hm.apply(context.Background(), dir)
+	}
+	if n := len(d.head.kids); n != before {
+		t.Fatalf("head children after hydration = %d, want %d (no duplicates)", n, before)
+	}
+	if n := len(d.insertedAttrs); n != 0 {
+		t.Fatalf("hydration inserted %d links, want 0", n)
+	}
+
+	// A changed dark theme-color updates the server node, still one per media.
+	hm.apply(context.Background(), head.MetaMedia("theme-color", "#111111", "(prefers-color-scheme: dark)").(view.HeadDirective))
+	var dark []string
+	for _, m := range d.metaNodes() {
+		if v, _ := m.attr("media"); v == "(prefers-color-scheme: dark)" {
+			c, _ := m.attr("content")
+			dark = append(dark, c)
+		}
+	}
+	if len(dark) != 1 || dark[0] != "#111111" {
+		t.Fatalf("dark theme-color nodes = %v, want [#111111]", dark)
+	}
+
+	hm.reset()
+	if n := len(d.head.kids); n != 0 {
+		t.Fatalf("head children after reset = %d, want 0", n)
+	}
+}
+
+// TestHeadLinkCodecMatchesHead pins the client decoders to the head encoding.
+func TestHeadLinkCodecMatchesHead(t *testing.T) {
+	d, ok := head.Link("apple-touch-icon", "/a.png", head.WithLinkType("image/png"),
+		head.WithLinkTitle("T"), head.WithLinkHreflang("en"), head.WithLinkMedia("(min-width: 1px)"),
+		head.WithLinkSizes("180x180")).(view.HeadDirective)
+	if !ok {
+		t.Fatal("head.Link did not return a view.HeadDirective")
+	}
+	rel, href := decodeHeadKeyPair(d.Key)
+	if rel != "apple-touch-icon" || href != "/a.png" {
+		t.Fatalf("decoded key got (%q,%q), want (apple-touch-icon,/a.png)", rel, href)
+	}
+	f := decodeHeadLinkValue(d.Value)
+	want := [5]string{"image/png", "T", "en", "(min-width: 1px)", "180x180"}
+	if f != want {
+		t.Fatalf("decoded value got %q, want %q", f, want)
+	}
+	if !headLinkRelAllowed(rel) {
+		t.Fatalf("client rejects rel %q that head.Link accepts", rel)
 	}
 }

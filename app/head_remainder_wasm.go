@@ -30,6 +30,34 @@ func decodeHeadPreloadValue(v string) (as, crossOrigin, mimeType, fetchPriority 
 	return as, crossOrigin, mimeType, fetchPriority
 }
 
+// decodeHeadKeyPair splits the Key of a head.Link or head.MetaMedia directive.
+// It mirrors head/link.go, as decodeHeadPreloadValue mirrors head/preload.go.
+func decodeHeadKeyPair(k string) (string, string) {
+	a, b, _ := strings.Cut(k, "\x00")
+	return a, b
+}
+
+// decodeHeadLinkValue splits the Value of a head.Link directive into its type,
+// title, hreflang, media and sizes fields, in that order.
+func decodeHeadLinkValue(v string) [5]string {
+	var out [5]string
+	for i, f := range strings.SplitN(v, "\x00", len(out)) {
+		out[i] = f
+	}
+	return out
+}
+
+// headLinkRelAllowed mirrors the rel allowlist of head.Link. The server side
+// enforces it when it collects a directive, so this check only guards a
+// directive built by hand on the client.
+func headLinkRelAllowed(rel string) bool {
+	switch rel {
+	case "icon", "apple-touch-icon", "manifest", "mask-icon", "me", "author", "license", "alternate":
+		return true
+	}
+	return false
+}
+
 // linkAttr is one attribute of a managed <link>. A slice of them is written in
 // order, and the caller keeps href last.
 type linkAttr struct {
@@ -136,6 +164,53 @@ func (hm *headManager) applyCanonical(href string) {
 		{"rel", "canonical"},
 		{"href", safe},
 	})
+}
+
+// applyLink upserts a managed <link> from a head.Link directive. The rel and
+// href identify it, as they do on the server, and the other attributes are
+// compared with the directive.
+func (hm *headManager) applyLink(key, value string) {
+	rel, href := decodeHeadKeyPair(key)
+	rel = strings.ToLower(strings.TrimSpace(rel))
+	safe, _ := sanitize.URL(href)
+	if !headLinkRelAllowed(rel) || safe == "" {
+		return
+	}
+	f := decodeHeadLinkValue(value)
+	hm.upsertManagedLink(`link[rel="`+escapeAttrSelector(rel)+`"][data-fw-head]`+attrSelector("href", safe), []linkAttr{
+		{"rel", rel},
+		{"type", f[0]},
+		{"title", f[1]},
+		{"hreflang", f[2]},
+		{"media", f[3]},
+		{"sizes", f[4]},
+		{"href", safe},
+	})
+}
+
+// upsertMetaMedia upserts a managed <meta name> keyed by name and media. An
+// empty media selects the plain meta, which must have no media attribute.
+func (hm *headManager) upsertMetaMedia(name, media, content string) {
+	head := hm.js.doc.Get("head")
+	if jsNil(head) {
+		return
+	}
+	sel := `meta[name="` + escapeAttrSelector(name) + `"][data-fw-head]`
+	if media == "" {
+		sel += `:not([media])`
+	} else {
+		sel += attrSelector("media", media)
+	}
+	if el := hm.js.doc.Call("querySelector", sel); !jsNil(el) {
+		el.Call("setAttribute", "content", content)
+		return
+	}
+	el := hm.js.newElement("meta")
+	el.Call("setAttribute", "name", name)
+	el.Call("setAttribute", "data-fw-head", "")
+	setOptionalAttr(el, "media", media)
+	el.Call("setAttribute", "content", content)
+	head.Call("appendChild", el)
 }
 
 // appendJSONLD appends a managed <script type="application/ld+json">. The value
