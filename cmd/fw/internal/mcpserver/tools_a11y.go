@@ -23,6 +23,10 @@ type A11yFinding struct {
 	OwnerID   uint64         `json:"ownerId,omitempty"`
 	Source    string         `json:"source,omitempty"`
 	Details   map[string]any `json:"details,omitempty"`
+	// Via names where the finding came from: page-js (the dev client's scan),
+	// chrome-ax (Chrome's accessibility tree), chrome-audits (Chrome's Audits
+	// issues) or focus-walk (keys sent while walking Tab).
+	Via string `json:"via,omitempty"`
 }
 
 // A11yFocusStop is one element the Tab key reached.
