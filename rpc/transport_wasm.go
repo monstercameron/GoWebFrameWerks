@@ -23,6 +23,12 @@ func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 		err error
 	}
 	ch := make(chan result, 1)
+	// The task is made here, where the request is sent, and runs when the browser settles
+	// the promise. Only the non-blocking send below runs in it: the wait is outside.
+	var task *devhook.Task
+	if devhook.Enabled && devhook.TasksEnabled() {
+		task = devhook.Schedule("rpc", "awaitPromise")
+	}
 
 	var onFulfill, onReject js.Func
 	var releaseOnce sync.Once
@@ -38,10 +44,12 @@ func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 		if len(args) > 0 {
 			v = args[0]
 		}
-		select {
-		case ch <- result{val: v}:
-		default:
-		}
+		task.Run(func() {
+			select {
+			case ch <- result{val: v}:
+			default:
+			}
+		})
 		return nil
 	})
 	onReject = js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -54,10 +62,12 @@ func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 				msg = args[0].Call("toString").String()
 			}
 		}
-		select {
-		case ch <- result{err: errcode.New(errcode.RPCInternal, msg, nil)}:
-		default:
-		}
+		task.Run(func() {
+			select {
+			case ch <- result{err: errcode.New(errcode.RPCInternal, msg, nil)}:
+			default:
+			}
+		})
 		return nil
 	})
 

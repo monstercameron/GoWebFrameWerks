@@ -538,9 +538,14 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 		if e.timer != nil {
 			e.timer.Stop()
 		}
-		e.timer = time.AfterFunc(delay, func() {
+		fire := func() {
 			em.execUserHandler(e, data)
-		})
+		}
+		if devhook.Enabled && devhook.TasksEnabled() {
+			e.timer = devhook.AfterFunc(delay, "event", e.handler.Event, fire)
+		} else {
+			e.timer = time.AfterFunc(delay, fire)
+		}
 		e.mu.Unlock()
 		return
 	}
@@ -578,7 +583,7 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 			if rem < 0 {
 				rem = interval
 			}
-			e.timer = time.AfterFunc(rem, func() {
+			fire := func() {
 				e.mu.Lock()
 				e.throttled = false
 				e.lastRun = time.Now()
@@ -586,7 +591,12 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 				e.pendingData = view.EventData{}
 				e.mu.Unlock()
 				em.execUserHandler(e, trailing)
-			})
+			}
+			if devhook.Enabled && devhook.TasksEnabled() {
+				e.timer = devhook.AfterFunc(rem, "event", e.handler.Event, fire)
+			} else {
+				e.timer = time.AfterFunc(rem, fire)
+			}
 		}
 		e.mu.Unlock()
 		return

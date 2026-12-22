@@ -3,6 +3,8 @@ package rx
 import (
 	"context"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 )
 
 // Not returns a reactive Getter[bool] that negates g.
@@ -391,9 +393,14 @@ func (th *Throttler) onCooldownEnd(gen uint64) {
 	th.trailing = false
 	th.gen++
 	nextGen := th.gen
-	th.timer = time.AfterFunc(th.interval, func() {
+	fire := func() {
 		th.onCooldownEnd(nextGen)
-	})
+	}
+	if devhook.Enabled && devhook.TasksEnabled() {
+		th.timer = devhook.AfterFunc(th.interval, "timer", "throttle", fire)
+	} else {
+		th.timer = time.AfterFunc(th.interval, fire)
+	}
 	fn := th.fn
 	th.mu.Unlock()
 	if fn != nil {
@@ -445,9 +452,14 @@ func (th *Throttler) Trigger() {
 	th.trailing = false
 	th.gen++
 	myGen := th.gen
-	th.timer = time.AfterFunc(th.interval, func() {
+	fire := func() {
 		th.onCooldownEnd(myGen)
-	})
+	}
+	if devhook.Enabled && devhook.TasksEnabled() {
+		th.timer = devhook.AfterFunc(th.interval, "timer", "throttle", fire)
+	} else {
+		th.timer = time.AfterFunc(th.interval, fire)
+	}
 	fn := th.fn
 	th.mu.Unlock()
 	fn()

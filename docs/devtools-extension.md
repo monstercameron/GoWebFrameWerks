@@ -38,16 +38,28 @@ The panel is in the DevTools tab bar. Every view polls the page once a second, a
 
 ## Async stacks
 
-With `-tags fwdev`, an event handler and an `rx.Effect` run inside `console.createTask` tasks, labelled `event:<type>` and `effect`. A task created inside another records the outer task as its async parent, so DevTools shows the chain for work that runs later. For example, a timer scheduled by an effect that a click caused shows, in its async stack, `setTimeout`, then `effect`, then `event:click`.
+With `-tags fwdev`, the framework's scheduled work runs inside `console.createTask` tasks. The task is created where the work is scheduled and runs when it fires, so DevTools shows who scheduled it. These tasks are labelled:
 
-- Without `-tags fwdev` the wrapping is compiled out: the hook is a constant false in an `if`, so production and default wasm builds have the same bytes as before. This was checked against the committed tree with `scripts/ci prodbytes` and `scripts/ci wasm-deps`, and by building `examples/01-counter/client` both ways (the sizes matched exactly).
+- `event:<type>` for an event handler, run at once;
+- `event:<type>` for a debounced or throttled handler, created by the event and run when its timer fires;
+- `effect` for an `rx.Effect`, run at once;
+- `rpc:awaitPromise` for the completion of an RPC `fetch`, created when the request is sent and run when the browser settles it.
+
+A task created inside another records the outer task as its async parent. For example, an effect's timer that a click caused shows, in its async stack, `setTimeout`, then `effect`, then `event:click`. A debounced handler's timer shows `setTimeout`, then `event:click`. An RPC completion shows `setTimeout`, then `rpc:awaitPromise`, then the click that made the request.
+
+- Without `-tags fwdev` the wrapping is compiled out: the hook is a constant false in an `if`, so production and default wasm builds have the same bytes as before. `scripts/ci prodbytes` and `scripts/ci wasm-deps` pass. A probe program that imports `app`, `rpc` and `rx` gives the same production size as the previous commit (3,620,580 bytes) and a default size one byte smaller (3,661,450 against 3,661,451). The bytes are not identical: the edited source moves line numbers, which the binary records, and one blank line added to `rx/timers.go` alone changes 43 bytes at the same size. So byte identity with the previous commit is not met, and the claim that it is should not be relied on.
 - Chrome's `console.createTask` is feature-detected. Where it is missing, the handler runs directly.
 - Setting `window.__FW_ASYNC_STACKS = false` before the app starts turns the wrapping off, so you can compare with and without.
-- Timers and RPC callbacks that the framework schedules itself are **not** wrapped yet. A timer a page script creates inside an effect is covered, because it is created inside the effect's task.
+- Only the non-blocking part of an RPC completion runs in its task: the send to the waiting goroutine. The wait for the response is outside it, so a request that never settles does not block the page. The browser test `a pending RPC does not stop the page` checks this.
+- `rx` timers (`After`, debounce, throttle, `Debouncer`, `Throttler`) and the RPC batch flush timer are wrapped the same way as the event timers. `app/after.go` is native-only (`//go:build !js || !wasm`), so it runs on the server and has no browser async stack.
+- `web/scheduler`, the Resource and Action goroutines in `rx/async.go`, and the RPC upload and subscription paths are **not** wrapped.
+- A timer a page script creates inside an effect is covered, because it is created inside the effect's task.
 
-The browser test `devtools-extension/test/e2e/async-stacks.e2e.test.mjs` proves the chain with the Debugger domain (`Debugger.setAsyncCallStackDepth`) on an exception thrown by a timer. With the hooks turned off, the same test fails at the first assertion. Run that negative check with `FW_ASYNC_HOOKS_OFF=1`, through `gw env` so the variable is not dropped.
+The browser tests `devtools-extension/test/e2e/async-stacks.e2e.test.mjs` prove each chain with the Debugger domain (`Debugger.setAsyncCallStackDepth`) on an exception thrown by a probe timer: the effect, the debounced timer and the RPC completion each list their scheduling task. With the hooks turned off, the three chain tests fail, and the pending-RPC test still passes. Every wait is bounded (20 seconds). Run that negative check with `FW_ASYNC_HOOKS_OFF=1`, through `gw env` so the variable is not dropped.
 
-**Cost (headless Chrome, loaded machine, `devtools-extension/test/bench/async-cost.mjs`).** Per click of a fixture button whose handler and effect run in the tasks, with the probe timer replaced by a no-op. The median of 5 rounds was 1119 µs with the hooks on and 562 µs off. The median of 9 rounds was 1402 µs on and 962 µs off. The rounds overlap widely, so the difference is about 0.4 to 0.6 ms per click, but this machine could not pin it more tightly.
+**Cost (headless Chrome, `devtools-extension/test/bench/async-cost.mjs`).** Measured with DevTools **closed** (headless, no DevTools panel or window open). Per click of a fixture button whose handler and effect run in the tasks, with the probe timer replaced by a no-op. The latest run, after the console lookup was cached, gave a median of 359 µs per click with the hooks on and 290 µs off, over 5 rounds (rounds on: 345 to 402 µs; off: 279 to 329 µs). The rounds overlap, so the difference is roughly 0.05 to 0.07 ms per click on this machine. Earlier runs on a more loaded machine gave 1119 µs on and 562 µs off (5 rounds) and 1402 µs on and 962 µs off (9 rounds), a gap of 0.4 to 0.6 ms. Those figures are older and do not reflect the current code.
+
+With DevTools closed the cost is paid, because `createTask` records a stack for each task, so it is not free. The reduction made here: the console object is looked up once and cached, so each task only reads the page flag and calls `createTask`. Further reduction is not planned: removing the stack capture would remove the feature.
 
 **Custom Performance tracks.** The tracks are emitted by `emitPerfToChrome`, which calls `console.timeStamp` with track arguments and then `performance.measure`. Per span, median of 5 rounds:
 
@@ -107,7 +119,7 @@ What is mocked, stated exactly: the only mock is `window.chrome.devtools` in the
 
 ## Not done
 
-- **Async stacks for framework timers and RPC callbacks.** Only event handlers and effects are wrapped (see Async stacks above).
+- **Async stacks for `web/scheduler`, `rx/async.go` goroutines, and RPC upload and subscription paths.** Only the timers and the RPC completion listed under Async stacks are wrapped.
 - **Go language plugin for Sources (left out on purpose).** It depends on the #145 research (pclntab mapping of Wasm offsets to Go lines). #145 has not landed, so there is no measured precision to build on, and a plugin without it would guess. Chrome still cannot step Go source (#124). It can be added once #145 lands.
 - **Causality per component.** The causal ring is not tagged by owner, so the details match events by component name or read key.
 - **Editor settings from `fw.json`.** The editor template is stored in the panel.

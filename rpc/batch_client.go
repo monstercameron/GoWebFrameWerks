@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
@@ -135,7 +136,11 @@ func (bc *batchCoalescer) enqueue(ctx context.Context, procName string, rawIn []
 			bc.timer = nil
 		}
 	} else if bc.timer == nil {
-		bc.timer = time.AfterFunc(bc.opts.Window, bc.flush)
+		if devhook.Enabled && devhook.TasksEnabled() {
+			bc.timer = devhook.AfterFunc(bc.opts.Window, "rpc", "batch", bc.flush)
+		} else {
+			bc.timer = time.AfterFunc(bc.opts.Window, bc.flush)
+		}
 	}
 	bc.mu.Unlock()
 
