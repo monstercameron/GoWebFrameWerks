@@ -102,6 +102,10 @@ func checkDevLeavesReleaseDistAlone(t *testing.T, write func(t *testing.T, fw, w
 	defer s.call(t, "fw_browser_close", map[string]any{"sessionId": s.sid})
 
 	s.ok(t, "fw_wait_for", map[string]any{"condition": "textPresent", "text": "GoWebFrameWerks", "timeoutMs": 60000}, nil)
+	// The server-rendered heading shows before the page handles clicks. The
+	// template has no DevKey, so wait for the first signal it lists.
+	s.retry(t, "the hydrated page", "fw_signal_list", func() map[string]any { return map[string]any{} },
+		func(r toolReply) bool { return r.OK && strings.Contains(string(r.Data), `"key"`) })
 	s.drive(t, map[string]any{"type": "click", "selector": "main button"})
 	s.ok(t, "fw_wait_for", map[string]any{"condition": "textPresent", "text": "Count: 1", "timeoutMs": 60000}, nil)
 
