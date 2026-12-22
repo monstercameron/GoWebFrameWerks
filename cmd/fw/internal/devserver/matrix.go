@@ -353,7 +353,7 @@ func (h *AgentHub) loadPage(ctx context.Context, mb *ManagedBrowser, target stri
 		return err
 	}
 	if target == "" {
-		if err := mb.page.Call(ctx, "Page.reload", map[string]any{}, nil); err != nil {
+		if err := mb.page.Reload(ctx); err != nil {
 			return err
 		}
 	} else {

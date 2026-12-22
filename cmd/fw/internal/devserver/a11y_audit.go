@@ -186,19 +186,17 @@ func unnamedNodes(ctx context.Context, page *cdp.Session) ([]nodeFault, error) {
 // issues mostly for what the page held when it loaded, so the page scan checks
 // label targets itself.
 func auditIssues(ctx context.Context, page *cdp.Session) (faults []nodeFault, note string, err error) {
-	var target struct {
-		TargetInfo cdp.TargetInfo `json:"targetInfo"`
-	}
-	if err := page.Call(ctx, "Target.getTargetInfo", nil, &target); err != nil {
+	target, err := page.CurrentTarget(ctx)
+	if err != nil {
 		return nil, "", err
 	}
-	audit, err := page.Client().Attach(ctx, target.TargetInfo.TargetID)
+	audit, err := page.Client().Attach(ctx, target.TargetID)
 	if err != nil {
 		return nil, "", err
 	}
 	defer func() {
 		// The session also ends with the browser, so a failed detach leaks nothing.
-		_ = page.Client().Browser().Call(context.WithoutCancel(ctx), "Target.detachFromTarget", map[string]any{"sessionId": audit.ID()}, nil)
+		_ = page.Client().DetachFromTarget(context.WithoutCancel(ctx), audit.ID())
 	}()
 	// Chrome's Audits domain sends form-label issues here. On the Chrome build
 	// probed for #139 it sent no colour-contrast or duplicate-id issue: Enable
@@ -206,7 +204,7 @@ func auditIssues(ctx context.Context, page *cdp.Session) (faults []nodeFault, no
 	// FW-CDP-UNSUPPORTED. Contrast and duplicate IDs therefore stay with the
 	// page scan (fwContrast and the duplicate-id check in a11y_scripts.go), which
 	// is also why a contrast issue from Audits is only accepted, never required.
-	sub := audit.Subscribe("Audits.issueAdded", auditIssueBuffer)
+	sub := audit.Subscribe(cdp.EventAuditIssueAdded, auditIssueBuffer)
 	defer sub.Close()
 	if err := audit.Enable(ctx, "Audits"); err != nil {
 		if cdp.CodeOf(err) == cdp.CodeUnsupported {
