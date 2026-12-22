@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/builder"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/perf"
@@ -179,9 +180,15 @@ func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserv
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		return rep, perfError("stop the CPU profiler", err)
 	}
-	data, sum, err := perf.Convert(profile, moduleNames(h.projectDir), req.TopN, started.UnixNano())
+	names := moduleNames(h.projectDir)
+	locate, warning := perf.WasmLocator(builder.DevOutDir(h.projectDir))
+	names.Locate = locate
+	data, sum, err := perf.Convert(profile, names, req.TopN, started.UnixNano())
 	if err != nil {
 		return rep, err
+	}
+	if warning != "" {
+		sum.Warnings = append(sum.Warnings, warning)
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return rep, perfError("write the profile", err)

@@ -14,6 +14,7 @@ type CallFrame struct {
 	FunctionName string `json:"functionName"`
 	URL          string `json:"url"`
 	LineNumber   int    `json:"lineNumber"`
+	ColumnNumber int    `json:"columnNumber"`
 }
 
 // ProfileNode is one node of the call tree a CPU profile samples.
@@ -35,6 +36,10 @@ type CPUProfile struct {
 // FunctionCost is one function's share of the sampled CPU time.
 type FunctionCost struct {
 	Name string `json:"name"`
+	// File and Line are the Go source position of a WebAssembly function that
+	// the line table mapped: the line where most of its self time was sampled.
+	File string `json:"file,omitempty"`
+	Line int    `json:"line,omitempty"`
 	// SelfMs is time spent in the function itself.
 	SelfMs float64 `json:"selfMs"`
 	// TotalMs also counts the functions it called.
@@ -54,6 +59,17 @@ type ProfileSummary struct {
 	// function that made an interaction slow shows even when it spends the time
 	// in library calls.
 	AppTop []FunctionCost `json:"appTop"`
+	// Warnings says why a part of the answer is missing, such as a WebAssembly
+	// module whose Go line table could not be read. The answer still holds
+	// the names.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// GoLocation is the Go source position of a WebAssembly frame.
+type GoLocation struct {
+	Function string
+	File     string
+	Line     int
 }
 
 // Names turns the names of a WebAssembly name section back into Go names. The Go
@@ -64,6 +80,9 @@ type Names struct {
 	AppModule string
 	// Modules are other module paths whose names should be restored.
 	Modules []string
+	// Locate maps a WebAssembly frame to its Go source position. It reports
+	// false when the frame cannot be mapped, and the frame keeps its name.
+	Locate func(CallFrame) (GoLocation, bool)
 }
 
 // sanitize applies the Go linker's replacement to a module path.
@@ -144,6 +163,9 @@ type stack struct {
 type function struct {
 	name, system, url string
 	line              int
+	// goSource reports that the function's name, file and line come from the
+	// Go line table, not from the browser.
+	goSource bool
 }
 
 // Convert turns a CDP CPU profile into a gzipped pprof protobuf and its
@@ -176,6 +198,11 @@ func Convert(p CPUProfile, names Names, topN int, startUnixNanos int64) ([]byte,
 		// WebAssembly frames carry a byte offset, not a source line.
 		if strings.HasPrefix(f.URL, "wasm:") || strings.HasSuffix(f.URL, ".wasm") {
 			key.line = 0
+			if names.Locate != nil {
+				if loc, ok := names.Locate(f); ok {
+					key = function{name: loc.Function, system: name, url: loc.File, line: loc.Line, goSource: true}
+				}
+			}
 		}
 		i, ok := index[key]
 		if !ok {
@@ -224,24 +251,56 @@ func Convert(p CPUProfile, names Names, topN int, startUnixNanos int64) ([]byte,
 		s.nanos += nanos
 	}
 
-	self := make([]int64, len(funcs))
-	total := make([]int64, len(funcs))
-	seen := make([]int, len(funcs))
+	// A Go-mapped function can appear at several lines, so the summary groups
+	// those entries by name and file. Each other function is its own group.
+	groupOf := make([]int, len(funcs))
+	groupKey := map[string]int{}
+	var reps []int // reps[g] is the first function of group g
+	for i, f := range funcs {
+		if !f.goSource {
+			groupOf[i] = len(reps)
+			reps = append(reps, i)
+			continue
+		}
+		key := f.name + "\x00" + f.url
+		g, ok := groupKey[key]
+		if !ok {
+			g = len(reps)
+			groupKey[key] = g
+			reps = append(reps, i)
+		}
+		groupOf[i] = g
+	}
+	self := make([]int64, len(reps))
+	total := make([]int64, len(reps))
+	seen := make([]int, len(reps))
+	selfByFunc := make([]int64, len(funcs))
 	for i, id := range order {
 		s := stacks[id]
-		self[s.frames[0]] += s.nanos
+		selfByFunc[s.frames[0]] += s.nanos
+		self[groupOf[s.frames[0]]] += s.nanos
 		for _, f := range s.frames {
-			if seen[f] != i+1 { // count a recursive function once per stack
-				seen[f] = i + 1
-				total[f] += s.nanos
+			if g := groupOf[f]; seen[g] != i+1 { // count a recursive function once per stack
+				seen[g] = i + 1
+				total[g] += s.nanos
 			}
 		}
 	}
-	costs := make([]FunctionCost, len(funcs))
-	for i, f := range funcs {
-		costs[i] = FunctionCost{Name: f.name, SelfMs: round3(float64(self[i]) / 1e6), TotalMs: round3(float64(total[i]) / 1e6)}
+	costs := make([]FunctionCost, len(reps))
+	for g, r := range reps {
+		f := funcs[r]
+		costs[g] = FunctionCost{Name: f.name, SelfMs: round3(float64(self[g]) / 1e6), TotalMs: round3(float64(total[g]) / 1e6)}
+		if f.goSource {
+			best := -1
+			for i := range funcs {
+				if groupOf[i] == g && (best < 0 || selfByFunc[i] > selfByFunc[best]) {
+					best = i
+				}
+			}
+			costs[g].File, costs[g].Line = funcs[r].url, funcs[best].line
+		}
 		if busy > 0 {
-			costs[i].SelfPct = round3(float64(self[i]) * 100 / float64(busy))
+			costs[g].SelfPct = round3(float64(self[g]) * 100 / float64(busy))
 		}
 	}
 	sum := ProfileSummary{
