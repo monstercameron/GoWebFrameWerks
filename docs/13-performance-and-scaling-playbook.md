@@ -402,8 +402,10 @@ kinds) links every entry into the Wasm binary, even when an app uses one of
 them. Prefer exported variables or explicit constructors that the app calls:
 
 ```go
+type Glyph struct{ Name, Path string }
+
 // Linked only when the app refers to it.
-var Arrow = glyph.New("arrow", arrowPath)
+var Arrow = Glyph{Name: "arrow", Path: "M4 12h16m-6-6 6 6-6 6"}
 
 // Instead of: func init() { registry["arrow"] = ... }
 ```
