@@ -134,8 +134,11 @@ var iframeOwnedAttrs = map[string]bool{
 // FW-IFRAME-INVALID for the rest), and a production build renders nothing.
 //
 // Items after opts are applied to the frame like any element's items, so
-// h.ID, h.TestID, h.On("load", ...) and h.Ref all work, in SSR, client mount and
-// hydration alike.
+// h.ID, h.TestID, h.On("load", ...) and h.Ref all work in SSR, client mount and
+// hydration alike. A server-rendered frame that loads before Wasm boots fires
+// its load event before hydration attaches the handler, and the handler never
+// sees it. Frames that wait for the user to scroll to them, or that the client
+// mounts later, do deliver load.
 //
 // Sandbox has no default allow-list. A frame that needs scripts usually lists
 // allow-scripts; combining allow-scripts with allow-same-origin lets the
