@@ -26,6 +26,7 @@ import (
 
 func CounterView(ctx context.Context) h.Node {
 	// .DevKey registers this signal in __FW_DEVTOOLS__.signals() under -tags fwdev.
+	// Without a DevKey, the signal is still listed, under its file:line.
 	count := rx.New(0).DevKey("counter.value")
 	return h.Main(
 		h.P(h.T("Count: "), h.Span(h.TextInt(count.Get))),
@@ -93,8 +94,8 @@ Run these helpers directly in the Chrome DevTools Console while running `fw dev`
 | `__FW_DEVTOOLS__.inspect($0)` | Inspects the DOM element currently selected in Chrome's **Elements** panel (`$0`), showing its owning `*rx.Owner` ID, parent ID, binding count, and registered signals. |
 | `__FW_DEVTOOLS__.memory()` | Returns a live Go runtime + Wasm linear memory snapshot (`heapAllocBytes`, `heapSysBytes`, `heapObjects`, `wasmLinearBytes`, `numGC`, `lastGCPauseUs`, `goroutines`). |
 | `__FW_DEVTOOLS__.traceUpdates(true)` | Flashes a visual highlight overlay on every DOM node mutated by a reactive binding (pass `false` to disable). |
-| `__FW_DEVTOOLS__.signals()` | Lists every signal tagged with `.DevKey("...")`, sorted deterministically by key with type tag and current value. |
-| `__FW_DEVTOOLS__.setSignal("counter.value", 42)` | Mutates a dev-keyed signal live from the Console to test edge states immediately. |
+| `__FW_DEVTOOLS__.signals()` | Lists every signal of a `-tags fwdev` build, sorted by key with type tag and current value. A signal with `.DevKey("...")` is listed under that name. A signal without one is listed under its creation site, such as `ui/app.go:16`, with `auto: true`; a DevKey replaces the automatic name. |
+| `__FW_DEVTOOLS__.setSignal("counter.value", 42)` | Mutates a signal live from the Console, by DevKey or by automatic name, to test edge states immediately. Dev builds only. |
 | `__FW_DEVTOOLS__.causalTrace()` | Prints the recent reactive causal transaction ring buffer (which signal write triggered which memo/effect). |
 | `__FW_DEVTOOLS__.perfTrace()` | Returns recorded `PerfSpan` entries from the ring buffer (clear with `__FW_DEVTOOLS__.resetPerfTrace()`). |
 | `__FW_DEVTOOLS__.highlight($0)` | Briefly outlines a DOM element in the viewport. |

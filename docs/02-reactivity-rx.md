@@ -48,7 +48,8 @@ func signalBasics(ctx context.Context) {
 	count.Set(current + 1)
 	count.Update(func(n int) int { return n * 2 })
 
-	// Optional label for -tags fwdev devtools inspection:
+	// Optional name for -tags fwdev devtools inspection. Without it, the dev
+	// build lists the signal under its creation site, file.go:line.
 	count.DevKey("counter.value")
 	_ = ctx
 }

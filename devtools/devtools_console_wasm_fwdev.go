@@ -46,6 +46,7 @@ func (s *wasmSession) installConsoleAPI() {
 			item.Set("__fwType", "fw.signal")
 			item.Set("key", sig.Key)
 			item.Set("typeTag", sig.TypeTag)
+			item.Set("auto", sig.Auto)
 			item.Set("value", goValToJS(global, sig.Value))
 			arr.Call("push", item)
 		}

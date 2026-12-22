@@ -465,9 +465,9 @@ type appState struct {
 
 func newAppState(ctx context.Context) *appState {
 	items := rx.NewKeyedListEqual[string, {{ENTITY}}](nil, func(v {{ENTITY}}) string { return v.ID }, Equal{{ENTITY}})
-	search := rx.New("")
-	filter := rx.New("all")
-	sortBy := rx.New("priority")
+	search := rx.New("").DevKey("search")
+	filter := rx.New("all").DevKey("filter")
+	sortBy := rx.New("priority").DevKey("sortBy")
 	selectedID := rx.New("")
 	draftStore := rx.NewStore({{ENTITY}}{Priority: 3})
 

@@ -411,11 +411,15 @@ type Signal[T any] struct {
 // Slices, maps, funcs and structs that contain them are not comparable; use
 // NewEqual with an explicit equality predicate for those types.
 func New[T comparable](initial T) *Signal[T] {
-	return &Signal[T]{
+	s := &Signal[T]{
 		val:       initial,
 		eq:        func(a, b T) bool { return a == b },
 		builtinEq: true,
 	}
+	if devhook.Enabled {
+		s.registerAutoName(2)
+	}
+	return s
 }
 
 // NewEqual creates a new Signal with a custom equality predicate.
@@ -423,15 +427,21 @@ func NewEqual[T any](initial T, eq func(a, b T) bool) *Signal[T] {
 	if eq == nil {
 		eq = func(_, _ T) bool { return false }
 	}
-	return &Signal[T]{
+	s := &Signal[T]{
 		val: initial,
 		eq:  eq,
 	}
+	if devhook.Enabled {
+		s.registerAutoName(2)
+	}
+	return s
 }
 
 // DevKey registers this Signal under key in internal/devhook when -tags fwdev is enabled.
 func (s *Signal[T]) DevKey(key string) *Signal[T] {
 	if devhook.Enabled && key != "" {
+		// An explicit DevKey replaces the automatic source-location name.
+		devhook.UnregisterAutoSignal(s.devKey)
 		s.devKey = key
 		devhook.RegisterSignal(
 			key,

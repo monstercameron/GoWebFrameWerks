@@ -15,6 +15,8 @@ type SignalEntry struct {
 	TypeTag string
 	Get     func() any
 	Set     func(any) bool
+	// Auto marks an entry named from its source location, not a DevKey.
+	Auto bool
 }
 
 // PerfSpan records a performance span or instantaneous marker.

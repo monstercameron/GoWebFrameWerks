@@ -220,7 +220,7 @@ import (
 )
 
 func HomePage(_ context.Context, _ *router.Context) h.Node {
-	count := rx.New(0)
+	count := rx.New(0).DevKey("count")
 	return h.Main(
 		h.H1(h.T("GoWebFrameWerks")),
 		h.P(h.Text(func(t *rx.Track) string {

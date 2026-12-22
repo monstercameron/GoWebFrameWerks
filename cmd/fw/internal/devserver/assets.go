@@ -543,6 +543,7 @@ const clientCoreJS = `(() => {
       out.push({
         key: typeof s.key === "string" ? s.key : "",
         typeTag: typeof s.typeTag === "string" ? s.typeTag : "",
+        auto: s.auto === true,
         value: s.value
       });
     }

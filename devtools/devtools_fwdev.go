@@ -23,6 +23,8 @@ type SignalSnapshot struct {
 	Key     string `json:"key"`
 	TypeTag string `json:"typeTag,omitempty"`
 	Value   any    `json:"value"`
+	// Auto is true when the name is the signal's source location, not a DevKey.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // CausalEvent records one step in a reactive transaction chain.
@@ -182,6 +184,7 @@ func Signals() []SignalSnapshot {
 			Key:     e.Key,
 			TypeTag: e.TypeTag,
 			Value:   val,
+			Auto:    e.Auto,
 		})
 	}
 	slices.SortFunc(out, func(a, b SignalSnapshot) int {

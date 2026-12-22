@@ -125,3 +125,34 @@ func RestoreSignalsJSON(raw []byte) int {
 	}
 	return restored
 }
+
+// RegisterAutoSignal registers a signal that has no DevKey under key, its
+// source-location name. It keeps one entry per creation site: a newer signal
+// from the same site replaces the older one, so the registry is bounded by the
+// code, not by how often a component renders. An explicit entry under key is
+// never replaced.
+func RegisterAutoSignal(key string, get func() any, set func(any) bool, typeTag string) {
+	if key == "" {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if cur, ok := signals[key]; ok && !cur.Auto {
+		return
+	}
+	signals[key] = SignalEntry{Key: key, TypeTag: typeTag, Get: get, Set: set, Auto: true}
+}
+
+// UnregisterAutoSignal removes key only when it holds an automatic entry, so a
+// signal that receives an explicit DevKey can drop its source-location name
+// without touching a DevKey registered under the same text.
+func UnregisterAutoSignal(key string) {
+	if key == "" {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if cur, ok := signals[key]; ok && cur.Auto {
+		delete(signals, key)
+	}
+}

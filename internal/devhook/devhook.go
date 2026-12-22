@@ -23,6 +23,8 @@ type SignalEntry struct {
 	TypeTag string
 	Get     func() any
 	Set     func(any) bool
+	// Auto marks an entry named from its source location, not a DevKey (no-op when !fwdev).
+	Auto bool
 }
 
 // PerfSpan records a performance span or instantaneous marker (no-op when !fwdev).
@@ -83,6 +85,12 @@ type ScaleProfile struct {
 
 // RegisterSignal is a no-op without the fwdev tag.
 func RegisterSignal(key string, get func() any, set func(any) bool, typeTag string) {}
+
+// RegisterAutoSignal is a no-op without the fwdev tag.
+func RegisterAutoSignal(key string, get func() any, set func(any) bool, typeTag string) {}
+
+// UnregisterAutoSignal is a no-op without the fwdev tag.
+func UnregisterAutoSignal(key string) {}
 
 // UnregisterSignal is a no-op without the fwdev tag.
 func UnregisterSignal(key string) {}

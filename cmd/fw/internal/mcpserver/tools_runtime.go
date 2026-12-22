@@ -270,6 +270,6 @@ func (s *Server) forwardRuntimeTool(ctx context.Context, name string, args map[s
 	return *rpcResp.Result, nil
 }
 
-// signalListEmptyHint explains an empty fw_signal_list. It says what the list
-// holds, so it stays true when signals get names without a DevKey.
-const signalListEmptyHint = "fw_signal_list lists only keyed and registered signals (those with a DevKey). Unkeyed signals, such as a module-level rx.New(\"\") section tracker or router state, are not listed."
+// signalListEmptyHint explains an empty fw_signal_list. A dev build names every
+// signal, so an empty list means a release build or a page with no signals.
+const signalListEmptyHint = "fw_signal_list lists the signals of a dev build (-tags fwdev). Each signal without a DevKey is named from its source location (auto: true, for example ui/app.go:16); add DevKey to choose a name. Signals of a release build are not listed, so an empty list means a release build or a page with no signals."
