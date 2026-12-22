@@ -196,7 +196,8 @@ Where this is imprecise:
 - A loop on one line has no other line to reach. Stepping costs one browser round
   trip for each instruction (about 600 a second in the run that recorded this
   page), so the steps give up after 10 s, or 20000 instructions, and say so in
-  `stepStopped`.
+  `stepStopped`. A click in `actions` waits for its handler, so a run that
+  steps for long can report that click as failed even though it ran.
 - If the goroutine switches during a step, Go unwinds the Wasm stack and the next
   stop can be in a caller. This was not tested.
 

@@ -49,7 +49,10 @@ func checkWasmSteps(t *testing.T, s *session) {
 		var rep report
 		raw := s.ok(t, "fw_wasm_debug", args, &rep)
 		t.Logf("fw_wasm_debug %v: steps=%+v stopped=%q memory=%+v warnings=%v", extra, rep.Steps, rep.StepStopped, rep.Memory, rep.Warnings)
-		if !rep.Paused || !rep.Resumed || rep.Drive == nil || !rep.Drive.Passed {
+		// The click of a run that steps to the bound is held for all of it, which
+		// can outlast the click's own wait, so only the others require it to pass.
+		_, bounded := extra["file"]
+		if !rep.Paused || !rep.Resumed || rep.Drive == nil || (!bounded && !rep.Drive.Passed) {
 			t.Fatalf("fw_wasm_debug %v: got %.1500s, want a pause that resumed and a finished click", extra, raw)
 		}
 		return rep
@@ -80,6 +83,8 @@ func checkWasmSteps(t *testing.T, s *session) {
 	if loop.StepStopped == "" {
 		t.Errorf("stepping in a one-line loop: got %+v, want it to say why it stopped", loop.Steps)
 	}
+	// The page is running again: its own handlers answer a click.
+	s.drive(t, map[string]any{"type": "click", "selector": "#step"})
 
 	mem := debug(map[string]any{"memory": map[string]any{"addr": 4096, "len": 32}})
 	if mem.Memory == nil || mem.Memory.Len != 32 || len(mem.Memory.Hex) != 64 {
