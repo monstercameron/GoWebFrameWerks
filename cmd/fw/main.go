@@ -1270,6 +1270,11 @@ func parseSizeFlags(args []string) (tools.SizeOptions, string) {
 			opts.WasmPath = args[i]
 		case strings.HasPrefix(a, "--wasm="):
 			opts.WasmPath = strings.TrimPrefix(a, "--wasm=")
+		case a == "--page" && i+1 < len(args):
+			i++
+			opts.Page = args[i]
+		case strings.HasPrefix(a, "--page="):
+			opts.Page = strings.TrimPrefix(a, "--page=")
 		case a == "--routes-dir" && i+1 < len(args):
 			i++
 			opts.RoutesDir = args[i]
@@ -1725,7 +1730,7 @@ Commands:
   fix                 Run automated AST codemods (--dry-run | --write)
   workbench           Start isolated component story workbench (--addr :3030 | --list)
   doclint             Run 5-pillar documentation linter
-  size                Analyze Wasm size, heavy imports, and per-route budgets (--wasm <path> --route-budget <route>=<bytes>)
+  size                Analyze Wasm size, heavy imports, per-route budgets, and CSS by source (--wasm <path> --page <dist dir, html file or URL> --route-budget <route>=<bytes>)
   symbolicate         Symbolicate a Wasm stack trace (--wasm <path> --stack <trace|file>)
   buildreport         Analyze compiler actiongraph timings
   reprobuild          Verify reproducible SHA-256 Wasm builds

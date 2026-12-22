@@ -18,6 +18,9 @@ type SizeOptions struct {
 	WasmPath     string
 	RoutesDir    string
 	RouteBudgets map[string]int64
+	// Page is the page whose CSS is split by source: a dist directory, an HTML
+	// file, or the URL of a running app. Empty means no CSS is measured.
+	Page string
 }
 
 // RouteSizeReport records raw/brotli byte measurements and budget status for a lazy-split route Wasm binary.
@@ -52,8 +55,11 @@ type SizeReport struct {
 	// Wasm has none, so its rows are only the data and other rows.
 	NamesPresent bool `json:"namesPresent"`
 	// Notes explain what the breakdown could not attribute.
-	Notes       []string          `json:"notes,omitempty"`
-	Routes      []RouteSizeReport `json:"routes,omitempty"`
+	Notes  []string          `json:"notes,omitempty"`
+	Routes []RouteSizeReport `json:"routes,omitempty"`
+	// CSS is the served CSS split by source (tokens, widgets, app globals,
+	// other). It is set when a page is given, and otherwise says what to pass.
+	CSS         *CSSSourceReport  `json:"css,omitempty"`
 	Diagnostics []diag.Diagnostic `json:"diagnostics,omitempty"`
 	Warnings    []string          `json:"warnings,omitempty"`
 }
@@ -171,6 +177,13 @@ func AnalyzeSizeWithOptions(ctx context.Context, projectDir string, cfg config.C
 	if err := analyzeRouteBudgets(projectDir, cfg, opts, &rep); err != nil {
 		return rep, err
 	}
+	page := opts.Page
+	if page != "" && !strings.HasPrefix(page, "http://") && !strings.HasPrefix(page, "https://") && !filepath.IsAbs(page) && projectDir != "" {
+		page = filepath.Join(projectDir, page)
+	}
+	css := MeasureCSSPage(ctx, page)
+	css.Page = opts.Page
+	rep.CSS = &css
 	return rep, nil
 }
 

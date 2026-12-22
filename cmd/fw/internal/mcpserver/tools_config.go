@@ -451,9 +451,10 @@ func (s *Server) registerConfigAndBuildTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_size_analyze",
-		Description: "Analyze Wasm binary size, heavy imports, and size budgets (supports async=true)",
+		Description: "Analyze Wasm binary size, heavy imports, size budgets, and the served CSS split by source (tokens, widgets, app globals, other; raw and gzip). The CSS split needs page: a dist directory or HTML file inside the project, or the URL of a running app. Without page, the result says what to pass and no CSS is measured (supports async=true)",
 		InputSchema: objSchema(map[string]any{
 			"wasmPath": strProp("Path to built .wasm file"),
+			"page":     strProp("Dist directory or HTML file inside the project, or the http(s) URL of a running app, whose CSS is split by source"),
 			"async":    boolProp("Run size analysis asynchronously"),
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
@@ -475,8 +476,17 @@ func (s *Server) registerConfigAndBuildTools() {
 			} else {
 				wasmPath = ""
 			}
+			page, _ := args["page"].(string)
+			page = strings.TrimSpace(page)
+			if page != "" && !strings.HasPrefix(page, "http://") && !strings.HasPrefix(page, "https://") {
+				resolvedPage, _, pathErr := s.resolveProjectPath(page)
+				if pathErr != nil {
+					return toolErr("FW-MCP-PATH-ESCAPE", pathErr.Error(), "Provide a page inside the project directory, or an http(s) URL.", false, nil), nil
+				}
+				page = resolvedPage
+			}
 			run := func(runCtx context.Context) mcpToolCallResult {
-				rep, err := tools.AnalyzeSize(runCtx, s.effectiveProjectDir(), cfg, wasmPath)
+				rep, err := tools.AnalyzeSizeWithOptions(runCtx, s.effectiveProjectDir(), cfg, tools.SizeOptions{WasmPath: wasmPath, Page: page})
 				if err != nil {
 					return toolErr("FW-SIZE", err.Error(), "", false, nil)
 				}

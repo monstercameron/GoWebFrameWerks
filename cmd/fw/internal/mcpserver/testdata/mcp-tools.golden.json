@@ -2344,6 +2344,10 @@
           "description": "Run size analysis asynchronously",
           "type": "boolean"
         },
+        "page": {
+          "description": "Dist directory or HTML file inside the project, or the http(s) URL of a running app, whose CSS is split by source",
+          "type": "string"
+        },
         "wasmPath": {
           "description": "Path to built .wasm file",
           "type": "string"
