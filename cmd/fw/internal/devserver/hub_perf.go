@@ -226,6 +226,40 @@ func (h *AgentHub) Metrics(ctx context.Context, sessionID string) (perf.Metrics,
 	return m, nil
 }
 
+// profile implements fw_profile. The scale profile is cleared, the actions run
+// through Drive and the profile is read afterwards. A managed browser therefore
+// runs them as trusted input, and a tab a person opened gets the in-page driver
+// with trusted:false.
+func (h *AgentHub) profile(ctx context.Context, sessionID string, opts mcpserver.ProfileRequest) (mcpserver.ProfileReport, error) {
+	var rep mcpserver.ProfileReport
+	var none struct{}
+	if _, err := h.callSessionRPC(ctx, sessionID, "profile", map[string]any{"phase": "start", "reset": opts.Reset}, inPageDriveTimeout, &none); err != nil {
+		return rep, err
+	}
+	var drive *mcpserver.DriveResult
+	if len(opts.Actions) > 0 {
+		res, err := h.Drive(ctx, sessionID, opts.Actions)
+		if err != nil {
+			return rep, err
+		}
+		drive = &res
+	}
+	sid, err := h.callSessionRPC(ctx, sessionID, "profile", map[string]any{"phase": "stop", "topN": opts.TopN}, inPageDriveTimeout, &rep)
+	if err != nil {
+		return mcpserver.ProfileReport{}, err
+	}
+	rep.SessionID = sid
+	rep.Reset = opts.Reset
+	rep.Drive = drive
+	if rep.TopWatchers == nil {
+		rep.TopWatchers = []mcpserver.RecomputeStat{}
+	}
+	if rep.TopListCopies == nil {
+		rep.TopListCopies = []mcpserver.ListCopyStat{}
+	}
+	return rep, nil
+}
+
 // exercise runs the actions of a recording and waits out its duration.
 func (h *AgentHub) exercise(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions) (*mcpserver.DriveResult, error) {
 	duration := o.DurationMs
