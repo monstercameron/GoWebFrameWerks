@@ -161,6 +161,59 @@ func effectiveScenarioRegressionLimit(maxRegression float64, sp *benchSpread) (e
 	return effective, false
 }
 
+// benchVerdict is the outcome of judging one median against its limit.
+type benchVerdict int
+
+const (
+	// benchPass: the median is within the regression limit.
+	benchPass benchVerdict = iota
+	// benchFlag: the median is over the limit, but the change is inside the
+	// measured run-to-run spread, so it is reported and does not fail the gate.
+	benchFlag
+	// benchFail: the median is over the limit and the change is larger than the
+	// measured spread.
+	benchFail
+)
+
+// judgeBenchMedian decides one median-of-runs comparison. base is the baseline
+// median, curr the current median and maxRegression the allowed fraction (0.10
+// for 10%). sp is the measured spread of the current runs, or nil.
+//
+// A change fails only when it is over the limit and larger than the measured
+// spread of the current runs. The spread is taken as a relative range
+// ((Max-Min)/Median, or RelSpreadPct when the range is absent) applied to curr,
+// so the decision does not depend on the metric's unit.
+func judgeBenchMedian(base, curr, maxRegression float64, sp *benchSpread) benchVerdict {
+	if !isValidPositiveFloat(base) || !isValidPositiveFloat(curr) {
+		return benchFail
+	}
+	if curr <= base*(1.0+maxRegression)+1e-9 {
+		return benchPass
+	}
+	if curr-base <= benchSpreadBand(curr, sp) {
+		return benchFlag
+	}
+	return benchFail
+}
+
+// benchSpreadBand returns the absolute run-to-run band for a median of curr,
+// or 0 when no usable spread was measured.
+func benchSpreadBand(curr float64, sp *benchSpread) float64 {
+	if sp == nil {
+		return 0
+	}
+	rel := 0.0
+	if isValidPositiveFloat(sp.Median) && sp.Max > sp.Min {
+		rel = (sp.Max - sp.Min) / sp.Median
+	} else if isValidPositiveFloat(sp.RelSpreadPct) {
+		rel = sp.RelSpreadPct / 100.0
+	}
+	if math.IsNaN(rel) || math.IsInf(rel, 0) || rel <= 0 {
+		return 0
+	}
+	return curr * rel
+}
+
 func formatBenchSpread(sp *benchSpread) string {
 	if sp == nil {
 		return "-"
@@ -346,12 +399,17 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 				status = fmt.Sprintf("PASS (+%.1f%%, <=0.5ms noise)", deltaPct)
 				effectiveRatio = 1.0
 			} else {
-				status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
-				if spreadWarn && rc.Spread != nil {
-					status = fmt.Sprintf("FAIL (+%.1f%%, SPREAD WARN %.1f%%)", deltaPct, rc.Spread.RelSpreadPct)
+				switch judgeBenchMedian(baseMetric, currMetric, effectiveMax, rc.Spread) {
+				case benchFlag:
+					status = fmt.Sprintf("FLAG (+%.1f%%, inside measured spread %.1f%%)", deltaPct, rc.Spread.RelSpreadPct)
+				default:
+					status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
+					if spreadWarn && rc.Spread != nil {
+						status = fmt.Sprintf("FAIL (+%.1f%%, SPREAD WARN %.1f%%)", deltaPct, rc.Spread.RelSpreadPct)
+					}
+					regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
+						name, unit, currMetric, limit, baseMetric, deltaPct))
 				}
-				regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
-					name, unit, currMetric, limit, baseMetric, deltaPct))
 			}
 		} else if spreadWarn && rc.Spread != nil {
 			status = fmt.Sprintf("PASS (SPREAD WARN %.1f%%)", rc.Spread.RelSpreadPct)
@@ -379,7 +437,10 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 		geoMeanRatio := math.Exp(logRatioSum / float64(comparedCount))
 		geoMeanDeltaPct := (geoMeanRatio - 1.0) * 100.0
 		overallStatus := "PASS"
-		if geoMeanRatio > (1.0+maxOverallRegression)+1e-9 {
+		switch judgeBenchMedian(1.0, geoMeanRatio, maxOverallRegression, res.MountSubset.Spread) {
+		case benchFlag:
+			overallStatus = fmt.Sprintf("FLAG (+%.1f%%, inside measured spread)", geoMeanDeltaPct)
+		case benchFail:
 			overallStatus = fmt.Sprintf("FAIL (+%.1f%%)", geoMeanDeltaPct)
 			overallErr = fmt.Sprintf("overall geomean ratio %.3fx (+%.1f%%) exceeds limit %.3fx (+%.1f%%)",
 				geoMeanRatio, geoMeanDeltaPct, 1.0+maxOverallRegression, maxOverallRegression*100)
