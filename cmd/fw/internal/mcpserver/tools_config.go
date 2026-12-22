@@ -426,7 +426,7 @@ func (s *Server) registerConfigAndBuildTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_test_run",
-		Description: "Run test lanes (unit, race, wasm, tinygo, hydration) with optional async=true",
+		Description: "Run test lanes (unit, race, wasm, tinygo, hydration) with optional async=true. Failing testkit tests leave artifacts (failure.json, dom.html, session.fwreplay.json) under the returned artifactDir; fw_test_failures {runId} lists them",
 		InputSchema: objSchema(map[string]any{
 			"lanes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"async": boolProp("Run tests asynchronously"),
@@ -438,7 +438,12 @@ func (s *Server) registerConfigAndBuildTools() {
 			}
 			lanes := stringSliceArg(args, "lanes")
 			run := func(runCtx context.Context) mcpToolCallResult {
-				rep := tools.RunTests(runCtx, s.opts.ProjectDir, cfg, lanes)
+				runID, dir := s.newTestRunDir()
+				rep := tools.RunTestsWithOptions(runCtx, s.opts.ProjectDir, cfg, tools.TestOptions{Lanes: lanes, ArtifactDir: dir})
+				rep.RunID, rep.ArtifactDir = runID, dir
+				if err := writeTestRunRecord(dir, rep); err != nil {
+					return toolErr("FW-MCP-TEST-RUN", err.Error(), "", false, nil)
+				}
 				return toolOK("", rep)
 			}
 			if async, _ := args["async"].(bool); async {

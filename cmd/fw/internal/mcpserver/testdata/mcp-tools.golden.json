@@ -2540,6 +2540,21 @@
     }
   },
   {
+    "name": "fw_test_failures",
+    "inputSchema": {
+      "properties": {
+        "runId": {
+          "description": "runId returned by fw_test_run",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_test_run",
     "inputSchema": {
       "properties": {

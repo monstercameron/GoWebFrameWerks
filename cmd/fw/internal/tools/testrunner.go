@@ -28,6 +28,10 @@ type LaneResult struct {
 type TestRunResult struct {
 	OK    bool         `json:"ok"`
 	Lanes []LaneResult `json:"lanes"`
+	// RunID and ArtifactDir are set by callers that keep failure artifacts
+	// (fw_test_run): the artifacts of a failing test land under ArtifactDir.
+	RunID       string `json:"runId,omitempty"`
+	ArtifactDir string `json:"artifactDir,omitempty"`
 }
 
 // CheckResult aggregates `fw check` CI gates.
@@ -60,6 +64,22 @@ type TestOptions struct {
 	Browser      BrowserTestOptions
 	SoakDuration time.Duration
 	SoakSeed     int64
+	// ArtifactDir, when set, is passed to the go test lanes as FW_TEST_ARTIFACTS,
+	// where testkit replays write the artifacts of a failing test.
+	ArtifactDir string
+}
+
+// artifactEnvName is the environment variable the replay package reads for the
+// directory of failure artifacts (replay.EnvArtifactDir).
+const artifactEnvName = "FW_TEST_ARTIFACTS"
+
+// laneEnv returns the extra environment for a go test lane.
+func laneEnv(opts TestOptions, extra ...string) []string {
+	env := append([]string{}, extra...)
+	if opts.ArtifactDir != "" {
+		env = append(env, artifactEnvName+"="+opts.ArtifactDir)
+	}
+	return env
 }
 
 // CheckOptions configures `fw check` CI gates.
@@ -100,7 +120,7 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 			args = append(args, "-tags=fwexp")
 		}
 		args = append(args, "./...")
-		return execGoTest(ctx, projectDir, lane, nil, args)
+		return execGoTest(ctx, projectDir, lane, laneEnv(opts), args)
 	case "race":
 		if !supportsRace() {
 			return LaneResult{
@@ -115,7 +135,7 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 			args = append(args, "-tags=fwexp")
 		}
 		args = append(args, "./...")
-		return execGoTest(ctx, projectDir, lane, []string{"CGO_ENABLED=1"}, args)
+		return execGoTest(ctx, projectDir, lane, laneEnv(opts, "CGO_ENABLED=1"), args)
 	case "wasm":
 		execBin := findGoWasmExec(projectDir)
 		args := []string{"test", "-json", "-count=1"}
@@ -126,7 +146,7 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 			args = append(args, "-exec="+execBin)
 		}
 		args = append(args, "./...")
-		return execGoTest(ctx, projectDir, lane, []string{"GOOS=js", "GOARCH=wasm"}, args)
+		return execGoTest(ctx, projectDir, lane, laneEnv(opts, "GOOS=js", "GOARCH=wasm"), args)
 	case "tinygo":
 		if _, err := exec.LookPath("tinygo"); err != nil {
 			return LaneResult{Lane: lane, OK: true, Skipped: true, Note: "tinygo not installed"}
@@ -172,7 +192,7 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 			args = append(args, "-tags=fwexp")
 		}
 		args = append(args, "-run", "Hydrat", "./...")
-		return execGoTest(ctx, projectDir, lane, nil, args)
+		return execGoTest(ctx, projectDir, lane, laneEnv(opts), args)
 	case "browser":
 		return RunBrowserTests(ctx, projectDir, cfg, opts.Browser)
 	case "soak":
