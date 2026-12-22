@@ -363,6 +363,74 @@ jobs:
             fi
           done
 
+  feed-exit:
+    name: Feed exit test with published Widgets and Wire
+    needs: refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Two server processes, one PostgreSQL database, a proxy and Chrome. The
+    # test pins published Widgets and Wire releases in its own go.mod, so the
+    # widgets_ref and wire_ref inputs do not apply to this job.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: feedproof-ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout Werks under test
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.refs.outputs.werks_sha }}
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.27.x"
+          cache: false
+
+      - name: Run the feed exit test
+        working-directory: scripts/downstream/feedproof
+        env:
+          GOTOOLCHAIN: go1.28rc1
+          FEEDPROOF_REQUIRE: "1"
+          FEEDPROOF_CHROME: google-chrome
+          FEEDPROOF_DSN: postgres://postgres:feedproof-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres?sslmode=disable
+          FEEDPROOF_ARTIFACT: ${{ runner.temp }}/feedproof-trace.json
+        run: go test -count=1 -v ./
+
+      - name: Publish the tested versions and protocols
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          TRACE: ${{ runner.temp }}/feedproof-trace.json
+        run: |
+          {
+            echo "## Feed exit test"
+            echo "- Result: $JOB_STATUS"
+            if [ -f "$TRACE" ]; then
+              echo '```json'
+              jq '{versions, protocolPerHop}' "$TRACE"
+              echo '```'
+            else
+              echo "- No trace: the test stopped before its last step."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the redacted trace
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feedproof-trace
+          path: ${{ runner.temp }}/feedproof-trace.json
+          if-no-files-found: ignore
+
   widgets:
     name: Widgets against exact Werks commit
     runs-on: ubuntu-latest
