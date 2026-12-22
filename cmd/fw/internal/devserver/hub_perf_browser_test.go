@@ -62,14 +62,20 @@ func TestThrottledTraceKeepsFwEmulateInARealBrowser(t *testing.T) {
 	dataOf(t, ss.tool(t, "fw_emulate", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 4}))
 	dataOf(t, ss.tool(t, "fw_trace", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 12, "durationMs": 200}))
 	after := loop()
+	// The yardstick is a 4x loop measured right after the one that checks the
+	// trace's effect, so both see the same load: a 4x loop measured earlier drifted
+	// by more than half on a busy machine. Setting 4 here changes nothing unless
+	// the restore failed, and then the loop above has already measured that state.
+	if err := mb.CDP().Call(context.Background(), "Emulation.setCPUThrottlingRate", map[string]any{"rate": 4}, nil); err != nil {
+		t.Fatal(err)
+	}
+	yardstick := loop()
 	t.Logf("busy loop: %.0f ms at full speed, %.0f ms after a 12x trace over a 4x emulation", full, after)
-	t.Logf("a direct 4x rate took %.0f ms", probe)
-	// The browser's own 4x is the yardstick, because how closely a loop follows
-	// the rate varies with the platform. About full speed would mean the trace
-	// lifted the emulation; 3 times the yardstick, that it left its own 12x
-	// rate behind.
-	if after < 0.6*probe || after > 2*probe {
-		t.Errorf("got %.0f ms, want about the %.0f ms a direct 4x rate took (full speed %.0f ms)", after, probe, full)
+	t.Logf("a direct 4x rate took %.0f ms (%.0f ms before the trace)", yardstick, probe)
+	// About full speed would mean the trace lifted the emulation; 2 times the
+	// yardstick or more, that it left its own 12x rate behind.
+	if after < 0.6*yardstick || after > 2*yardstick {
+		t.Errorf("got %.0f ms, want about the %.0f ms a direct 4x rate took (full speed %.0f ms)", after, yardstick, full)
 	}
 	state := dataOf(t, ss.tool(t, "fw_emulate", map[string]any{"leaseId": leaseID, "sessionId": sid}))["state"]
 	if got, _ := state.(map[string]any)["cpuThrottle"].(float64); got != 4 {
