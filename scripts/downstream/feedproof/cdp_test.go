@@ -36,6 +36,8 @@ type browser struct {
 	next     int
 	pending  map[int]chan cdpMessage
 	problems []string
+	// failedLoads holds the requests Chromium gave up on, for failure messages.
+	failedLoads []string
 }
 
 func startBrowser(t *testing.T, path string) *browser {
@@ -99,6 +101,9 @@ func (b *browser) read(r io.Reader) {
 						delete(b.pending, m.ID)
 						ch <- m
 					}
+				case "Network.loadingFailed":
+					// Not a failure by itself. It explains one when a wait fails.
+					b.failedLoads = append(b.failedLoads, string(m.Params))
 				case "Runtime.exceptionThrown":
 					b.problems = append(b.problems, "exception: "+string(m.Params))
 				case "Runtime.consoleAPICalled":
@@ -125,6 +130,12 @@ func (b *browser) exceptions() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]string(nil), b.problems...)
+}
+
+func (b *browser) failed() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.failedLoads...)
 }
 
 func (b *browser) call(ctx context.Context, session, method string, params any) (json.RawMessage, error) {
@@ -187,6 +198,7 @@ func (b *browser) open(t *testing.T) *tab {
 	page := &tab{t: t, b: b, session: attached.SessionID}
 	page.send("Page.enable", map[string]any{})
 	page.send("Runtime.enable", map[string]any{})
+	page.send("Network.enable", map[string]any{})
 	page.send("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": onNewDocument})
 	return page
 }
@@ -237,6 +249,7 @@ func (p *tab) wait(what, expression string, ok func(string) bool) string {
 			return last
 		}
 	}
+	p.t.Logf("failed loads: %q", p.b.failed())
 	p.t.Fatalf("%s: timed out, last value %q; connection %q; browser problems %q",
 		what, last, p.eval(`document.querySelector('#connection')?.textContent`), p.b.exceptions())
 	return ""
