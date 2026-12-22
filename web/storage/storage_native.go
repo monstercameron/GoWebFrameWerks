@@ -24,8 +24,6 @@ type Storage struct {
 	registries []*keyRegistry
 }
 
-var defaultStorage = NewMemoryStorage()
-
 // NewMemoryStorage creates a new isolated in-memory Storage backend.
 func NewMemoryStorage() *Storage {
 	fb := newKeyRegistry()
@@ -40,7 +38,9 @@ func NewMemoryStorage() *Storage {
 	}
 }
 
-// WithStorage attaches an isolated Storage backend to ctx.
+// WithStorage attaches an isolated Storage backend to ctx. An SSR render
+// attaches a new Storage per request, seeded with the request's cookies, so
+// use this to share state between calls outside a render (tests, tools).
 func WithStorage(ctx context.Context, s *Storage) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -48,13 +48,19 @@ func WithStorage(ctx context.Context, s *Storage) context.Context {
 	return context.WithValue(ctx, storageCtxKey{}, s)
 }
 
+// storageFromContext returns the Storage attached with WithStorage. A context
+// without one gets a new empty Storage on every call, so nothing written
+// through it can be read by another caller. There is deliberately no
+// process-wide fallback: on the server every request would share it. SSR
+// renders attach a per-request Storage (see app), and a signal or cookie call
+// outside a render stays private to that call's binding.
 func storageFromContext(ctx context.Context) *Storage {
 	if ctx != nil {
 		if s, ok := ctx.Value(storageCtxKey{}).(*Storage); ok && s != nil {
 			return s
 		}
 	}
-	return defaultStorage
+	return NewMemoryStorage()
 }
 
 // SetError injects a simulated error (e.g. ErrSecurity or ErrQuotaExceeded)
