@@ -47,6 +47,8 @@ func mountScenario() bool {
 		mountPreview()
 	case "wheel":
 		mountWheel()
+	case "print":
+		_ = app.Mount("#app", printScenario)
 	case "retire":
 		mountRetire()
 	case "first-render":

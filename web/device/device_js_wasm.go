@@ -52,6 +52,13 @@ type Mock struct {
 	Vibrations          [][]int
 	DownloadErr         error
 	Downloads           []DownloadedBlob
+
+	// PrintErr is returned by Print. Prints records the options of every call
+	// that succeeded. OnPrint runs during each of them, when pending updates
+	// have been applied, so a test can check what the page held.
+	PrintErr error
+	Prints   []PrintOptions
+	OnPrint  func(PrintOptions)
 }
 
 // NewMock creates a new Mock handle for API parity with native builds.

@@ -2,7 +2,7 @@
 // APIs (File/FileList, Clipboard text & images, Geolocation get/watch,
 // Notifications & Badging, PointerLock, Share, Fullscreen, WakeLock,
 // Permissions, Gamepad, NetworkInfo, ScreenOrientation, HardwareConcurrency,
-// PreferredLanguages, Vibrate, and DownloadBlob) with context-injectable
+// PreferredLanguages, Vibrate, DownloadBlob, and Print) with context-injectable
 // native fallbacks.
 package device
 

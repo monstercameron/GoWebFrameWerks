@@ -17,7 +17,7 @@ All 18 `web/*` packages live under `github.com/monstercameron/GoWebFrameWerks/we
 | `web/pwa` | Service Worker `Register`, reactive `Online(ctx)`, `Install(ctx)` prompt, `ClearUserCaches`, durable `MutationQueue[T]` with conflict handling, and server-side `ManifestJSON`/`ServiceWorkerJS` (wired via `app.WithPWA`). | `pwa.NewController()` + `pwa.WithController(ctx, c)` |
 | `web/realtime` | `DialWebSocket` (exponential `BackoffDelay` + jitter reconnect), `OpenEventSource` (SSE with `LastEventID`), and `OpenChannel` (`BroadcastBus` cross-tab pub/sub, `TypedChannel`, `LeaderElection`, `Presence`). | `realtime.NewBroadcastHub()` + `OpenChannelWithHub` |
 | `web/observers` | Reactive `ObserveIntersection`, `ScrollSpy(ctx, sectionIDs, fn)` (calls `fn` with the id of the section in the top 40% of the viewport), `ObserveResize`, `ObserveMutation`, `MediaQuery`, `ReducedMotion`, `PrefersDark`, `PrefersHighContrast`, `ViewportSize`, `WindowFocused`, `PageVisibility`, `OnBeforeUnload`, `OnPageHide`. | `observers.NewMocks()` + `observers.WithMocks(ctx, m)` |
-| `web/device` | Clipboard text & images (``ClipboardReadText`/`ClipboardWriteText`, `ClipboardWriteTextAsync` (the portable copy for a click handler: it reports a failure such as `ErrPermissionDenied` or `ErrUnavailable` to a callback and records on the Mock), `ReadClipboardImage`/`WriteClipboardImage`), Geolocation (`CurrentPosition`, `WatchPosition`), Pointer Lock (`RequestPointerLock`, `ExitPointerLock`, `PointerLocked`), rich Notifications (`ShowNotification`, `ShowNotificationWithOptions`, `RequestNotificationPermission`), App Badging (`SetAppBadge`, `ClearAppBadge`), Web Share (`Share`/`CanShare`), Fullscreen, Permissions, Wake Lock, Gamepads, `Network`, `ScreenOrientation`, `HardwareConcurrency`, `PreferredLanguages`, `Vibrate`, `DownloadBlob`, `OpenFile`/`SaveFile`, and `BindFiles`. | `device.NewMock()` + `device.WithMock(ctx, m)` |
+| `web/device` | Clipboard text & images (``ClipboardReadText`/`ClipboardWriteText`, `ClipboardWriteTextAsync` (the portable copy for a click handler: it reports a failure such as `ErrPermissionDenied` or `ErrUnavailable` to a callback and records on the Mock), `ReadClipboardImage`/`WriteClipboardImage`), Geolocation (`CurrentPosition`, `WatchPosition`), Pointer Lock (`RequestPointerLock`, `ExitPointerLock`, `PointerLocked`), rich Notifications (`ShowNotification`, `ShowNotificationWithOptions`, `RequestNotificationPermission`), App Badging (`SetAppBadge`, `ClearAppBadge`), Web Share (`Share`/`CanShare`), Fullscreen, Permissions, Wake Lock, Gamepads, `Network`, `ScreenOrientation`, `HardwareConcurrency`, `PreferredLanguages`, `Vibrate`, `DownloadBlob`, printing (`Print`, `PrintWithOptions`), `OpenFile`/`SaveFile`, and `BindFiles`. | `device.NewMock()` + `device.WithMock(ctx, m)` |
 | `web/media` | Camera/microphone capture (`UserMedia`), chunked recording (`NewRecorder`, `IsTypeSupported`), and OS media controls (`SetMediaSession`, `SetPlaybackState`) with automatic `rx.Owner` cleanup. | `media.WithProvider(ctx, p)` / `media.SetProvider` |
 | `web/push` | Client `PushManager` subscriptions (`Subscribe`, `Subscription`, `Unsubscribe`, `Supported`) plus zero-dependency server-side RFC 8291 (`aes128gcm`) `EncryptPayload`, RFC 8292 `GenerateVAPIDKeys` / `BuildVAPIDHeader`, and `Send`. | `push.NewClientController()` + `push.WithClientController` & `DecryptPayloadForTest` |
 | `web/vitals` | Real-User Core Web Vitals (`Observe` for LCP, INP, CLS, FCP, TTFB), official Google thresholds (`Rate`), W3C session-window `CLSAccumulator`, and P98 `INPAccumulator`. | `vitals.NewReporter()` + `vitals.WithReporter(ctx, r)` |
@@ -88,6 +88,29 @@ theme.Remove()      // expires the cookie and resets the signal to "light"
 ```
 
 On the server, cookies belong to the request. During SSR, a `CookieSignal` or `Cookie` call reads the visitor's cookies, and a `Set` stays in that render. To send a cookie to the browser with the SSR response, call `rpc.SetCookie` (see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md#reading-the-request-during-ssr-appcookie-appheader-rpccookie)).
+
+### Printing the Page (`device.Print`, `device.PrintWithOptions`)
+
+`device.Print(ctx)` opens the browser's print window and returns when it has closed. Updates made before the call are in the DOM first, so a page can show a version meant for paper, print it, and go back:
+
+```go
+h.Button(h.T("Print or save as PDF"), h.Click(func() {
+	paper.Set(true)
+	app.Go(ctx, func(ctx context.Context) {
+		err := device.PrintWithOptions(ctx, device.PrintOptions{Title: "Invoice 2026-041"})
+		paper.Set(false)
+		if errors.Is(err, device.ErrUnavailable) {
+			notice.Set("This browser cannot print the page.")
+		}
+	})
+}))
+```
+
+- **It blocks.** Call it from `app.Go`, not directly in an event handler or an effect, and pass the component's context so that it can find the pending renders.
+- **`Title`** replaces `document.title` while printing, because browsers offer it as the name of the PDF file. The old title comes back on success, on an error and on cancellation. A title the page itself sets in the meantime stays.
+- **Closing.** Desktop browsers stop the page until the window closes. Mobile browsers return at once, so there the call waits for `afterprint`. Some send that event early or never. Without it, the call returns when the user is back on the page, and after two minutes on a visible page at the latest.
+- **`ErrUnavailable`** means that no print window opened: on a server, or in a browser that ignores `window.print` (sandboxed frames, some in-app browsers). A `nil` result does not say that the user printed; browsers do not report that.
+- **Tests.** `device.NewMock()` records calls in `Prints`, returns `PrintErr`, and calls `OnPrint` with the page as it would be printed. Headless Chrome opens no window and never sends `afterprint`, so replace `window.print` in browser tests.
 
 ### Server-Side Storage Is Per Request (`web/storage`)
 
