@@ -192,6 +192,8 @@ type consoleResult struct {
 	Entries []struct {
 		Level  string `json:"level"`
 		Source string `json:"source"`
+		Kind   string `json:"kind"`
+		Code   string `json:"code"`
 		Text   string `json:"text"`
 	} `json:"entries"`
 }
@@ -751,6 +753,9 @@ func exercise(t *testing.T, s *session) {
 		t.Errorf("console errors before the deliberate panic: %+v\nnetwork: %.2000s", errs.Entries,
 			s.call(t, "fw_network", map[string]any{}).raw)
 	}
+	if csp := s.console(t, map[string]any{"source": "csp"}); len(csp.Entries) != 0 {
+		t.Errorf("securitypolicyviolation before the faults: %+v", csp.Entries)
+	}
 
 	// A panic in a handler.
 	var crash struct {
@@ -801,15 +806,30 @@ func exercise(t *testing.T, s *session) {
 	reload(false, 7)
 	reload(true, 0)
 
-	// The only console errors of the whole session are the deliberate panic, and
-	// no page load raised a securitypolicyviolation.
-	for _, e := range s.console(t, map[string]any{"level": "error"}).Entries {
-		if !strings.Contains(e.Text, "fixture handler panic") {
-			t.Errorf("unexpected console error: %+v", e)
-		}
+	// The #faults button raises three cases through the app's own handler: a
+	// rejected promise, a framework warning and a CSP violation. fw_console must
+	// show each, and they are the only errors the session has apart from the panic.
+	s.drive(t, map[string]any{"type": "click", "selector": "#faults"})
+	s.ok(t, "fw_wait_for", map[string]any{"condition": "consoleMatch", "contains": "fixture rejection"}, nil)
+	s.ok(t, "fw_wait_for", map[string]any{"condition": "consoleMatch", "contains": "FW-APP-BLOCKING-HANDLER"}, nil)
+	s.ok(t, "fw_wait_for", map[string]any{"condition": "consoleMatch", "source": "csp"}, nil)
+	all := s.console(t, map[string]any{}).Entries
+	var rejected, warned, violated bool
+	for _, e := range all {
+		rejected = rejected || (e.Source == "js" && e.Kind == "rejection" && strings.Contains(e.Text, "fixture rejection"))
+		warned = warned || (e.Source == "framework" && e.Code == "FW-APP-BLOCKING-HANDLER" && e.Level == "warn")
+		violated = violated || e.Source == "csp"
 	}
-	if csp := s.console(t, map[string]any{"source": "csp"}); len(csp.Entries) != 0 {
-		t.Errorf("securitypolicyviolation events: %+v", csp.Entries)
+	if !rejected || !warned || !violated {
+		t.Errorf("fw_console after #faults: rejection=%v framework warning=%v csp=%v, want all three: %+v", rejected, warned, violated, all)
+	}
+	for _, e := range s.console(t, map[string]any{"level": "error"}).Entries {
+		// The CSP violation also comes back as an audit issue, which is the same fault.
+		if e.Source == "csp" || (e.Source == "audit" && strings.Contains(e.Code, "ContentSecurityPolicy")) ||
+			strings.Contains(e.Text, "fixture handler panic") || strings.Contains(e.Text, "fixture rejection") {
+			continue
+		}
+		t.Errorf("unexpected console error: %+v", e)
 	}
 
 	// Closing leaves no process.

@@ -366,6 +366,10 @@ const telemetryClientJS = `(() => {
           ? { ok: true, detail: "signal " + p.key + " = " + have }
           : { ok: false, detail: "signal " + p.key + " is " + have };
       }
+      case "noPendingResources": {
+        if (inflight > 0) return { ok: false, detail: inflight + " request(s) in flight" };
+        return { ok: true, detail: "no request in flight" };
+      }
       case "networkIdle": {
         const quiet = Number(p.quietMs) > 0 ? Number(p.quietMs) : 500;
         if (inflight > 0) return { ok: false, detail: inflight + " request(s) in flight" };

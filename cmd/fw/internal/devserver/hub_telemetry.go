@@ -100,6 +100,7 @@ func (h *AgentHub) Console(ctx context.Context, sessionID string, q telemetry.Co
 	}
 	if mb != nil {
 		res := mb.store.Console(q)
+		h.symbolizeEntries(res.Entries)
 		res.SessionID = sid
 		return res, nil
 	}
@@ -176,7 +177,7 @@ func (h *AgentHub) WaitFor(ctx context.Context, sessionID string, req telemetry.
 	start := time.Now()
 	res := telemetry.WaitResult{SessionID: sid, Condition: req.Condition}
 
-	if mb != nil && (req.Condition == telemetry.WaitNetworkIdle || req.Condition == telemetry.WaitConsoleMatch) {
+	if mb != nil && (req.Condition == telemetry.WaitNetworkIdle || req.Condition == telemetry.WaitNoPendingResources || req.Condition == telemetry.WaitConsoleMatch) {
 		res.Capture = telemetry.CaptureCDP
 		wctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -261,6 +262,12 @@ func waitOnStore(ctx context.Context, s *telemetry.Store, req telemetry.WaitRequ
 				return nil
 			}
 			remaining = -1
+		case telemetry.WaitNoPendingResources:
+			if s.InFlight() == 0 {
+				res.Detail = "no request in flight"
+				return nil
+			}
+			remaining = -1
 		default:
 			remaining = s.IdleFor(quiet)
 			// The browser can have a request in flight whose DevTools event has not
@@ -287,7 +294,7 @@ func waitOnStore(ctx context.Context, s *telemetry.Store, req telemetry.WaitRequ
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			if req.Condition == telemetry.WaitNetworkIdle {
+			if req.Condition == telemetry.WaitNetworkIdle || req.Condition == telemetry.WaitNoPendingResources {
 				return &telemetry.Error{Code: telemetry.CodeWaitTimeout, Message: strconv.Itoa(s.InFlight()) + " request(s) still in flight"}
 			}
 			return &telemetry.Error{Code: telemetry.CodeWaitTimeout, Message: "no matching console entry"}

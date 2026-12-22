@@ -184,6 +184,10 @@ const (
 	WaitSignalEquals = "signalEquals"
 	// WaitNetworkIdle waits until no request has been in flight for QuietMs.
 	WaitNetworkIdle = "networkIdle"
+	// WaitNoPendingResources waits until no request is in flight at this moment.
+	// Unlike networkIdle it does not wait for a quiet window, so a request that
+	// starts a moment later still counts as pending for the next call.
+	WaitNoPendingResources = "noPendingResources"
 	// WaitConsoleMatch waits for a console entry at Level or worse whose text contains Contains.
 	WaitConsoleMatch = "consoleMatch"
 )

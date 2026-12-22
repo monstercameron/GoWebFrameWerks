@@ -2644,6 +2644,7 @@
             "textPresent",
             "signalEquals",
             "networkIdle",
+            "noPendingResources",
             "consoleMatch"
           ],
           "type": "string"

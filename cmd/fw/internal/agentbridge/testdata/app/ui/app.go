@@ -62,6 +62,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 		h.Button(h.ID("crash"), h.Type("button"), h.Click(func() {
 			panic("fixture handler panic")
 		}), h.T("Crash")),
+		h.Button(h.ID("faults"), h.Type("button"), h.Click(raisePageFaults), h.T("Faults")),
 		h.Button(h.ID("slow"), h.Type("button"), h.Click(func() {
 			slowSink = burnCPU(400 * time.Millisecond)
 		}), h.T("Slow")),
