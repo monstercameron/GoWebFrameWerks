@@ -16,7 +16,7 @@ func allDeclaredCodes() []Code {
 		HydrateMismatch, HydrateVersionSkew, HydrateBootCorrupt, HydrateMissingRoot,
 		AppBlockingHandler, AppInvalidConfig, AppCSPSource,
 		SSRHeadersFlushed, SSRHeadFlushed, SSRStreamErr,
-		ForUnstringableKey,
+		ForUnstringableKey, IFrameInvalid,
 		RouterConflict, RouterRedirectLoop, RouterHashWithSSR, RouterNotFound, RouterLoaderEncode,
 		RPCUnregistered, RPCDupName, RPCInvalidName, RPCActionInSSR, RPCCSRF,
 		RPCTooLarge, RPCTimeout, RPCBadRequest, RPCInternal, RPCFormBusy,
