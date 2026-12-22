@@ -141,8 +141,13 @@ func readOneFailure(absDir, relDir string) (testFailure, bool) {
 	if err := json.Unmarshal(raw, &ff); err != nil {
 		return testFailure{}, false
 	}
+	test := ff.Test
+	if test == "" {
+		// A managed run names its test by its directory, tests/replay/<name>.
+		test = filepath.Base(filepath.Dir(absDir))
+	}
 	f := testFailure{
-		Test:         ff.Test,
+		Test:         test,
 		Error:        telemetry.RedactText(ff.Error),
 		FinalDOMHash: ff.FinalDOMHash,
 		StepCount:    len(ff.Steps),
@@ -151,7 +156,10 @@ func readOneFailure(absDir, relDir string) (testFailure, bool) {
 	if len(ff.Divergence) > 0 && string(ff.Divergence) != "null" {
 		f.Divergence = ff.Divergence
 	}
-	for name, file := range map[string]string{"dom": "dom.html", "session": "session.fwreplay.json"} {
+	for name, file := range map[string]string{
+		"dom": "dom.html", "session": managedSessionFile, "snapshot": "snapshot.json",
+		"console": "console.json", "network": "network.json", "screenshot": "screenshot.png", "metrics": "metrics.json",
+	} {
 		if _, err := os.Stat(filepath.Join(absDir, file)); err == nil {
 			f.Artifacts[name] = filepath.ToSlash(filepath.Join(relDir, file))
 		}

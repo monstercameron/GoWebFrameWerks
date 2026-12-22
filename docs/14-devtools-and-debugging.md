@@ -308,6 +308,16 @@ A step's expected hash lives in `Step.Meta` under `domHash` (and the optional se
 
 The replay never evaluates code from the file. Session size, step count, hash format and HTML size are validated before anything runs.
 
+### Browser and perf lanes, and failure artifacts
+
+`fw test --lane browser` replays every `tests/replay/*.fwreplay.json` in its own managed browser. It needs a running `fw dev`, and a session passes when every step runs and matches its recorded hash. With no sessions the lane is skipped and says where to put them. The bundled Node harness still runs under `fw test --browser --url ... --script ...`.
+
+`fw test --lane perf` opens a managed browser on `/` and checks the page's Web Vitals against fixed good thresholds: LCP at most 2500 ms, INP at most 200 ms when an interaction was measured, and CLS at most 0.1. A missing LCP fails the lane. The thresholds are not configurable yet.
+
+`fw_test_run` takes the same lanes, sync or `async=true`. `fw_test_failures {runId}` lists the failing tests of a run with their artifacts. A failed browser replay writes `.fw/test-artifacts/<runId>/<name>/run-1/` with `failure.json`, `session.fwreplay.json` (reproduce it with `fw_replay_run`), `snapshot.json`, `screenshot.png`, `console.json` and `network.json`. A failed testkit replay writes `dom.html` and the same session and failure files. Text in the artifacts is redacted by the telemetry redactor.
+
+Verification status: the lanes and their artifacts are tested on Linux with Chrome (`TestManagedBrowserLanes`). Windows and macOS are not verified, and the GitHub-hosted runners are not verified; the path handling for those platforms has not been run.
+
 From the command line, `fw replay run <file.fwreplay.json> --app-factory "newApp()" --import <path>` runs the testkit target, and `--session <id>` runs a managed browser. `--stamp <out.fwreplay.json> --with-html` writes the stamped session, `--stop-at <n>` replays a prefix, and `--json` prints the envelope. The command exits 1 when a step diverges, and the diagnostic `FW-REPLAY-DIVERGED` names the step.
 
 ---
