@@ -45,7 +45,7 @@ func (s *Server) readResource(ctx context.Context, uri string) (any, *rpcError) 
 		payload = map[string]any{"revision": rev, "features": cfg.Features}
 
 	case uri == "fw://routes":
-		routes, err := s.scanRoutes()
+		routes, _, err := s.scanRoutes()
 		if err != nil {
 			return nil, &rpcError{Code: CodeInternalError, Message: err.Error()}
 		}

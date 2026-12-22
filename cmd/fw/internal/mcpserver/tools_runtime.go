@@ -17,7 +17,11 @@ func (s *Server) registerRuntimeTools() {
 			if s.opts.Runtime == nil {
 				return s.forwardRuntimeTool(ctx, "fw_session_list", map[string]any{})
 			}
-			return toolOK("", map[string]any{"sessions": s.opts.Runtime.Sessions()}), nil
+			sessions := s.opts.Runtime.Sessions()
+			if sessions == nil {
+				sessions = []SessionInfo{}
+			}
+			return toolOK("", map[string]any{"sessions": sessions}), nil
 		},
 	})
 
@@ -31,7 +35,11 @@ func (s *Server) registerRuntimeTools() {
 			if rpcErr != nil {
 				return mcpToolCallResult{}, rpcErr
 			}
-			return toolOK("", map[string]any{"signals": redactSignals(sigs)}), nil
+			signals := redactSignals(sigs)
+			if signals == nil {
+				signals = []SignalSnapshot{}
+			}
+			return toolOK("", map[string]any{"signals": signals}), nil
 		},
 	})
 
