@@ -44,6 +44,8 @@ type App struct {
 	buildHash     string
 	telemetry     *telemetryConfig
 	builds        buildVersions
+	// staticPaths holds the WithStaticPaths functions.
+	staticPaths []func(context.Context) ([]string, error)
 }
 
 func (a *App) setDocFn(fn DocumentFunc) {

@@ -127,10 +127,11 @@ var commandHelps = map[string]commandHelp{
 	},
 	"export": {
 		Summary: "Export a static or CDN bundle",
-		Usage:   "fw export --out <dir> --target <host> [--ppr]",
+		Usage:   "fw export --out <dir> --target <host> [--ppr] | --out <dir> --target static --ssr",
 		Flags: []helpFlag{
 			{"--out", "", "output directory (required)"},
 			{"--target", "", "hosting target (required)"},
+			{"--ssr", "false", "with --target static, prerender the server-rendered pages"},
 			{"--ppr", "false", "emit partial prerendering output"},
 		},
 		Example: "fw export --out ./static --target cloudflare",

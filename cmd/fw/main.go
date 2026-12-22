@@ -451,7 +451,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	case "export":
 		opts, pprOpts, ok := parseExportFlagsWithPPR(cmdArgs, wd, cfg)
 		if !ok {
-			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw export --out <dir> --target <host> [--ppr]"}}, nil)
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw export --out <dir> --target <host> [--ppr] | --out <dir> --target static --ssr"}}, nil)
 		}
 		res, err := builder.Export(opts)
 		if err != nil {
@@ -1622,6 +1622,9 @@ func parseExportFlagsWithPPR(args []string, wd string, cfg config.Config) (build
 			opts.PrecompressedEdge = true
 		case a == "--allow-csr-fallback":
 			opts.AllowCSRFallback = true
+		case a == "--ssr":
+			opts.SSR = true
+			opts.ProjectDir = wd
 		case a == "--ppr":
 			pprOpts.Enabled = true
 		case a == "--base" && i+1 < len(args):
@@ -1638,7 +1641,7 @@ func parseExportFlagsWithPPR(args []string, wd string, cfg config.Config) (build
 			return opts, pprOpts, false
 		}
 	}
-	if opts.OutDir == "" || opts.Target == "" {
+	if opts.OutDir == "" || opts.Target == "" || (opts.SSR && pprOpts.Enabled) {
 		return opts, pprOpts, false
 	}
 	return opts, pprOpts, true
@@ -1713,7 +1716,7 @@ Commands:
   add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
   build               Build client Wasm bundle (--profile release|dev|tinygo [--fast-no-dwarf] [--simd] [--experimental] [--islands] [--element <tag>]; --fast-no-dwarf adds -ldflags=-w to dev builds, which does not strip the Wasm name section)
   release             Build production Wasm + static server binary (--docker [--force] [--dual-simd] [--experimental])
-  export              Export static/CDN bundle (--out <dir> --target <host> [--ppr])
+  export              Export static/CDN bundle (--out <dir> --target <host> [--ppr] | --target static --ssr to prerender pages)
   deploy              Deploy to fly, cloudflare, github-pages, k8s, or systemd (--target <host> [--app <name>] [--dry-run])
   audit               Run security scorecard audit (--json)
   test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf [--experimental] | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)

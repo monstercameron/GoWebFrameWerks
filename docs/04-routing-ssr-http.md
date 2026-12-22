@@ -216,6 +216,68 @@ where a stale copy for that long is acceptable. The public files are not fingerp
 so a changed file under the same URL is served from the browser cache until the
 `max-age` runs out.
 
+### Build-time prerender (`fw export --target static --ssr`)
+
+A site with no per-visitor data can be rendered once at build time. Build the client first, then export:
+
+```sh
+fw build --profile release
+fw export --target static --ssr --out export
+```
+
+The command builds `app.serverPkg`, starts it on a loopback port that it passes as `ADDR` and `PORT`, and asks `app.Handler` to render each page. The app needs no new code for its static routes. The server must serve through `app.Handler` and listen on `ADDR` or `PORT`. Anything the server needs to start, such as a database, it needs during the export too.
+
+| Written | Content |
+| --- | --- |
+| `<route>/index.html`, `404.html`, `<locale>/404.html` | The rendered pages |
+| `_fw/assets/`, public files | What the pages load |
+| `.br` and `.gz` siblings | For every text, script and Wasm file |
+| `fw-prerender.json` | The status and headers of each page, for a server or CDN to replay |
+
+**Routes.** Every registered pattern without a wildcard is exported, and a leading `{lang}` or `{locale}` is filled from the i18n locales. Other dynamic routes are skipped with a warning until the app lists their paths:
+
+```go
+var _ = app.WithStaticPaths(func(context.Context) ([]string, error) {
+	return []string{"/posts/hello", "/posts/goodbye"}, nil
+})
+```
+
+Pass that option to `app.New`. A listed path that answers 404 fails the export.
+
+**What is not exported.** A page that reads a cookie or header (`app.Cookie`, `app.Header`), sets a cookie, or is marked `private` or `no-store` is skipped with a warning and stays live. So is a route that answers 401 or 403. A redirect is recorded in the manifest only. Data that a loader takes from anywhere else is frozen at export time.
+
+**Content-Security-Policy.** The export has no per-request nonce and no `fw-request-id` meta. Inline scripts that the framework emitted are allowed by `'sha256-…'` hashes, so `script-src` holds no nonce. Style elements carry one nonce per build, listed in `style-src` with their hashes, so styles added by the client still apply. That nonce is public.
+
+**404 pages.** Each locale's `NotFound` page is rendered under two made-up paths. If it shows the path, or differs between them, it is exported as the client-rendered shell, and the browser renders it for the real location.
+
+**Serving it from the app.** `app.WithPrerendered` serves the exported pages with their headers, `ETag`/304 and the precompressed siblings, and renders everything else live: paths that were not exported, URLs with a query string, and on an i18n app requests that negotiate another locale.
+
+```go
+package main
+
+import (
+	"embed"
+	"io/fs"
+	"log"
+	"os"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+)
+
+//go:embed all:dist all:export
+var files embed.FS
+
+func main() {
+	dist, _ := fs.Sub(files, "dist")
+	export, _ := fs.Sub(files, "export")
+	a := app.New(nil)
+	handler := a.Handler(app.WithAssets(dist), app.WithPrerendered(export))
+	log.Fatal(app.ListenAndServe(os.Getenv("ADDR"), handler))
+}
+```
+
+An export made for another client build is ignored with a warning. A change to server content alone does not change the build hash, so export after every build. On a static host instead, apply the manifest's headers with the host's own configuration. Server islands, RPC calls and other dynamic endpoints need a server.
+
 ## Hydration & Browser Execution
 
 On the client (`//go:build js && wasm`), `a.Mount("#app")` (or `a.MountContext(ctx, "#app")`) inspects the mount root:

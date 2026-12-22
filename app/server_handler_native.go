@@ -176,6 +176,8 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 
 	earlyLinks := earlyHintLinksFor(opts, assets, a.clientLoadMode())
 	publicCache := publicCachePolicyFor(opts)
+	exporter := newPrerenderExporter(a, &cfg, compiledCSP, assets, effectiveBuild)
+	prerendered := newPrerenderedSite(a, &cfg, assets, effectiveBuild)
 	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if cfg.resolvedPeer {
@@ -272,6 +274,10 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			return
 		}
 
+		if exporter.serve(w, r) {
+			return
+		}
+
 		if len(earlyLinks) > 0 && r.Method == http.MethodGet {
 			w = newEarlyHintWriter(w, r, earlyLinks)
 		}
@@ -281,6 +287,10 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		ctx := WithRequestID(r.Context(), reqID)
 		r = r.WithContext(ctx)
 		w.Header().Set(HeaderFWRequestID, reqID)
+
+		if prerendered.serve(w, r) {
+			return
+		}
 
 		nonce := cfg.nonceFn(r)
 		applyContentPolicyHeaders(w.Header(), compiledCSP.forPath(p), nonce)

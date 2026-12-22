@@ -65,6 +65,8 @@ type handlerConfig struct {
 	rolling           rollingDeployConfig
 	maintenance       maintenanceConfig
 	security          securityHeaders
+	// prerendered is the export WithPrerendered serves.
+	prerendered fs.FS
 }
 
 // ReadinessCheck describes a dependency probe. Optional failures are reported
