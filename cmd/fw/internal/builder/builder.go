@@ -229,6 +229,13 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	if err != nil {
 		return res, err
 	}
+	// Dev builds keep both scripts readable; every other profile ships them
+	// minified, and the SRI digests below cover the minified bytes.
+	if opts.Profile != ProfileDev {
+		if wasmExecBytes, err = minifyScript("wasm_exec.js", wasmExecBytes); err != nil {
+			return res, err
+		}
+	}
 	weSum := sha256.Sum256(wasmExecBytes)
 	wasmExecName := fmt.Sprintf("wasm_exec.%s.js", hex.EncodeToString(weSum[:])[:12])
 	if err := os.WriteFile(filepath.Join(outDir, wasmExecName), wasmExecBytes, 0o644); err != nil {
@@ -238,6 +245,11 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 
 	// Generate static strict-CSP loader.<hash>.js.
 	loaderBytes := []byte(LoaderJS())
+	if opts.Profile != ProfileDev {
+		if loaderBytes, err = minifyScript("loader.js", loaderBytes); err != nil {
+			return res, err
+		}
+	}
 	ldSum := sha256.Sum256(loaderBytes)
 	loaderName := fmt.Sprintf("loader.%s.js", hex.EncodeToString(ldSum[:])[:12])
 	if err := os.WriteFile(filepath.Join(outDir, loaderName), loaderBytes, 0o644); err != nil {
