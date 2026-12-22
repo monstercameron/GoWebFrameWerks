@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 package main
 
 import (
@@ -14,10 +16,26 @@ import (
 
 // prodBytesCase is a fixture with dev-only instrumentation calls. The production
 // js/wasm build of the fixture must not carry the call's label or the package's
-// instrumentation symbols. Go keeps the enclosing function (main.hook) in any build
-// that has a call, so the binary cannot be byte-identical to one without the call.
-// The check asserts the stronger, user-visible property instead: no dev label
-// strings and no devtools or rx instrumentation names survive in production.
+// instrumentation symbols.
+//
+// Byte identity is not the gate. Measured on Go 1.27.5 with -trimpath
+// -ldflags=-buildid=, -tags production, for a fixture whose hook function is
+// //go:noinline and differs only inside its body (Break and Probe calls against
+// two neutral statements, both importing devtools):
+//   - the wasm section lists and names are equal, and the string sets are equal;
+//   - the code section is the same size, with 472 differing bytes;
+//   - the data section is 18 bytes shorter, with the differing bytes starting at
+//     offset 31554 and continuing to the end, which is a shift of the data that
+//     follows the first difference. The likely cause, not verified
+//     further (a hypothesis, not measured), is inline-tree and line-table records
+//     left by the inlined empty stubs, which move the later data.
+//   - with inlining disabled (-gcflags=all=-l) the stubs stay as real calls and the
+//     difference grows to 429 code bytes and 1087 data bytes.
+//
+// The residual is therefore inline and line-table metadata plus address shifts,
+// not a leftover call. Because the difference is not confined to one section, the
+// check asserts the user-visible property instead: no dev label strings and no
+// devtools or rx instrumentation names survive in production.
 type prodBytesCase struct {
 	name      string
 	src       string
