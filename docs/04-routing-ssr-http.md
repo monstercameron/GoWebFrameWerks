@@ -12,6 +12,8 @@ Create a router with `router.New(opts...)`. Supported `MuxOption`s:
 - `router.WithA11yFocus()` — moves focus cleanly on route transitions.
 - `router.WithHashMode()` — uses `#/path` hash routing for static hosts without SPA rewrites (cannot be combined with SSR; doing so raises `FW-ROUTER-HASH-WITH-SSR`).
 
+A client navigation that changes only the `#fragment` of the current route (for example `<a href="/#pricing">` on `/`) scrolls to the element with that id, and clicking the same link again scrolls again. `router.WithScroll(false)` turns that off, and browser back and forward keep the saved position.
+
 ### Go 1.22+ ServeMux Precedence, Orthogonal Layouts & Prefixes
 
 Route patterns follow `net/http.ServeMux` precedence (`/items/{id}`, `/files/{path...}`, exact `/{$}`). Ambiguous overlapping patterns fail fast at registration with `FW-ROUTER-CONFLICT`.
