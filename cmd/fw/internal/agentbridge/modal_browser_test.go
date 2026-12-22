@@ -13,19 +13,26 @@ import (
 // ModalDialog fixture in testdata/modal.
 func writeModalApp(t *testing.T, fw, work string) string {
 	t.Helper()
+	return scaffoldFixture(t, fw, work, "modal", "ui/app.go", "ui/focus_wasm.go", "ui/focus_native.go", "server/main.go")
+}
+
+// scaffoldFixture scaffolds an app with `fw new` in work, copies the named
+// files of testdata/<fixture> over it (server/main.go becomes cmd/server/main.go)
+// and points the module at this checkout. It returns the app directory.
+func scaffoldFixture(t *testing.T, fw, work, fixture string, files ...string) string {
+	t.Helper()
 	repo, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
 	run(t, work, fw, "new", "app")
 	appDir := filepath.Join(work, "app")
-	fixture := filepath.Join("testdata", "modal")
-	for _, from := range []string{"ui/app.go", "ui/focus_wasm.go", "ui/focus_native.go", "server/main.go"} {
+	for _, from := range files {
 		to := from
 		if from == "server/main.go" {
 			to = "cmd/server/main.go"
 		}
-		raw, err := os.ReadFile(filepath.Join(fixture, filepath.FromSlash(from)))
+		raw, err := os.ReadFile(filepath.Join("testdata", fixture, filepath.FromSlash(from)))
 		if err != nil {
 			t.Fatal(err)
 		}
