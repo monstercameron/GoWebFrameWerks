@@ -20,6 +20,10 @@ type statusRecorder struct {
 }
 
 func (sr *statusRecorder) WriteHeader(code int) {
+	if isInformational(code) {
+		sr.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !sr.wroteHeader {
 		sr.status = code
 		sr.wroteHeader = true

@@ -75,22 +75,80 @@ func applyHTTP2ServerConfig(srv *http.Server, opts *HTTP2Options) {
 
 // HTTP3Listener is a pluggable QUIC/HTTP/3 transport listener interface.
 // External QUIC implementations can satisfy this interface without adding
-// third-party dependencies to the root module.
+// third-party dependencies to the root module. The optional companion
+// interfaces HTTP3Shutdowner and HTTP3Liveness add graceful drain and
+// liveness reporting without changing this interface.
 type HTTP3Listener interface {
 	ListenAndServeHTTP3(ctx context.Context, addr string, handler http.Handler) error
 }
 
-// HTTP3Options configures HTTP/3 advertisement, WebTransport signaling, and
-// a pluggable HTTP3Listener.
+// HTTP3Shutdowner is an optional interface an HTTP3Listener implements to
+// drain. ShutdownHTTP3 calls it after readiness is withdrawn.
+type HTTP3Shutdowner interface {
+	Shutdown(ctx context.Context) error
+}
+
+// HTTP3Liveness is an optional interface an HTTP3Listener implements to report
+// whether its QUIC socket is serving. Up returns false while the listener is
+// binding, retrying, or stopped. WithHTTP3AltSvc follows it and sends
+// "Alt-Svc: clear" while HTTP/3 is down, so browsers stop trying a dead port.
+type HTTP3Liveness interface {
+	Up() bool
+}
+
+// ShutdownHTTP3 gracefully drains l when it implements HTTP3Shutdowner and
+// returns nil for listeners that do not. Call it after readiness is withdrawn
+// and before the final cancel of the context given to ListenAndServeHTTP3.
+func ShutdownHTTP3(ctx context.Context, l HTTP3Listener) error {
+	s, ok := l.(HTTP3Shutdowner)
+	if !ok {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return s.Shutdown(ctx)
+}
+
+// HTTP3RetryPolicy makes ListenAndServeHTTP3 supervise its listener: a failed
+// bind or serve error is reported to OnError and retried with exponential
+// backoff instead of being returned. The zero value of each field selects the
+// default noted on it.
+type HTTP3RetryPolicy struct {
+	// Initial is the first delay before a retry. Zero means 500ms.
+	Initial time.Duration
+	// Max caps the delay between attempts. Zero means 30s.
+	Max time.Duration
+	// MaxAttempts is the number of failed attempts before giving up and
+	// returning the last error. Zero retries until the context is done.
+	MaxAttempts int
+	// OnError, when set, observes every failed attempt (1-based).
+	OnError func(attempt int, err error)
+}
+
+// HTTP3Options configures HTTP/3 advertisement, WebTransport signaling, a
+// pluggable HTTP3Listener, and an optional supervision policy.
 type HTTP3Options struct {
 	AltSvcPort         int
 	AltSvcMaxAge       time.Duration
 	EnableWebTransport bool
 	Listener           HTTP3Listener
+	// Retry, when non-nil, retries failed attempts under the given policy.
+	// When nil, the first error from the listener is returned.
+	Retry *HTTP3RetryPolicy
 }
 
 // ListenAndServeHTTP3 starts an HTTP/3 server using opts.Listener, optionally
 // wrapping handler with Alt-Svc and RFC 9218 Priority headers when AltSvcPort > 0.
+// When the listener implements HTTP3Liveness, the Alt-Svc header follows it.
+//
+// With opts.Retry set, failed attempts are retried until ctx is done, so a
+// UDP port that is busy at boot does not take the process down. A context
+// cancellation returns nil. Drain the listener with ShutdownHTTP3.
+//
+// Note: a single UDP socket cannot use SO_REUSEPORT handover the way a TCP
+// listener can, so a restart briefly drops HTTP/3 and clients fall back to
+// HTTP/2 until the new process binds the port again.
 func ListenAndServeHTTP3(ctx context.Context, addr string, handler http.Handler, opts HTTP3Options) error {
 	if opts.Listener == nil {
 		return errcode.New(errcode.RPCBadRequest, "http3 listener must not be nil", nil)
@@ -99,17 +157,87 @@ func ListenAndServeHTTP3(ctx context.Context, addr string, handler http.Handler,
 		ctx = context.Background()
 	}
 	if opts.AltSvcPort > 0 {
-		handler = altSvcMiddleware(opts.AltSvcPort, opts.AltSvcMaxAge)(handler)
+		handler = http3AltSvc(opts.AltSvcPort, opts.AltSvcMaxAge, listenerLiveness(opts.Listener), false)(handler)
 	}
-	return opts.Listener.ListenAndServeHTTP3(ctx, addr, handler)
+	if opts.Retry == nil {
+		return opts.Listener.ListenAndServeHTTP3(ctx, addr, handler)
+	}
+	return serveHTTP3WithRetry(ctx, addr, handler, opts.Listener, *opts.Retry)
+}
+
+func serveHTTP3WithRetry(ctx context.Context, addr string, handler http.Handler, l HTTP3Listener, p HTTP3RetryPolicy) error {
+	if p.Initial <= 0 {
+		p.Initial = 500 * time.Millisecond
+	}
+	if p.Max <= 0 {
+		p.Max = 30 * time.Second
+	}
+	delay := min(p.Initial, p.Max)
+	for attempt := 1; ; attempt++ {
+		err := l.ListenAndServeHTTP3(ctx, addr, handler)
+		if err == nil || ctx.Err() != nil {
+			return nil
+		}
+		if p.OnError != nil {
+			p.OnError(attempt, err)
+		}
+		if p.MaxAttempts > 0 && attempt >= p.MaxAttempts {
+			return err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+		delay = min(delay*2, p.Max)
+	}
+}
+
+func listenerLiveness(l HTTP3Listener) func() bool {
+	if lv, ok := l.(HTTP3Liveness); ok {
+		return lv.Up
+	}
+	return nil
+}
+
+// WithHTTP3Liveness makes WithHTTP3AltSvc follow the liveness of l. Pass the
+// same listener that serves HTTP/3 through ListenAndServeHTTP3. Listeners that
+// do not implement HTTP3Liveness are treated as always up.
+func WithHTTP3Liveness(l HTTP3Listener) HandlerOption {
+	return handlerOptFn(func(c *handlerConfig) {
+		if lv, ok := l.(HTTP3Liveness); ok {
+			c.h3Liveness = lv
+		}
+	})
 }
 
 // WithHTTP3AltSvc emits standards-compliant Alt-Svc headers advertising HTTP/3
-// and sets RFC 9218 Priority hints (u=0, i for streaming SSR/SSE; u=1 for .wasm).
+// and sets RFC 9218 Priority hints: u=1 for .wasm, and u=0, i for documents
+// (Accept text/html or Sec-Fetch-Dest: document) and event streams. Other
+// responses, such as fonts and images, get no Priority header.
+// When WithHTTP3Liveness names the listener, the header is "Alt-Svc: clear"
+// while that listener is down.
+// This middleware only covers responses that reach the handler. Use AltSvc
+// outermost to cover public files and probes served ahead of it.
 func WithHTTP3AltSvc(port int, maxAge time.Duration) HandlerOption {
 	return handlerOptFn(func(c *handlerConfig) {
-		c.middlewares = append(c.middlewares, altSvcMiddleware(port, maxAge))
+		c.middlewares = append(c.middlewares, func(next http.Handler) http.Handler {
+			var live func() bool
+			if c.h3Liveness != nil {
+				live = c.h3Liveness.Up
+			}
+			return http3AltSvc(port, maxAge, live, true)(next)
+		})
 	})
+}
+
+// AltSvc returns middleware that sets an Alt-Svc header advertising HTTP/3 on
+// every response it wraps. Install it outermost, around the mux and any public
+// file or health handler, so those responses carry the advertisement too.
+func AltSvc(port int, maxAge time.Duration) func(http.Handler) http.Handler {
+	return http3AltSvc(port, maxAge, nil, false)
 }
 
 func altSvcHeaderValue(port int, maxAge time.Duration) string {
@@ -126,31 +254,44 @@ func altSvcHeaderValue(port int, maxAge time.Duration) string {
 	return `h3=":` + strconv.Itoa(port) + `"; ma=` + strconv.FormatInt(sec, 10)
 }
 
-func altSvcMiddleware(port int, maxAge time.Duration) func(http.Handler) http.Handler {
+// http3AltSvc advertises HTTP/3 on every response. A nil live means always up.
+// While live reports false it sends "Alt-Svc: clear" so clients forget the port.
+func http3AltSvc(port int, maxAge time.Duration, live func() bool, priority bool) func(http.Handler) http.Handler {
 	altSvc := altSvcHeaderValue(port, maxAge)
 	return func(next http.Handler) http.Handler {
 		if next == nil {
 			return nil
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Alt-Svc", altSvc)
-			applyPriorityHint(w.Header(), r)
+			h := w.Header()
+			if live == nil || live() {
+				h.Set("Alt-Svc", altSvc)
+			} else {
+				h.Set("Alt-Svc", "clear")
+			}
+			if priority {
+				applyPriorityHint(h, r)
+			}
 			next.ServeHTTP(wrapProtoWriter(w, r), r)
 		})
 	}
 }
 
+// applyPriorityHint sets RFC 9218 urgency. Wasm gets u=1. Documents and event
+// streams get u=0, i. Everything else, such as fonts and images, is left unset
+// so it does not outrank the loader and Wasm.
 func applyPriorityHint(h http.Header, r *http.Request) {
 	if r == nil || r.URL == nil {
 		return
 	}
-	p := r.URL.Path
-	if strings.HasSuffix(strings.ToLower(p), ".wasm") {
+	if strings.HasSuffix(strings.ToLower(r.URL.Path), ".wasm") {
 		h.Set("Priority", "u=1")
 		return
 	}
-	if headersContainSubstringFold(r.Header.Values("Accept"), "text/event-stream") ||
-		!strings.HasPrefix(p, "/_fw/assets/") {
+	accept := r.Header.Values("Accept")
+	if headersContainSubstringFold(accept, "text/event-stream") ||
+		headersContainSubstringFold(accept, "text/html") ||
+		strings.EqualFold(r.Header.Get("Sec-Fetch-Dest"), "document") {
 		h.Set("Priority", "u=0, i")
 	}
 }

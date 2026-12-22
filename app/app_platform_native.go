@@ -26,7 +26,10 @@ type App struct {
 	parallel      ParallelRunner
 	docFn         DocumentFunc
 	portalSlots   []string
+	bootIndicator bool
+	clientLoad    ClientLoad
 	globalCSS     []css.GlobalRule
+	cssExt        *cssExternal
 	onError       func(ctx context.Context, err error)
 	onMount       func(ctx context.Context)
 	i18nCfg       i18n.Config
@@ -41,6 +44,8 @@ type App struct {
 	buildHash     string
 	telemetry     *telemetryConfig
 	builds        buildVersions
+	// staticPaths holds the WithStaticPaths functions.
+	staticPaths []func(context.Context) ([]string, error)
 }
 
 func (a *App) setDocFn(fn DocumentFunc) {

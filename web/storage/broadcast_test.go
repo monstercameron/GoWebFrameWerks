@@ -233,13 +233,15 @@ func TestTwoTabsConcurrentIDBAndBroadcastChannelNoLostEntries(t *testing.T) {
 	viewB := &tabView{}
 
 	refresh := func(ctx context.Context, db *idb.DB, v *tabView) error {
+		// Lock around the read too, as a tab does one thing at a time. Otherwise
+		// a slow refresh could overwrite a newer view with its older read.
+		v.mu.Lock()
+		defer v.mu.Unlock()
 		keys, err := readAllKeys(ctx, db)
 		if err != nil {
 			return err
 		}
-		v.mu.Lock()
 		v.keys = keys
-		v.mu.Unlock()
 		return nil
 	}
 
@@ -301,6 +303,12 @@ func TestTwoTabsConcurrentIDBAndBroadcastChannelNoLostEntries(t *testing.T) {
 			t.Fatalf("%s observed %v, want %v (lost entry!)", label, got, want)
 		}
 	}
+
+	stored, err := readAllKeys(tabACtx, dbA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkKeys("The database", stored)
 
 	viewA.mu.Lock()
 	gotA := append([]string(nil), viewA.keys...)

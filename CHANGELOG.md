@@ -6,6 +6,151 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.20.0] - 2026-12-22
+
+Smaller pages and safer responses by default (gzip, SSR security headers, ETags for public files), control over when the Wasm download starts, a per-path Content-Security-Policy, request reads during SSR, new components (modal dialogs, iframes, responsive images), Markdown content, and a managed-browser test lane. Some defaults changed, so read [Behaviour changes](#behaviour-changes) before upgrading. See the [migration notes](docs/07-cli-mcp-testing-security.md#migrating-to-v1200), the [API changelog](docs/api-changelog.json) and the [debugging guide](docs/14-devtools-and-debugging.md).
+
+### Added
+
+**Server and SSR**
+
+- `app`: `WithCompression(level)` and `WithoutCompression()` set gzip for SSR documents and text public files (#166).
+- `app`: `WithEarlyHints` sends `Link` preload headers, and a 103 Early Hints response on HTTP/2 and later, for the loader, the Wasm module and any `PreloadHint` (#187).
+- `app`: `WithClientLoad(LoadEager | LoadAfterPaint | LoadIdle)` chooses when an SSR page starts its Wasm download (#168).
+- `app`: `WithBootIndicator` shows a progress bar while the Wasm loads. The loader sets `data-fw-boot` on `<html>` and dispatches `fw:boot-progress` and `fw:boot-error` (#164).
+- `app`: `CSP` and `CSPForPath` add sources to the SSR Content-Security-Policy per app and per path, keeping the defaults and the nonce. Invalid sources fail with `FW-APP-CSP-SOURCE` (#207).
+- `app`: `WithPermissionsPolicy`, `WithCrossOriginResourcePolicy`, `WithCrossOriginOpenerPolicy`, `WithHSTS` and `WithContentLanguage` configure the SSR security headers (#186).
+- `app`: `Cookie(ctx, name)` and `Header(ctx, name)` read the visitor's request during SSR, buffered or streamed (#182).
+- `app`: `WithExternalCSS` and `WithExternalCSSAbove` move global and token CSS into one content-hashed, cacheable sheet (#169).
+- `app`: `PublicCache(policy)` sets Cache-Control per public-file path (#167).
+- `app`: `WithPrerendered` and `WithStaticPaths` serve prerendered pages. `fw export --target static --ssr` writes them (#177).
+- `app`: `NewConcurrencyGateWith` takes `GateExempt`, `GateOnShed` and `GateOnShedFunc` (#191).
+- `app`: `AltSvc`, `ShutdownHTTP3` and `WithHTTP3Liveness` cover HTTP/3 advertisement, shutdown and liveness. `HTTP3Options.Retry` sets a retry policy. The adapter is the nested `app/h3quic` module (#176).
+- `app`: `EnhanceLive` keeps enhancing elements that are added later, and `EnhanceOnViewport` enhances elements already in view at once (#192).
+- `rpc`: `CallFromContext`, `Cookie` and `RequestHeader` let a handler read the request in HTTP, SSR, form, stream and upload calls (#201).
+- `rpc`: `JSONCodec()` is exported, and the registry supplies it as the boot codec (#199).
+- `storage`: `CookieSignal` is a reactive signal backed by one cookie, usable in the browser and during SSR (#188).
+- `router`: `StickyQuery` keeps named query parameters, with a trailing `*` for a prefix, across in-app navigations. `WithoutStickyQuery` and `LinkOptions.NoStickyQuery` opt out (#200).
+- `router`: `(*Mux).Patterns()` lists the registered route patterns (#177).
+- `router`: `WithViewTransition` now also puts the `@view-transition` rule in SSR documents (#165).
+- `css`: `ViewTransition` emits the `@view-transition` rule, with `ViewTransitionNavigationAuto` or `ViewTransitionNavigationNone` (#165).
+- `head`: `Link` and `MetaMedia` emit icon, manifest, feed and media tags, with type, title, hreflang, media and sizes (#159).
+- `head`: `PrePaint` sets an attribute on `<html>` before first paint, from a listed storage key, a cookie, `prefers-color-scheme` or a fallback (#181).
+- `i18n`: `Config.NoAcceptLanguage` and `Config.NoCookie`, `Path`, `BoundLocale` and `WithDefaultLocale` for path-prefixed sites. A route-bound locale sets the document `lang` (#160).
+- `i18n`: `MergePlurals` combines plural tables, and `Plural` falls back to `key.<category>` and then `key.other` (#193).
+- `sanitize`: `ProsePolicy`, `Policy.Clone` and `Policy.With` for Markdown and prose output (#196).
+
+**Components and HTML**
+
+- `h`: `Group` bundles children. `Items` is now a deprecated alias of it (#184).
+- `h`: `WithContext(ctx, node)` passes the page's values into `If`, `Switch`, `Key` and `For` branches (#203).
+- `h`: `RawFragment(sanitize.SafeHTML)` inserts sanitized HTML with no wrapper element (#206).
+- `h`: `IFrame` renders an embed from an allow-list of origins, with a required title, sandbox, Permissions Policy features and referrer policy. `Elem` still blocks `iframe`. With the boot replay, `h.On("load")` and `h.On("error")` also run for an image or frame that finished before hydration (#208).
+- `h`: `ModalDialog` binds a `<dialog>` to an open signal, and `ModalBody` renders only while it is open (#205).
+- `h`: `Image` takes `ImageEager`, `ImageFetchPriority`, `ImageDecoding` and `ImageAboveFold` (#190).
+- `h`: `fw build` writes responsive AVIF, WebP and JPEG or PNG variants when `fw.json` has an `images` section (#194). `ParseImageManifest`, `ImageFallback` and `ImageEntry.Negotiate` render the `<picture>` from `fw-images.json`.
+- `h`: `NewSVGSymbol`, `SVGSprite`, `SVGSymbol.Use` and `UseLabelled` draw a repeated icon with `<use>` (#185).
+- `a11y`: `SkipLinkWith` takes a `css.Style` override, and `SkipLink` follows the theme tokens (#189).
+- `web/intl`: `DateTimeOptions` gains `Year`, `Month`, `Day` and `Weekday` (#163).
+- `web/observers`: `ScrollSpy` reports the section in the top 40% of the viewport (#192).
+
+**Other packages**
+
+- `auth`: `HashPassword` and `VerifyPassword` use Argon2id in PHC form, with a rehash flag. `NewTOTPSecret`, `TOTPURI` and `VerifyTOTP` check RFC 6238 one-time codes and refuse a code that was already accepted. Native builds only (#198).
+- `content/markdown`: `Render` turns CommonMark and GFM tables into sanitized HTML with heading IDs, safe links and lazy images. `Meta` gives a table of contents, excerpt and reading time, and `Loader` feeds `content.LoadCollection`. Native builds only (#197).
+- `replay`: `DiffHTML`, `Stamp`, `ValidateExpectations` and `ReportOf` record a baseline, check its hashes and report the first divergence (#130).
+
+**Tooling and agents**
+
+- `fw test`: `--lane matrix` runs the `fw_matrix` checks and fails on accessibility findings that the `dev.matrix` baseline in `fw.json` does not accept (#140).
+- `fw test`: the `browser` and `perf` lanes run in the managed browsers of a running `fw dev` (#131). `fw_test_run` writes a run record, and `fw_test_failures` reads back the failing lanes and their artifacts (#131).
+- `fw replay run` plays a `.fwreplay.json` into a managed browser or the testkit, and reports the first step whose DOM differs. It exits 1 on divergence (#130).
+- `fw export --target static --ssr` prerenders SSR pages to static files with hash-based CSP (#177).
+- `fw size` breaks Wasm down by package, and `--page` splits the served CSS by source (#173, #169).
+- `fw check` reports framework and Wire module versions that do not work together, validates procedure bindings and flags deployment mistakes (#95).
+- `fw generate` writes the form fields, table columns and tool examples that `fw.gen.json` selects (#95).
+- `fw_route_list` finds `Handle`, `HandleIndex` and `HandleFunc` registrations (#156).
+- `fw_cpu_profile` gives the Go file and line of each Wasm function (#142).
+- `fw_console` names Wasm frames from the app's symbol map (#127). `fw_wait_for` accepts `noPendingResources` (#127).
+- `fw_net_fault` closes a gRPC-WebSocket by method and takes binary bodies with `bodyBase64` (#143).
+- `fw_a11y_audit` names the source of each finding (#139). `fw_matrix` runs an accessibility check in every cell and reports i18n keys with no message in the cell's locale (#140).
+- `fw_profile` runs its actions as trusted input in a managed browser (#137).
+- `fw_server_log` returns the app server's recent output and any startup failure (#161).
+- `fw` commands answer `--help`, `-h` and `fw help <command>` with their flags and an example (#180).
+- `fw help` lists every flag each command's parser accepts, once, with the default the parser gives, and a test fails when the help drifts from the parsers (#161).
+- Agent skills `debug-a-page` and `test-a-change`, with matching MCP prompts, and a seeded-bug eval (#133).
+- `fw vet` reports `FW-VET-BRANCH-CTX` and `FW-VET-DEVTOOLS-TEST`, and flags bare-scheme and wildcard CSP sources (#203, #128, #207).
+- `fw_signal_list`, `fw_signal_set` and the devtools signals API use a dev signal's automatic name, so it can be read and set (#179).
+- `fw symbolicate --wasm` maps `wasm-function` frames to Go file and line for dev and stripped modules, and `fw_wasm_debug` breaks at a Go line, steps by Go line and reads raw linear memory at the pause (#145).
+- `fw new` pins a released framework version in the generated `go.mod`. The feed template pins Wire v0.3.0 (#95). Its publish goes through the idempotency middleware, so a retry with the same `Idempotency-Key` commits one post, and its auth gate and retry are tested and run by `feedctl` in CI (#97).
+- `scripts/downstream/feedproof` runs the feed end to end with published Widgets and Wire: two servers on one PostgreSQL database, Chrome, a native gRPC client and MCP tools. It covers a streamed suggestion, an approval with a lost reply, and a rolling restart under a tab built with v1.19.0 (#97). See the [feed integration status](docs/feed-integration.md).
+- A Chrome DevTools extension with a GoWebFrameWerks panel for components, signals, causality, breaks and probes. Its Recorder export writes `.fwreplay.json` (#146).
+- In `fw dev` builds, event handlers, effects, timers and RPC completions run as console tasks, so async stacks name their origin. `window.__FW_ASYNC_STACKS = false` turns this off (#146).
+- `fw dev` shows a recovered handler or render panic in the dev overlay with its code and hint (#195).
+
+### Behaviour changes
+
+- **gzip is on by default** for SSR documents and text public files, with q-values in `Accept-Encoding`. Use `WithoutCompression()` behind a CDN that already compresses, or on a page that reflects request input next to a secret that is not in a cookie (#166).
+- **Wasm preload is low priority.** Under SSR the preload and the loader's fetch carry `fetchpriority="low"`, so fonts and images come first. The default is `LoadEager`, which keeps the preload. Use `LoadAfterPaint` or `LoadIdle` to move the download later (#168).
+- **Fewer hydration marker comments.** A bound text or number that is the only child of its element writes no closing marker. Hydration is unchanged, but exact-HTML snapshots of SSR output change (#185).
+- **SSR security headers are on by default.** `Permissions-Policy` turns off `hid`, `midi`, `serial`, `usb` and `xr-spatial-tracking`. `Cross-Origin-Resource-Policy: same-origin` is sent on HTML. `Strict-Transport-Security` (one year, no `includeSubDomains`) is sent only over HTTPS, never for `localhost` or an IP literal. `Content-Language` follows the locale when `WithI18n` is set. `Cross-Origin-Opener-Policy` stays off unless it is enabled (#186).
+- **The SSR route cache does not store a render that read a cookie or header.** Routes that read nothing stay cacheable (#182).
+- **Boot codec defaults to JSON** when `app.WithRPC` is set, so `router.Loaded` data needs no `WithBootCodec`. An explicit codec still wins (#199).
+- **`fw test --lane browser` runs in managed browsers** unless `--url` or `--script` is given. It needs a running `fw dev` (#131).
+- **`fw test --lane perf` checks Web Vitals** against fixed thresholds in a managed browser. Without one it was skipped (#131).
+- **`LiveCollection` `stop()` inside a poll returns without waiting** for the poll to end. It used to deadlock when a watcher or `load` called it (#132).
+- **Shed requests get `Cache-Control: no-store`** from the default 503 of the concurrency gate (#191).
+- **`fw dev` builds into `.fw/dev`**, so a development rebuild no longer replaces the release `dist`. A server built without `-tags=production` logs at startup that development checks are on (#174).
+- **`fw release` minifies `loader.js` and `wasm_exec.js`** before hashing, so SRI and the manifest describe the minified bytes. It ships the smaller of the raw Wasm and the `wasm-opt` build after Brotli (#170, #175).
+- **`/_fw/assets` never serves** `*.map`, `*.sym`, `*.sym.json` or `*.debug.wasm`, or a compressed copy of one (#175).
+- **Native number formatting matches Chromium** for `es`, `es-MX`, `ar`, `pl`, `pt-PT` and other locales, so server output for them changes (#162).
+- **`h.Items` is deprecated** in favour of `h.Group`. It still works (#184).
+- **`app.RenderNodeSSR` compiles in Wasm builds** and panics with `FW-APP-INVALID-CONFIG` there. It used to fail to build (#183).
+- **`devtools.Break` pauses in a person's tab.** In `fwdev` builds an unconfigured `Break` runs a `debugger` statement, so Chrome pauses when DevTools is open. A managed agent session only records (#128). Production builds are unchanged.
+- **Dev signals are named by source location** (`dir/file.go:line`) in `fwdev` builds unless they have a `DevKey` (#179).
+- **`fw check` fails** on framework or Wire versions that cannot be used together (`FW-CHECK-VERSION`, `FW-CHECK-PROVIDER`), on unbound typed procedures (`FW-CHECK-BINDING`) and on deployment mistakes (`FW-CHECK-DEPLOY`) (#95).
+- **In a managed browser, a write already delivered to the page is not sent again** when the page drops. The caller gets `FW-MCP-PAGE-LOST`, which is not retryable. Reads and writes still queued for the page are sent to the page that reconnects (#180).
+- **Public files carry an ETag and answer `If-None-Match` with 304** (#167).
+
+### Changed
+
+- The feed from `fw new` keeps its server-rendered posts at hydration (#97).
+- A keyed RPC query (`rx.WithKey`) puts its server-rendered value in the page's boot data without a codec option. The client reuses it at hydration and does not fetch again. The page then carries the whole query result, so return only what the visitor may see (#97).
+- A streamed SSR frame carries its CSS and resource data before its template and ends with an empty comment (no issue).
+- The default inline CSS merges adjacent rules of one `@layer`, which keeps the cascade order and shrinks the page (#169).
+
+### Fixed
+
+- A streamed `h.Suspense` section no longer goes blank when the network splits the response inside its chunk. The browser swapped in a template that was only partly parsed. Earlier releases have this fault too (no issue).
+- Same-route `#fragment` links scroll to their target, and clicking the same hash again scrolls again (#158).
+- `head.Link` and `head.Alternate` no longer replace each other's `<link>` nodes after hydration (#159).
+- A preload link has its `as` and `crossorigin` set before it is connected, so Chrome fetches it in the right mode (#202).
+- Server-side `web/storage` is scoped to one request. Writes made during an SSR render no longer reach later requests (#178).
+- `fw dev` proxies a compressed HTML response without breaking it, and keeps a stream whose app answered before the request body was passed on (#204, #143).
+- A gRPC-WebSocket closed with an error code now lets the client read the code. The close frame is sent, the server half-closes and discards unread input for at most one second, so a client's unread input cannot reset the socket before the frame arrives (no issue).
+- `fw dev` opens the browser only after the first build succeeds, shows a failed build in the page, and reconnects at once after a reload (#180).
+- `fw vet` no longer reports browser-only files for `FW-VET-GLOBAL-SIGNAL`, and patches `FW-VET-WASM-REFLECT-SORT` only when the rewrite compiles (#172).
+- `fw new` never writes a `+dirty` or pseudo-version into `go.mod` (#95).
+- `fw_trace` and `fw_profile` report a failed restore of the emulated CPU rate instead of dropping it, and a Linux browser test checks the rate during and after a throttled trace (#157).
+- `fw_navigate` and `fw_reload` on a managed browser return once the new page has connected, so the next call acts on it and not on the page being replaced (no issue).
+- `fw dev` pages close their live-reload stream when they go into the back/forward cache. Six held streams used up the browser's connections, and the app's own requests then waited. A restored page that missed a build loads again (no issue).
+- `fw dev` shows the build state or the build error on the page it serves before the first build, and names no asset that does not exist yet (no issue).
+- The app answers `/favicon.ico` with 204 when it has no icon file or route, in place of a logged 404 (no issue).
+- The feed from `fw new` shows a sign-in form to a browser without a session, where it sent a bare 401 (no issue).
+- A closed or hung tab stops being listed by `fw_browser_list` after 30 seconds without a reply, and `fw_signal_list` says when it lists only keyed and registered signals (#171).
+- The loader reports a Wasm HTTP error as an HTTP error, not as an SRI failure (#164, #168, #170).
+- The replay DOM diff no longer panics on non-ASCII text in a script or style block (#132).
+- Hydrated elements run their `OnUnmount` hook, including inside `If` branches and keyed rows. The same fix applies to `testkit` (no issue).
+- A list inside a static element after a conditional no longer fails hydration (#185).
+
+### Known limits
+
+- Go writes no DWARF for `js/wasm`. TinyGo's DWARF does not map to the final module under asyncify, so `fw dev --compiler tinygo --debug` is not recommended (#134).
+- Delve does not support `windows/arm64`, so `fw debug` reports `FW-DEBUG-DLV-MISSING` there.
+- macOS has no parent-death signal: a force-killed `fw` leaves the app server running.
+
+---
+
 ## [1.19.0] - 2026-12-20
 
 Debugging and testing that a coding agent can drive through `fw dev` and `fw mcp` (#135), and opt-in build retirement, SSR shell fallback and resolved-peer checks (#110, #93, #106). The branch that carried this work was numbered 1.18.0 before another 1.18.0 was published, so it ships as 1.19.0. See the [migration notes](docs/07-cli-mcp-testing-security.md#migrating-to-v1190) and the [debugging guide](docs/14-devtools-and-debugging.md).
@@ -995,7 +1140,7 @@ This release renames or re-shapes about 270 exported functions and methods and r
 - **validate (`validate/pattern.go`):** pattern matching allocated more on Go 1.25.0 (5 allocs/op vs 1 on Go 1.27.3) because two state slices were passed by pointer into a recursive closure and escaped to the heap under the older escape analysis; `addState` now takes and returns the slice: 3 allocs/op on Go 1.25.0, 1 on Go 1.27.3, behaviour unchanged (pattern fuzz target run 20 s clean).
 - **Allocation tests (`internal/racedetect`, `*/wave2_alloc_test.go`):** new test-only package `internal/racedetect` (build-tag pair, imported only by `_test.go` files, adds nothing to client builds); every allocation-count assertion in the repository skips under the race detector, which changes allocation counts. The rx `KeyedList` exact-equality allocation check became a ceiling (Go 1.25.0 allocates 1 where Go 1.27.3 allocates 2); the validate `Pattern` ceiling is 3, with both measurements in a comment.
 - **app telemetry scrub test (`app/bugfix_runtime_fuzz_test.go`):** the test no longer searches the whole log for a 3-digit secret: CI failed when `999` appeared inside the logger's own nanosecond timestamp; the test logger drops the time field, secrets are unmistakable tokens, and a new case pins that numeric values in `password=` position are redacted. No redaction gap existed.
-- **cmd/fw tests (`cmd/fw/internal/builder/builder_test.go`, `cmd/fw/internal/mcpserver/tools_extended_test.go`):** two fixtures declared `go 1.27.0`, which the Go 1.25.0 floor rejects (now `go 1.25.0`); the dual-SIMD release test skips when the toolchain rejects `GOEXPERIMENT=simd`. Product limitation, stated plainly: `--dual-simd` / SIMD builds need a newer Go than the declared 1.25.0 floor.
+- **cmd/fw test files (`cmd/fw/internal/builder/builder_test.go`, `cmd/fw/internal/mcpserver/tools_extended_test.go`):** two fixtures declared `go 1.27.0`, which the Go 1.25.0 floor rejects (now `go 1.25.0`); the dual-SIMD release test skips when the toolchain rejects `GOEXPERIMENT=simd`. Product limitation, stated plainly: `--dual-simd` / SIMD builds need a newer Go than the declared 1.25.0 floor.
 
 ## [1.4.10] - 2026-12-18
 

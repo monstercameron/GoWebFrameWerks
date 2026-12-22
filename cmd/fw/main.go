@@ -70,6 +70,22 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return exitUsageOrConfig
 	}
 
+	if len(rest) > 1 && rest[0] == "help" {
+		h, ok := helpFor(rest[1])
+		if !ok {
+			fmt.Fprintf(stderr, "fw: no help for %q; run fw help for the commands\n", rest[1])
+			return exitUsageOrConfig
+		}
+		printCommandHelp(stdout, rest[1], h)
+		return exitOK
+	}
+	if len(rest) > 1 && wantsHelp(rest[1:]) {
+		if h, ok := helpFor(rest[0]); ok {
+			printCommandHelp(stdout, rest[0], h)
+			return exitOK
+		}
+	}
+
 	if len(rest) == 0 || rest[0] == "--help" || rest[0] == "-h" || rest[0] == "help" {
 		printUsage(stderr)
 		if len(rest) == 0 {
@@ -88,6 +104,13 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	emit := func(code int, data any, diags []diag.Diagnostic, warns []string) int {
 		if diags == nil {
 			diags = []diag.Diagnostic{}
+		}
+		for i := range diags {
+			if diags[i].Code == "FW-CLI-USAGE" && !strings.Contains(diags[i].Message, "--help") {
+				if _, ok := helpFor(cmdName); ok {
+					diags[i].Message += "; " + usageHint(cmdName)
+				}
+			}
 		}
 		if warns == nil {
 			warns = []string{}
@@ -131,6 +154,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return runWireCommand(ctx, cmdName, cmdArgs, jsonOut, configPath, stdout, stderr, emit)
 	case "debug":
 		return runDebugCommand(ctx, wd, cmdArgs, jsonOut, stdin, stdout, stderr, emit)
+	case "replay":
+		return runReplayCommand(ctx, wd, cmdArgs, jsonOut, stdout, stderr, emit)
 	case "version":
 		if len(cmdArgs) != 0 {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "version takes no arguments"}}, nil)
@@ -260,6 +285,24 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		return emit(exitOK, res, nil, nil)
 
+	case "generate":
+		force := len(cmdArgs) == 1 && cmdArgs[0] == "--force"
+		if len(cmdArgs) > 0 && !force {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw generate [--force]"}}, nil)
+		}
+		res, err := tools.GenerateFeed(wd, force)
+		if err != nil {
+			code := exitUsageOrConfig
+			if errors.Is(err, tools.ErrGeneratedEdited) {
+				code = exitConflict
+			}
+			return emit(code, nil, []diag.Diagnostic{{Code: "FW-CONFIG", Severity: "error", Message: err.Error()}}, nil)
+		}
+		if !jsonOut {
+			fmt.Fprintf(stderr, "generated: %d written, %d removed, %d unchanged\n", len(res.Written), len(res.Removed), len(res.Unchanged))
+		}
+		return emit(exitOK, res, nil, nil)
+
 	case "gen-routes":
 		outFile, pkgName, errMsg := parseGenRoutesFlags(cmdArgs, wd)
 		if errMsg != "" {
@@ -335,6 +378,10 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		} else if len(twVet.Diagnostics) > 0 {
 			return emit(exitFailure, nil, twVet.Diagnostics, nil)
 		}
+		if outDir == "" && builder.Profile(profileStr) == builder.ProfileDev {
+			// A dev build never writes app.outDir, which the release build owns (#174).
+			outDir = builder.DevOutDir(wd)
+		}
 		buildCfg := cfg
 		if islandsOnly {
 			modPath, err := builder.ResolveModulePath(wd)
@@ -374,6 +421,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		if !jsonOut {
 			fmt.Fprintf(stderr, "built %s (%d bytes raw)\n", res.WasmFile, res.RawBytes)
+			for _, note := range res.Notes {
+				fmt.Fprintln(stderr, note)
+			}
 		}
 		return emit(exitOK, res, res.Diagnostics, res.Warnings)
 
@@ -399,15 +449,27 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if err != nil {
 			return emit(exitFailure, res, res.Wasm.Diagnostics, res.Wasm.Warnings)
 		}
+		report, reportWarns, repErr := builder.ReportRelease(res.Wasm.OutDir)
+		warns := append(res.Wasm.Warnings, reportWarns...)
+		if repErr != nil {
+			warns = append(warns, repErr.Error())
+		}
 		if !jsonOut {
 			fmt.Fprintf(stderr, "release built: %s + %s\n", res.Wasm.WasmFile, res.ServerBin)
+			for _, note := range res.Wasm.Notes {
+				fmt.Fprintln(stderr, note)
+			}
+			fmt.Fprintf(stderr, "release output %s: %d files, %d bytes embedded in the server binary\n", report.Dir, report.Files, report.Bytes)
 		}
-		return emit(exitOK, res, res.Wasm.Diagnostics, res.Wasm.Warnings)
+		return emit(exitOK, struct {
+			builder.ReleaseResult
+			Dist builder.ReleaseReport `json:"dist"`
+		}{res, report}, res.Wasm.Diagnostics, warns)
 
 	case "export":
 		opts, pprOpts, ok := parseExportFlagsWithPPR(cmdArgs, wd, cfg)
 		if !ok {
-			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw export --out <dir> --target <host> [--ppr]"}}, nil)
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw export --out <dir> --target <host> [--ppr] | --out <dir> --target static --ssr"}}, nil)
 		}
 		res, err := builder.Export(opts)
 		if err != nil {
@@ -483,6 +545,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if err != nil {
 			return emit(exitFailure, rep, []diag.Diagnostic{{Code: "FW-SIZE", Severity: "error", Message: err.Error()}}, rep.Warnings)
 		}
+		if !jsonOut {
+			_, _ = io.WriteString(stdout, tools.SizeTable(rep))
+		}
 		if !rep.BudgetPassed {
 			return emit(exitPolicyGate, rep, rep.Diagnostics, rep.Warnings)
 		}
@@ -508,7 +573,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			}
 			_, _ = io.WriteString(stdout, outText)
 		}
-		return emit(exitOK, res, nil, nil)
+		return emit(exitOK, res, nil, res.Warnings)
 
 	case "buildreport":
 		if len(cmdArgs) > 0 {
@@ -639,6 +704,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if errMsg != "" {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
+		testOpts.Matrix = mcpserver.RunMatrixLane
+		testOpts.Managed = mcpserver.RunManagedLane
 		rep := tools.RunTestsWithOptions(ctx, wd, cfg, testOpts)
 		var allDiags []diag.Diagnostic
 		for _, l := range rep.Lanes {
@@ -1223,6 +1290,11 @@ func parseSizeFlags(args []string) (tools.SizeOptions, string) {
 			opts.WasmPath = args[i]
 		case strings.HasPrefix(a, "--wasm="):
 			opts.WasmPath = strings.TrimPrefix(a, "--wasm=")
+		case a == "--page" && i+1 < len(args):
+			i++
+			opts.Page = args[i]
+		case strings.HasPrefix(a, "--page="):
+			opts.Page = strings.TrimPrefix(a, "--page=")
 		case a == "--routes-dir" && i+1 < len(args):
 			i++
 			opts.RoutesDir = args[i]
@@ -1575,6 +1647,9 @@ func parseExportFlagsWithPPR(args []string, wd string, cfg config.Config) (build
 			opts.PrecompressedEdge = true
 		case a == "--allow-csr-fallback":
 			opts.AllowCSRFallback = true
+		case a == "--ssr":
+			opts.SSR = true
+			opts.ProjectDir = wd
 		case a == "--ppr":
 			pprOpts.Enabled = true
 		case a == "--base" && i+1 < len(args):
@@ -1591,7 +1666,7 @@ func parseExportFlagsWithPPR(args []string, wd string, cfg config.Config) (build
 			return opts, pprOpts, false
 		}
 	}
-	if opts.OutDir == "" || opts.Target == "" {
+	if opts.OutDir == "" || opts.Target == "" || (opts.SSR && pprOpts.Enabled) {
 		return opts, pprOpts, false
 	}
 	return opts, pprOpts, true
@@ -1666,22 +1741,23 @@ Commands:
   add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
   build               Build client Wasm bundle (--profile release|dev|tinygo [--fast-no-dwarf] [--simd] [--experimental] [--islands] [--element <tag>]; --fast-no-dwarf adds -ldflags=-w to dev builds, which does not strip the Wasm name section)
   release             Build production Wasm + static server binary (--docker [--force] [--dual-simd] [--experimental])
-  export              Export static/CDN bundle (--out <dir> --target <host> [--ppr])
+  export              Export static/CDN bundle (--out <dir> --target <host> [--ppr] | --target static --ssr to prerender pages)
   deploy              Deploy to fly, cloudflare, github-pages, k8s, or systemd (--target <host> [--app <name>] [--dry-run])
   audit               Run security scorecard audit (--json)
-  test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf [--experimental] | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)
+  test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf,matrix [--experimental] | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)
   soak                Run headless Chromium randomized UI soak test (--url <url> [--duration 30s] [--actions 0] [--seed 1] [--interval-ms 25])
   vet                 Run GoWebFrameWerks static AST checks ([dir|./...] [--perf for scaling trap audit])
   fix                 Run automated AST codemods (--dry-run | --write)
   workbench           Start isolated component story workbench (--addr :3030 | --list)
   doclint             Run 5-pillar documentation linter
-  size                Analyze Wasm size, heavy imports, and per-route budgets (--wasm <path> --route-budget <route>=<bytes>)
+  size                Analyze Wasm size, heavy imports, per-route budgets, and CSS by source (--wasm <path> --page <dist dir, html file or URL> --route-budget <route>=<bytes>)
   symbolicate         Symbolicate a Wasm stack trace (--wasm <path> --stack <trace|file>)
   buildreport         Analyze compiler actiongraph timings
   reprobuild          Verify reproducible SHA-256 Wasm builds
   doctor              Verify toolchain dependencies (--fix)
   import <file>       Convert static HTML5/JSX to Go h.* + css.Style
   extract-i18n        Extract i18n translation keys (--format xliff|json --out <path> --locale en)
+  generate            Write the forms, tables and tool examples fw.gen.json selects from the shared contract [--force]
   gen-routes          Generate compile-time type-checked route constructors (--out routes_gen.go --package routes)
   update              Upgrade go.mod version and run AST migrations (--to <version> [--dry-run], default the version this fw pins)
   version             Print the fw CLI version and the framework version the project requires (also --version)
@@ -1700,6 +1776,7 @@ Commands:
 // the envelope would otherwise drop.
 func checkEnvelopeDiagnostics(rep tools.CheckResult) []diag.Diagnostic {
 	var all []diag.Diagnostic
+	all = append(all, rep.Framework.Diagnostics...)
 	all = append(all, rep.Vet.Diagnostics...)
 	all = append(all, rep.DocLint.Diagnostics...)
 	all = append(all, rep.DevBuildErr...)

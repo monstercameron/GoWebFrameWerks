@@ -23,28 +23,23 @@ func openTab(ctx context.Context, b *cdp.Browser, newTab bool) (*cdp.Session, st
 		if err != nil {
 			return nil, "", err
 		}
-		var out struct {
-			TargetInfo cdp.TargetInfo `json:"targetInfo"`
-		}
-		if err := page.Call(ctx, "Target.getTargetInfo", nil, &out); err != nil {
+		info, err := page.CurrentTarget(ctx)
+		if err != nil {
 			return nil, "", err
 		}
-		return page, out.TargetInfo.TargetID, nil
-	}
-	var out struct {
-		TargetID string `json:"targetId"`
+		return page, info.TargetID, nil
 	}
 	// A window of its own keeps both tabs visible, so neither is throttled.
-	err := b.Client().Call(ctx, "Target.createTarget", map[string]any{"url": "about:blank", "newWindow": true}, &out)
+	targetID, err := b.Client().CreateTarget(ctx, "about:blank", true)
 	if err != nil {
 		return nil, "", err
 	}
-	page, err := b.Client().Attach(ctx, out.TargetID)
+	page, err := b.Client().Attach(ctx, targetID)
 	if err != nil {
-		closeTarget(b, out.TargetID)
+		closeTarget(b, targetID)
 		return nil, "", err
 	}
-	return page, out.TargetID, nil
+	return page, targetID, nil
 }
 
 // closeTarget closes a tab, ignoring a browser that is already gone.
@@ -52,7 +47,7 @@ func closeTarget(b *cdp.Browser, targetID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), attachTimeout)
 	defer cancel()
 	// Nothing to do on failure: the tab dies with its browser.
-	_ = b.Client().Call(ctx, "Target.closeTarget", map[string]any{"targetId": targetID}, nil)
+	_ = b.Client().CloseTarget(ctx, targetID)
 }
 
 // childTarget is a worker or frame attached to a managed tab.
@@ -89,30 +84,24 @@ func trackTargets(ctx context.Context, client *cdp.Client, page *cdp.Session, st
 	run, cancel := context.WithCancel(context.Background())
 	t := &targetTracker{
 		client: client, page: page.ID(), store: store, shared: shared, cancel: cancel,
-		attached: client.Subscribe("", "Target.attachedToTarget", 256),
-		detached: client.Subscribe("", "Target.detachedFromTarget", 256),
+		attached: client.Subscribe("", cdp.EventTargetAttachedToTarget, 256),
+		detached: client.Subscribe("", cdp.EventTargetDetachedFromTarget, 256),
 		children: map[string]*childTarget{},
 		counts:   map[string]int{},
 	}
 	t.wg.Add(1)
 	go t.loop(run)
-	if err := page.Call(ctx, "Target.setAutoAttach", autoAttachParams(), nil); err != nil {
+	if err := page.SetAutoAttach(ctx, true); err != nil {
 		t.stop()
 		return nil, err
 	}
 	if shared {
-		params := autoAttachParams()
-		params["filter"] = []map[string]any{{"type": "service_worker"}, {"type": "shared_worker"}}
-		if err := client.Browser().Call(ctx, "Target.setAutoAttach", params, nil); err != nil {
+		if err := client.SetBrowserAutoAttach(ctx, true, "service_worker", "shared_worker"); err != nil {
 			t.stop()
 			return nil, err
 		}
 	}
 	return t, nil
-}
-
-func autoAttachParams() map[string]any {
-	return map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}
 }
 
 func (t *targetTracker) loop(ctx context.Context) {
@@ -182,7 +171,7 @@ func (t *targetTracker) onAttached(ctx context.Context, ev cdp.Event) {
 		_ = t.collect(setup, sess, child)
 	}
 	if !shared {
-		_ = sess.Call(setup, "Target.setAutoAttach", autoAttachParams(), nil) // nested workers
+		_ = sess.SetAutoAttach(setup, true) // nested workers
 	}
 	if started != nil {
 		<-started
@@ -208,7 +197,7 @@ func (t *targetTracker) collect(ctx context.Context, sess *cdp.Session, child *c
 func (t *targetTracker) resume(ctx context.Context, sess *cdp.Session) {
 	ctx, cancel := context.WithTimeout(ctx, attachTimeout)
 	defer cancel()
-	_ = sess.Call(ctx, "Runtime.runIfWaitingForDebugger", nil, nil)
+	_ = sess.RunIfWaitingForDebugger(ctx)
 }
 
 // appURL reports whether a worker's script can belong to the app. The browser
@@ -222,8 +211,8 @@ func (t *targetTracker) release(ctx context.Context, sessionID string) {
 	ctx, cancel := context.WithTimeout(ctx, attachTimeout)
 	defer cancel()
 	// Failure means the target is already gone.
-	_ = t.client.Session(sessionID).Call(ctx, "Runtime.runIfWaitingForDebugger", nil, nil)
-	_ = t.client.Browser().Call(ctx, "Target.detachFromTarget", map[string]any{"sessionId": sessionID}, nil)
+	_ = t.client.Session(sessionID).RunIfWaitingForDebugger(ctx)
+	_ = t.client.DetachFromTarget(ctx, sessionID)
 }
 
 func (t *targetTracker) onDetached(ev cdp.Event) {

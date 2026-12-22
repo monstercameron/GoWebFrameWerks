@@ -321,6 +321,9 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, parent *Man
 	store := telemetry.NewStore()
 	var sidForAlerts atomic.Pointer[string]
 	store.SetAlertHandler(func(a telemetry.Alert) { m.broadcastAlert(a, id, sidForAlerts.Load()) })
+	if m.hub != nil {
+		store.SetSymbolizer(m.hub.symbolizeWasm)
+	}
 	collector, err := telemetry.Start(setupCtx, page, store)
 	if err != nil {
 		return nil, err
@@ -332,6 +335,12 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, parent *Man
 	// Workers are attached paused, so their first output is captured.
 	tracker, err = trackTargets(setupCtx, b.Client(), page, store, parent == nil)
 	if err != nil {
+		collector.Stop()
+		return nil, err
+	}
+	// devtools.Break reads this flag: a managed page only records, so an agent never
+	// freezes it. The script runs before any page script and is not subject to CSP.
+	if err := page.AddScriptOnNewDocument(setupCtx, "window.__FW_AGENT_SESSION__ = true;"); err != nil {
 		collector.Stop()
 		return nil, err
 	}
@@ -465,6 +474,14 @@ func (m *BrowserManager) Close(ctx context.Context, id string) error {
 	m.mu.Unlock()
 	if mb == nil {
 		return newBrowserError(codeBrowserUnknown, "no managed browser has session "+strconv.Quote(id)+"; list them with fw_browser_list", nil)
+	}
+	// A browser closed on purpose is not a dropped page: its ID is not held for a
+	// reconnect (#180).
+	if m.hub != nil {
+		m.hub.markClosing(mb.sessionID)
+		for _, tab := range tabs {
+			m.hub.markClosing(tab.sessionID)
+		}
 	}
 	defer m.stopping.Done()
 	var err error
@@ -622,6 +639,10 @@ func sortBrowserInfos(list []mcpserver.BrowserInfo) {
 func (h *AgentHub) OpenBrowser(ctx context.Context, req mcpserver.BrowserOpenRequest) (mcpserver.BrowserInfo, error) {
 	if h.browsers == nil {
 		return mcpserver.BrowserInfo{}, errNoBrowsers
+	}
+	// A session is not reported ready until the first build has succeeded (#180).
+	if err := h.awaitFirstBuild(ctx); err != nil {
+		return mcpserver.BrowserInfo{}, err
 	}
 	return h.browsers.Open(ctx, req)
 }

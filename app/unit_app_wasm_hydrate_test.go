@@ -126,7 +126,7 @@ func TestUnitWasmHydrateMismatchDetailAndBootPayload(t *testing.T) {
 
 	t.Run("isStaticSubtree_and_isSelectDirty", func(t *testing.T) {
 		// hasStaticResumeMarker was replaced by the subtree-level isStaticSubtree
-		// (app/hydrate_scan.go): a subtree is a hydration boundary only when it has
+		// (app/hydrate_scan_scope.go): a subtree is a hydration boundary only when it has
 		// no bindings, handlers, refs or head directives anywhere below it.
 		staticEl := &view.ElementNode{
 			Tag: "section",

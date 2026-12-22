@@ -35,7 +35,13 @@ func (a *App) RenderFragment(ctx context.Context, node h.Node) (FragmentResult, 
 	}
 	ctx, owner := rx.NewRootContext(ctx)
 	defer owner.Dispose()
-	sink := css.NewSink(a.globalCSS...)
+	// With the external sheet on, the page already links the global rules, so a
+	// fragment carries only its own CSS.
+	var globals []css.GlobalRule
+	if a.externalCSS() == nil {
+		globals = a.globalCSS
+	}
+	sink := css.NewSink(globals...)
 	renderer := newSSRRenderer(a, sink, nil, make(map[string]*strings.Builder), false)
 	renderer.rejectDocumentNodes = true
 	var b strings.Builder

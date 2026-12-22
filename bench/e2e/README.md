@@ -28,6 +28,7 @@ Runs the end-to-end browser suite against the Go E2E server (`./bench/e2e/server
 - Same-binary parallel Web Worker pool (`/parallel`, 0 extra `.wasm` fetches)
 - Cross-Origin Isolation + `SharedRing` (`/coi`, COOP/COEP headers)
 - 1,000x mount/unmount stress (`/stress`, DOM node & listener delta checks)
+- Stress performance gate (`/stress`): a 5,000-row live list, 5,000 single-row updates and 20 swaps, within `TRACKER_BUDGETS` in `run-e2e.mjs` (times are enforced on Chromium, the Go heap on every browser)
 - Zero runtime page exceptions / console errors and strict-CSP inline-script negative proof
 
 ### Usage

@@ -66,6 +66,11 @@ func ReplayBootEvents() (stats BootReplayStats) {
 		if target.IsUndefined() || target.IsNull() {
 			continue
 		}
+		// A replacement element loads by itself; replaying the old element's
+		// load or error onto it would report it twice, or wrongly.
+		if !isOriginal && isBootResourceEvent(rec.Type) {
+			continue
+		}
 		entries[i] = resolvedBootEvent{
 			rec:        rec,
 			target:     target,
@@ -326,7 +331,9 @@ func constructBootReplayEvent(g js.Value, rec BootEventRecord) js.Value {
 		return js.Undefined()
 	}
 	initDict := objCtor.New()
-	initDict.Set("bubbles", true)
+	// load and error do not bubble: a bubbling copy would reach window.onload
+	// and window.onerror listeners.
+	initDict.Set("bubbles", !isBootResourceEvent(rec.Type))
 	initDict.Set("cancelable", true)
 	initDict.Set("composed", true)
 
@@ -355,6 +362,8 @@ func constructBootReplayEvent(g js.Value, rec BootEventRecord) js.Value {
 	}
 	return js.Undefined()
 }
+
+func isBootResourceEvent(t string) bool { return t == "load" || t == "error" }
 
 func jsStringProp(obj js.Value, prop string) string {
 	v, panicVal := jsutil.SafeGet(obj, prop)

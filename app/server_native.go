@@ -40,6 +40,7 @@ func (f serverOptFn) serverOption() {}
 type handlerConfig struct {
 	assets            fs.FS
 	publicFiles       fs.FS
+	compression       compressionSettings
 	ssrMode           SSRMode
 	hasSSRMode        bool
 	nonceFn           func(*http.Request) string
@@ -60,8 +61,12 @@ type handlerConfig struct {
 	readinessObserver func(ReadinessSnapshot)
 	observer          Observer
 	middlewares       []func(http.Handler) http.Handler
+	h3Liveness        HTTP3Liveness
 	rolling           rollingDeployConfig
 	maintenance       maintenanceConfig
+	security          securityHeaders
+	// prerendered is the export WithPrerendered serves.
+	prerendered fs.FS
 }
 
 // ReadinessCheck describes a dependency probe. Optional failures are reported
@@ -112,7 +117,8 @@ type manifestFile struct {
 		WasmExec string `json:"wasmExec"`
 		Loader   string `json:"loader"`
 	} `json:"assets"`
-	SRI map[string]string `json:"sri"`
+	SRI   map[string]string `json:"sri"`
+	Sizes map[string]int64  `json:"sizes"`
 }
 
 // WithAssets configures the static asset filesystem served at /_fw/assets/*.
@@ -121,7 +127,7 @@ type manifestFile struct {
 // asset paths, SRI hashes, and buildHash are wired automatically.
 func WithAssets(fsys fs.FS) HandlerOption {
 	return handlerOptFn(func(c *handlerConfig) {
-		c.assets = fsys
+		c.assets = devAssets(fsys)
 	})
 }
 
@@ -328,6 +334,10 @@ func ListenAndServeContext(ctx context.Context, addr string, handler http.Handle
 		ctx = context.Background()
 	}
 	cfg := buildServerConfig(opts)
+	if warnDevChecks {
+		// A plain go build keeps the development checks on for every render.
+		slog.Default().Warn("development checks are enabled in this server build; build the server with -tags=production", "addr", addr)
+	}
 	srv := NewServer(addr, handler, opts...)
 
 	var debugSrv *http.Server

@@ -36,6 +36,8 @@ type SignalSnapshot struct {
 	TypeTag   string `json:"typeTag,omitempty"`
 	Value     any    `json:"value"`
 	UpdatedAt string `json:"updatedAt,omitempty"`
+	// Auto is true when Key is the source location of an unnamed signal.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // OwnerNode represents a node in the reactive rx.Owner hierarchy.

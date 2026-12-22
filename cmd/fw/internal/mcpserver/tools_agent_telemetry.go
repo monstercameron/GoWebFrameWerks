@@ -19,7 +19,7 @@ var consoleSources = []string{
 
 var waitConditions = []string{
 	telemetry.WaitSelectorVisible, telemetry.WaitTextPresent, telemetry.WaitSignalEquals,
-	telemetry.WaitNetworkIdle, telemetry.WaitConsoleMatch,
+	telemetry.WaitNetworkIdle, telemetry.WaitNoPendingResources, telemetry.WaitConsoleMatch,
 }
 
 func contains(list []string, s string) bool {
@@ -132,7 +132,7 @@ func (s *Server) registerAgentTelemetryTools() {
 	s.registerTool(toolDef{
 		Name: "fw_wait_for",
 		Description: "Block until a condition holds in a live session, instead of sleeping or polling: selectorVisible (selector), textPresent (text), signalEquals (key, value of a dev-keyed signal), " +
-			"networkIdle (no request in flight for quietMs, default 500) or consoleMatch (a console entry at level or worse whose text contains contains). " +
+			"networkIdle (no request in flight for quietMs, default 500), noPendingResources (no request in flight right now) or consoleMatch (a console entry at level or worse whose text contains contains). " +
 			"Returns what matched and how long it took, or FW-TELEMETRY-WAIT-TIMEOUT after timeoutMs (default 10000, at most 100000)",
 		InputSchema: objSchema(map[string]any{
 			"sessionId": strProp("Browser session ID (optional if 1 active)"),

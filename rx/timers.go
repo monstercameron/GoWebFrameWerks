@@ -3,6 +3,8 @@ package rx
 import (
 	"context"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 )
 
 func isAncestorOwner(ancestor, o *Owner) bool {
@@ -140,7 +142,7 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 		}
 		return cancel
 	}
-	timer = time.AfterFunc(d, func() {
+	fire := func() {
 		mu.Lock()
 		run := !done && ctx.Err() == nil && !(hasOwner && owner.Disposed())
 		done = true
@@ -155,7 +157,12 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 		if run {
 			fn()
 		}
-	})
+	}
+	if devhook.Enabled && devhook.TasksEnabled() {
+		timer = devhook.AfterFunc(d, "timer", "after", fire)
+	} else {
+		timer = time.AfterFunc(d, fire)
+	}
 	mu.Unlock()
 
 	return cancel
@@ -426,9 +433,14 @@ func (d *Debouncer) Trigger() {
 	d.gen++
 	myGen := d.gen
 	d.pending = true
-	d.timer = time.AfterFunc(d.delay, func() {
+	fire := func() {
 		d.fire(myGen)
-	})
+	}
+	if devhook.Enabled && devhook.TasksEnabled() {
+		d.timer = devhook.AfterFunc(d.delay, "timer", "debounce", fire)
+	} else {
+		d.timer = time.AfterFunc(d.delay, fire)
+	}
 	var armed *Owner
 	if old == nil {
 		armed = timerScope(d.owner, d.owner != nil)

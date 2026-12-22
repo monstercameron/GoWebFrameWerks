@@ -243,6 +243,7 @@ func stressPage(ctx context.Context, _ *router.Context) h.Node {
 		h.Span(h.ID("stress-cleanups"), h.Text(func(t *rx.Track) string {
 			return strconv.Itoa(cleanups.Get(t))
 		})),
+		trackerStress(ctx),
 		h.If(show.Get, func(ifCtx context.Context) h.Node {
 			rx.OnCleanup(ifCtx, func() {
 				cleanupCount++
@@ -255,6 +256,75 @@ func stressPage(ctx context.Context, _ *router.Context) h.Node {
 				h.Button(h.Type("button"), h.T("Child"), h.Click(func() {})),
 			)
 		}),
+	)
+}
+
+const (
+	trackerRows    = 5000
+	trackerUpdates = 5000
+	trackerSwaps   = 20
+)
+
+type trackerRow struct {
+	ID    int
+	Ticks int
+}
+
+// trackerStress is the live list of a tracker under load: a large keyed list is
+// loaded, updated one row at a time and reordered. It publishes what that cost,
+// for run-e2e.mjs to hold against its budgets and to check the rows it left.
+func trackerStress(ctx context.Context) h.Node {
+	rows := rx.NewKeyedList(nil, func(r trackerRow) int { return r.ID })
+	report := rx.New("")
+	status := rx.New("idle")
+
+	return h.Div(
+		h.Button(
+			h.ID("run-tracker-btn"),
+			h.Type("button"),
+			h.T("Run live list"),
+			h.Click(func() {
+				status.Set("running")
+				// Outside OnClick's implicit rx.Batch, so every write reaches the DOM.
+				app.Go(ctx, func(context.Context) {
+					items := make([]trackerRow, trackerRows)
+					for i := range items {
+						items[i] = trackerRow{ID: i}
+					}
+					start := time.Now()
+					rows.SetAll(items)
+					loadMs := time.Since(start).Milliseconds()
+
+					start = time.Now()
+					for i := range trackerUpdates {
+						// 7919 is prime, so the updates walk every row in a scattered order.
+						rows.UpdateKey(i*7919%trackerRows, func(r *trackerRow) { r.Ticks++ })
+					}
+					updateMs := time.Since(start).Milliseconds()
+
+					start = time.Now()
+					for i := range trackerSwaps {
+						rows.Swap(i, trackerRows-1-i)
+					}
+					swapMs := time.Since(start).Milliseconds()
+
+					var mem runtime.MemStats
+					runtime.ReadMemStats(&mem)
+					report.Set(strconv.FormatInt(loadMs, 10) + " " + strconv.FormatInt(updateMs, 10) + " " +
+						strconv.FormatInt(swapMs, 10) + " " + strconv.FormatUint(mem.HeapSys>>20, 10))
+					status.Set("done")
+				})
+			}),
+		),
+		h.Button(h.ID("clear-tracker-btn"), h.Type("button"), h.T("Clear live list"), h.Click(rows.Clear)),
+		h.Span(h.ID("tracker-status"), h.Text(status.Get)),
+		h.Span(h.ID("tracker-report"), h.Text(report.Get)),
+		h.Ul(h.ID("tracker-rows"), h.For(rows, func(_ context.Context, row rx.Read[trackerRow], _ rx.Read[int]) h.Node {
+			return h.Li(h.Text(func(t *rx.Track) string {
+				r := row.Get(t)
+				return strconv.Itoa(r.ID) + ": " + strconv.Itoa(r.Ticks)
+			}))
+		})),
 	)
 }
 

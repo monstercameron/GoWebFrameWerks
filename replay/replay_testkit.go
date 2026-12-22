@@ -24,7 +24,14 @@ type StepTrace struct {
 	Target   string    `json:"target,omitempty"`
 	Value    string    `json:"value,omitempty"`
 	DOMHash  string    `json:"domHash"`
-	Error    string    `json:"error,omitempty"`
+	// Expected is the step's recorded DOM hash, empty when the session has none.
+	Expected string `json:"expectedDOMHash,omitempty"`
+	// Diverged reports that the DOM hash differs from Expected.
+	Diverged bool `json:"diverged,omitempty"`
+	// Error is the step's error: a missing target, an unsupported kind or a
+	// panic raised by a handler, which is the testkit analogue of a console error.
+	Error string `json:"error,omitempty"`
+	html  string
 }
 
 // ReplayResult holds the full trace, final DOM HTML, FNV-1a DOM hash, and any
@@ -35,7 +42,12 @@ type ReplayResult struct {
 	FinalHTML    string
 	FinalDOMHash string
 	Trace        []StepTrace
-	Error        error
+	// StepDurations is the wall time of each step, handler and flush included,
+	// parallel to Trace. Timing varies between runs, so it is kept out of Trace.
+	StepDurations []time.Duration
+	Error         error
+	// Divergence is the first step whose DOM differs from its recorded hash.
+	Divergence *Divergence
 }
 
 // PlayerOption configures a Player created with NewPlayer.
@@ -81,6 +93,10 @@ func Run(t testing.TB, a *app.App, s Session) ReplayResult {
 func (p *Player) Run(t testing.TB, s Session) ReplayResult {
 	t.Helper()
 
+	if err := ValidateExpectations(s); err != nil {
+		return ReplayResult{Error: err}
+	}
+
 	initialURL := s.InitialURL
 	if initialURL == "" {
 		initialURL = "/"
@@ -109,6 +125,7 @@ func (p *Player) Run(t testing.TB, s Session) ReplayResult {
 		if seq == 0 {
 			seq = idx + 1
 		}
+		started := time.Now()
 		var stepErr error
 		func() {
 			defer func() {
@@ -190,14 +207,16 @@ func (p *Player) Run(t testing.TB, s Session) ReplayResult {
 			}
 		}()
 
-		domHash := HashDOM(dom.HTML())
+		html := dom.HTML()
 		tr := StepTrace{
 			Seq:      seq,
 			Kind:     step.Kind,
 			Selector: step.Selector,
 			Target:   step.Target,
 			Value:    step.Value,
-			DOMHash:  domHash,
+			DOMHash:  HashDOM(html),
+			Expected: step.Meta[MetaDOMHash],
+			html:     html,
 		}
 		if stepErr != nil {
 			tr.Error = stepErr.Error()
@@ -205,13 +224,22 @@ func (p *Player) Run(t testing.TB, s Session) ReplayResult {
 				res.Error = stepErr
 			}
 		}
+		if tr.Expected != "" && tr.Expected != tr.DOMHash {
+			tr.Diverged = true
+			if res.Divergence == nil {
+				res.Divergence = divergenceFor(step, seq, tr, step.Meta[MetaDOMHTML])
+			}
+		}
 		res.Trace = append(res.Trace, tr)
+		res.StepDurations = append(res.StepDurations, time.Since(started))
 	}
 
 	env.Flush()
 	res.DOM = dom
 	res.FinalHTML = dom.HTML()
 	res.FinalDOMHash = HashDOM(res.FinalHTML)
+
+	registerFailureArtifacts(t, s, res)
 
 	if s.ExpectedDOMHash != "" && res.Error == nil && res.FinalDOMHash != s.ExpectedDOMHash {
 		res.Error = fmt.Errorf("replay: final DOM hash %s does not match expected %s", res.FinalDOMHash, s.ExpectedDOMHash)

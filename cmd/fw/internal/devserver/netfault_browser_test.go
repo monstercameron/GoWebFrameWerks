@@ -17,9 +17,17 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 )
+
+// recordString encodes v as the fixture's packed procedure does on the wire
+// (rpc.WireWriter.WriteString: an unsigned varint length, then the bytes). It is
+// written out here because the fw module does not depend on the framework module.
+func recordString(v string) []byte {
+	return append(binary.AppendUvarint(nil, uint64(len(v))), v...)
+}
 
 const netFaultHTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>net fault fixture</title></head>
@@ -77,10 +85,12 @@ func (s *netFaultServer) reached(name string) int {
 	return s.calls[name]
 }
 
-func (s *netFaultServer) count(name string) {
+// count records one request for name and returns how many have arrived.
+func (s *netFaultServer) count(name string) int {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.calls[name]++
-	s.mu.Unlock()
+	return s.calls[name]
 }
 
 func newNetFaultServer(t *testing.T, wasm, wasmExec []byte) *netFaultServer {
@@ -105,6 +115,11 @@ WebAssembly.instantiateStreaming(fetch("/main.wasm"), go.importObject).then((r) 
 			_, _ = io.WriteString(w, `{"message":"from the server"}`)
 		})
 	}
+	// cached answers with a new version each time, so a refresh is visible.
+	mux.HandleFunc("/_fw/rpc/cached", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"message":"v`+strconv.Itoa(s.count("cached"))+`"}`)
+	})
 	mux.HandleFunc("/_fw/rpc/ticks", func(w http.ResponseWriter, r *http.Request) {
 		s.count("ticks")
 		var in struct {
@@ -261,10 +276,29 @@ func (f *faultFixture) mark(t *testing.T) {
 // wait blocks until the app logs a line containing text after the cursor.
 func (f *faultFixture) wait(t *testing.T, text string) string {
 	t.Helper()
-	res := f.tool(t, "fw_wait_for", map[string]any{"condition": "consoleMatch", "contains": "APP " + text, "since": f.since, "timeoutMs": 20000})
-	entry, _ := res["entry"].(map[string]any)
+	env := f.ss.tool(t, "fw_wait_for", map[string]any{"sessionId": f.sid, "condition": "consoleMatch", "contains": "APP " + text, "since": f.since, "timeoutMs": 20000})
+	if env["ok"] != true {
+		t.Fatalf("wait for %q: %v; app lines since the cursor: %v", text, env["code"], f.lines(t, ""))
+	}
+	data, _ := env["data"].(map[string]any)
+	entry, _ := data["entry"].(map[string]any)
 	line, _ := entry["text"].(string)
 	return line
+}
+
+// waitUntil polls cond until it holds, failing the test after 20 seconds.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.After(20 * time.Second)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for !cond() {
+		select {
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s", what)
+		case <-tick.C:
+		}
+	}
 }
 
 // lines returns the app's log lines after the cursor that contain text.
@@ -382,6 +416,21 @@ func TestNetFaultManagedBrowser(t *testing.T) {
 		}
 	})
 
+	t.Run("csrf 403 shows in the form", func(t *testing.T) {
+		f.mark(t)
+		before := fx.reached("save")
+		f.tool(t, "fw_net_fault", map[string]any{"rules": []map[string]any{{"rpc": "save", "status": 403}}})
+		f.click(t, "form")
+		// The page text, not the log, must carry the typed error.
+		env := f.ss.tool(t, "fw_wait_for", map[string]any{"sessionId": f.sid, "condition": "textPresent", "text": "FW-RPC-CSRF", "timeoutMs": 20000})
+		if env["ok"] != true {
+			t.Fatalf("wait for the CSRF error in the page: %v", env["code"])
+		}
+		if got := fx.reached("save"); got != before {
+			t.Errorf("the faulted request reached the server")
+		}
+	})
+
 	t.Run("offline and resume from cursor", func(t *testing.T) {
 		f.tool(t, "fw_net_fault", map[string]any{"clear": true})
 		f.mark(t)
@@ -396,7 +445,14 @@ func TestNetFaultManagedBrowser(t *testing.T) {
 		f.tool(t, "fw_offline", map[string]any{"offline": false})
 		f.wait(t, "online cursor=3")
 		f.wait(t, "tick 6")
-		got := strings.Join(f.lines(t, "tick "), ",")
+		var ticks []string
+		for _, line := range f.lines(t, "tick ") {
+			// Going offline may end the stream before the app's offline handler cancels it.
+			if !strings.HasPrefix(line, "tick stream error") {
+				ticks = append(ticks, line)
+			}
+		}
+		got := strings.Join(ticks, ",")
 		if want := "tick 1,tick 2,tick 3,tick 4,tick 5,tick 6"; got != want {
 			t.Errorf("ticks = %q, want %q", got, want)
 		}
@@ -496,6 +552,7 @@ func TestNetFaultManagedBrowser(t *testing.T) {
 		f.click(t, "retire")
 		f.wait(t, "ready")
 		// A second reload would log ready again: give it time to show up.
+		t.Logf("DEBUG realtime since=%v lines=%v", f.since, f.lines(t, ""))
 		again := ss.tool(t, "fw_wait_for", map[string]any{"sessionId": f.sid, "condition": "consoleMatch", "contains": "APP never logged", "since": f.since, "timeoutMs": 1500})
 		if again["code"] != "FW-TELEMETRY-WAIT-TIMEOUT" {
 			t.Fatalf("wait = %v, want a timeout", again)
@@ -510,6 +567,86 @@ func TestNetFaultManagedBrowser(t *testing.T) {
 		}
 		if got := hits(f.tool(t, "fw_net_fault", nil), 0); got != 2 {
 			t.Errorf("rule hits = %v, want both 426 calls (and the rules kept across the reload)", got)
+		}
+	})
+
+	t.Run("typed codec body", func(t *testing.T) {
+		f.mark(t)
+		body := recordString("from the codec")
+		f.tool(t, "fw_net_fault", map[string]any{"rules": []map[string]any{{"rpc": "packed", "status": 200, "bodyBase64": base64.StdEncoding.EncodeToString(body)}}})
+		f.click(t, "packed")
+		f.wait(t, "packed ok from the codec")
+	})
+
+	t.Run("stale while revalidate with a held refresh", func(t *testing.T) {
+		f.tool(t, "fw_net_fault", map[string]any{"clear": true})
+		f.mark(t)
+		f.click(t, "cached")
+		f.wait(t, "cached ok v1")
+		f.tool(t, "fw_net_fault", map[string]any{"rules": []map[string]any{{"rpc": "cached", "delayMs": 3000, "once": true}}})
+		f.mark(t)
+		f.click(t, "cached")
+		// The stale value is answered while the refresh is still held.
+		f.wait(t, "cached ok v1")
+		if got := fx.reached("cached"); got != 1 {
+			t.Errorf("the server saw %d requests while the refresh was held, want 1", got)
+		}
+		waitUntil(t, "the held refresh reaching the server", func() bool { return fx.reached("cached") == 2 })
+		f.mark(t)
+		f.click(t, "cached")
+		f.wait(t, "cached ok v2")
+	})
+
+	t.Run("realtime reconnects after a close and waits out an offline period", func(t *testing.T) {
+		f.tool(t, "fw_net_fault", map[string]any{"clear": true})
+		f.mark(t)
+		f.click(t, "live")
+		f.wait(t, "live state Open")
+		f.click(t, "livesend")
+		f.wait(t, "live echo ping")
+		f.mark(t)
+		f.tool(t, "fw_net_fault", map[string]any{"closeSockets": map[string]any{"url": "/realtime", "code": 4001}})
+		f.wait(t, "live state Reconnecting")
+		f.wait(t, "live state Open")
+		f.click(t, "livesend")
+		f.wait(t, "live echo ping")
+
+		// Offline, every reconnect attempt fails, so the client stays Reconnecting.
+		f.mark(t)
+		f.tool(t, "fw_offline", map[string]any{"offline": true})
+		f.tool(t, "fw_net_fault", map[string]any{"closeSockets": map[string]any{"url": "/realtime", "code": 4002}})
+		f.wait(t, "live state Reconnecting")
+		again := ss.tool(t, "fw_wait_for", map[string]any{"sessionId": f.sid, "condition": "consoleMatch", "contains": "APP live state Open", "since": f.since, "timeoutMs": 1500})
+		if again["code"] != "FW-TELEMETRY-WAIT-TIMEOUT" {
+			t.Fatalf("wait = %v, want no reconnect while offline", again)
+		}
+		f.tool(t, "fw_offline", map[string]any{"offline": false})
+		f.wait(t, "live state Open")
+		f.click(t, "livesend")
+		f.wait(t, "live echo ping")
+	})
+
+	t.Run("grpc call reconnects after its socket is closed by method", func(t *testing.T) {
+		f.tool(t, "fw_net_fault", map[string]any{"clear": true})
+		f.mark(t)
+		f.click(t, "grpc")
+		f.wait(t, "grpc ok")
+		env := ss.tool(t, "fw_net_fault", map[string]any{"leaseId": f.leaseID, "sessionId": f.sid, "closeSockets": map[string]any{"method": "/nothing.Here/Call"}})
+		if !strings.Contains(toolText(env), "FW-NETFAULT-NO-SOCKET") {
+			t.Errorf("result = %v, want FW-NETFAULT-NO-SOCKET for a method no socket carried", env)
+		}
+		state := f.tool(t, "fw_net_fault", map[string]any{"closeSockets": map[string]any{"method": "/chat.Echo/Say", "code": 4003}})
+		if state["closedSockets"] != float64(1) {
+			t.Errorf("closedSockets = %v, want the one socket that carried /chat.Echo/Say", state["closedSockets"])
+		}
+		f.mark(t)
+		f.click(t, "grpc")
+		// A call that starts before the client has seen the close fails with it: calls
+		// are not repeated. The next call must use a new connection.
+		if line := f.wait(t, "grpc "); !strings.Contains(line, "grpc ok") {
+			f.mark(t)
+			f.click(t, "grpc")
+			f.wait(t, "grpc ok")
 		}
 	})
 

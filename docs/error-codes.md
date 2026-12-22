@@ -5,6 +5,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | Code | Family | Recoverable | Headline | Remediation | Mode Behavior |
 | --- | --- | --- | --- | --- | --- |
 | `FW-APP-BLOCKING-HANDLER` | `app` | false | Blocking async or Promise call inside synchronous DOM event handler | Move async work or Promise awaits into app.Go(ctx, fn) or rx.Action instead of blocking inside a synchronous DOM event callback. | `dev-panic-prod-skip` |
+| `FW-APP-CSP-SOURCE` | `app` | false | A Content-Security-Policy source is empty or holds a separator, whitespace, control or non-ASCII byte | Pass each source as one token with no ';', ',' or whitespace, such as https://cdn.example.com or 'self'. Use CSPSources.Validate to check the value before app.CSP panics with this code. | `always-panic` |
 | `FW-APP-INVALID-CONFIG` | `app` | false | Invalid application configuration | Fix the invalid option or argument passed to app.New or runtime setup. | `always-panic` |
 | `FW-APP-MAINTENANCE` | `app` | true | Write rejected while the app is in read-only maintenance mode | Retry after the Retry-After interval; maintenance ends when the WithMaintenanceMode predicate returns false. | `always-error` |
 | `FW-BROWSER-CLEANUP` | `browser` | true | A stopped managed browser left a process or its profile directory behind | Close what still holds a file in the profile directory named in the message, then delete the directory. | `always-error` |
@@ -23,6 +24,10 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-CDP-TIMEOUT` | `cdp` | true | A Chrome DevTools Protocol command received no reply before its deadline | Retry with a longer timeout, or check that the page is not blocked in a dialog or a long-running script. | `always-error` |
 | `FW-CDP-TOO-LARGE` | `cdp` | true | A Chrome DevTools Protocol message exceeded the size limit | Ask for less data (a smaller clip or a lower image quality) or raise the client's message limit. | `always-error` |
 | `FW-CDP-UNSUPPORTED` | `cdp` | false | The browser does not implement a Chrome DevTools Protocol method the framework tooling needs | Update Chrome or Edge, or set FW_CHROME to a newer browser; the version is reported in the details. | `always-error` |
+| `FW-CHECK-BINDING` | `check` | true | fw check found a typed procedure that is called but not served, or registered but never called, in the project source | Register the handler with rpc.Handle, bind the procedure from the client, or remove the unused declaration. | `always-error` |
+| `FW-CHECK-DEPLOY` | `check` | true | fw check found mixed gateway and in-app deployment settings, or a production reference to the development MCP endpoint | Keep one deployment mode per program and Wire document, and keep /_fw/mcp behind //go:build fwdev. | `always-error` |
+| `FW-CHECK-PROVIDER` | `check` | true | fw check found a Wire provider package imported without its module in go.mod | Require the provider module at the same version as GoWebFrameWire, or remove the import. | `always-error` |
+| `FW-CHECK-VERSION` | `check` | true | fw check found a framework or Wire module requirement that names no release, or versions that cannot be used together | Require a released GoWebFrameWerks version and a Wire version whose minimum framework version is no newer than the required one; run go mod tidy after changing go.mod. | `always-error` |
 | `FW-COLUMN-CAPACITY` | `column` | false | String pool exceeded its uint32 ID capacity | Reduce the number of distinct strings interned in one column table, or split the data across tables. | `always-panic` |
 | `FW-CONC-LEAK` | `conc` | true | Leaked reactive Owner, JS listener, worker, or goroutine detected | Ensure async resources attach to component ctx and release on disposal. | `always-error` |
 | `FW-CONC-PANIC` | `conc` | true | Recovered panic inside app.Go or event boundary | Fix the panic root cause; ErrorBoundary contained the crash. | `always-error` |
@@ -51,10 +56,16 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-HYDRATE-MISMATCH` | `hydrate` | true | SSR DOM did not match client hydration tree | Ensure SSR and initial client render produce identical markup and avoid browser-only branches during initial mount. | `always-error` |
 | `FW-HYDRATE-MISSING-ROOT` | `hydrate` | false | Mount target selector not found in DOM | Ensure the document contains the target mount element (e.g. #app). | `always-error` |
 | `FW-HYDRATE-VERSION-SKEW` | `hydrate` | true | SSR build hash differs from loaded Wasm binary | Falling back to clean CSR mount; reload page to sync client and server versions. | `always-error` |
+| `FW-IFRAME-INVALID` | `iframe` | true | h.IFrame option cannot be rendered: missing Title, an unknown Sandbox, Allow, ReferrerPolicy or Loading value, or an attribute set twice | Give h.IFrame a non-empty Title and use only the documented Sandbox, Allow, ReferrerPolicy and Loading values; set src and the other frame attributes through IFrameOpts. | `always-error` |
+| `FW-IMAGE-ENCODER` | `image` | true | fw build needs an external encoder (avifenc for avif, cwebp for webp) that is missing or failed | Install avifenc or cwebp and put it on PATH, or remove the format from images.formats in fw.json. | `always-error` |
+| `FW-IMAGE-MANIFEST` | `image` | true | fw-images.json is not valid JSON, has an unsupported schema, or names an unsafe path | Rebuild with fw build so the manifest is written by this release, and embed that file unchanged. | `always-error` |
+| `FW-IMAGE-SOURCE` | `image` | true | fw build rejected a source picture: symlink, unreadable, unsupported type, or more pixels than images.maxPixels | Replace the file with a regular JPEG, PNG or WebP picture of a sane size, or raise images.maxPixels in fw.json. | `always-error` |
+| `FW-IMAGE-VARIANT` | `image` | true | A generated image variant is missing or does not match its recorded size | Run fw build again; never serve a picture whose variant file was removed from the output directory. | `always-error` |
 | `FW-MCP-A11Y` | `mcp` | true | fw_a11y_audit could not finish | Check that the managed browser and its page are still open (fw_browser_list), then run the audit again. | `always-error` |
 | `FW-MCP-AMBIGUOUS-TARGET` | `mcp` | true | Ambiguous Go AST edit target | Specify explicit file paths in fw.json targets. | `always-error` |
 | `FW-MCP-AST-VERIFY` | `mcp` | true | Generated Go AST edit failed type verification | Review the dryRun diff and fix target types. | `always-error` |
 | `FW-MCP-EMULATE` | `mcp` | true | fw_emulate or fw_matrix could not apply or measure a browser environment | Check the message; if the browser stopped answering, close the session with fw_browser_close and open a new one. | `always-error` |
+| `FW-MCP-PAGE-LOST` | `mcp` | false | The page disconnected after a call that can change state reached it, so the action may or may not have run; it was not sent again | Check the page state (fw_signal_list, fw_snapshot) before repeating the action; a read is sent again on its own. | `always-error` |
 | `FW-MCP-SCREENSHOT-UNSUPPORTED` | `mcp` | false | fw_snapshot was asked for a screenshot but the runtime returned none | Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots. | `always-error` |
 | `FW-MCP-STYLES` | `mcp` | true | fw_styles or fw_css_coverage could not finish | Check that the managed browser and its page are still open (fw_browser_list) and that the element still exists, then run the tool again. | `always-error` |
 | `FW-NETFAULT-INVALID` | `netfault` | false | fw_net_fault got a rule that matches nothing, does nothing or contradicts itself | Give each rule url or rpc and one of status, abort, hang or delayMs. | `always-error` |
@@ -69,6 +80,8 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-PERF-HEAP-BUDGET` | `perf` | true | Heap high-water mark exceeded the devtools.HeapBudgetConfig threshold | Move large datasets to IndexedDB or Web Workers, or raise HeapBudgetConfig.WarnBytes. | `always-error` |
 | `FW-PERF-RECORD` | `perf` | true | A trace, CPU profile or metrics read could not be completed | Read the message: keep cpuThrottle between 1 and 100 and durationMs at most 60000, name a known network preset, or reopen the browser with fw_browser_open. | `always-error` |
 | `FW-REPLAY-DECODE` | `replay` | true | Malformed replay session JSON | Check the session file is complete, valid UTF-8 JSON as written by replay.EncodeJSON. | `always-error` |
+| `FW-REPLAY-DIVERGED` | `replay` | true | A replayed step produced a DOM that differs from its recorded hash | Read the divergence: the step, the structural DOM diff and the why explanation name the node that changed. Fix the handler, or re-record the session if the change is intended. | `always-error` |
+| `FW-REPLAY-RUN` | `replay` | true | The replay could not run on its target | Check the session file. A browser run needs a managed session from fw_browser_open, and a testkit run needs an appFactory expression that compiles in the project. | `always-error` |
 | `FW-ROUTER-CONFLICT` | `router` | false | Conflicting route patterns in router.Mux | Disambiguate overlapping route patterns following Go net/http.ServeMux precedence. | `always-panic` |
 | `FW-ROUTER-HASH-WITH-SSR` | `router` | false | router.WithHashMode cannot be combined with SSR | Use History mode for SSR or set ssrMode to csr for Hash mode. | `always-error` |
 | `FW-ROUTER-LOADER-ENCODE` | `router` | false | Loader result could not be encoded for SSR hydration | Make the loader result type encodable by its route codec, or remove the codec. | `always-error` |
@@ -106,6 +119,9 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-TELEMETRY-WAIT-TIMEOUT` | `telemetry` | true | A fw_wait_for condition did not hold before its timeout | Read the detail in the message for what the page showed last, check the condition, or raise timeoutMs (at most 100000). | `always-error` |
 | `FW-TW-INVALID-TOKEN` | `tw` | true | Unknown or malformed Tailwind-style utility token | Use a supported utility or variant, or fix the token syntax passed to tw.Parse. | `always-error` |
 | `FW-VALIDATE-PATTERN` | `validate` | true | Invalid regular expression pattern syntax | Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString. | `always-error` |
+| `FW-VET-BRANCH-CTX` | `vet` | true | A branch callback's ctx parameter shadows a page context that holds values added with rx.Provide, context.WithValue or i18n.WithLocale, and the builder is not wrapped in h.WithContext | Wrap the builder call in h.WithContext(ctx, ...) with the context the values were added to, or name the callback parameter differently. | `always-error` |
+| `FW-VET-CSP-WILDCARD` | `vet` | true | A Content-Security-Policy source is a bare scheme or a wildcard that allows every host of that scheme | Name the hosts the page needs, such as https://cdn.example.com. Keep a wildcard only when it is intended, and say why in a //fw:ignore comment. | `always-error` |
+| `FW-VET-DEVTOOLS-TEST` | `vet` | true | devtools.Break or devtools.Probe is called from a _test.go file outside the devtools package | Remove the call from the test helper and keep it in the component or handler under test. The devtools package's own tests are exempt. | `always-error` |
 | `FW-VET-EFFECT-SSR` | `vet` | true | rx.Effect writes component state skipped during SSR initial render | Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects. | `always-error` |
 | `FW-VET-GLOBAL-SIGNAL` | `vet` | true | Package-level mutable rx.Signal in shared/SSR package | Move signal into a component struct or request-scoped rx.Provide. | `always-error` |
 | `FW-WORKERS-CLOSED` | `workers` | false | Worker or MessagePort used after it was closed | Create a new worker or port; a terminated worker or closed port cannot be reused. | `always-error` |
@@ -400,6 +416,8 @@ func UserBadge(ctx context.Context) h.Node {
 	return h.Span(h.Text(user.Get))
 }
 ```
+
+**Build tags:** `fw vet` checks only the files the server can build. A file named `*_js.go` or `*_wasm.go`, or one whose `//go:build` line needs the `js` or `wasm` tag (such as `js && wasm`), is skipped. A file that some server build includes, such as `js || linux`, is checked. A signal that only exists in the browser can therefore go in a `//go:build js && wasm` file, with a server-side stand-in in a `//go:build !(js && wasm)` file. The hint names this split.
 
 ---
 

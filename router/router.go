@@ -191,6 +191,7 @@ type muxConfig struct {
 	a11yFocus           bool
 	keepAliveCache      any
 	keepAliveOps        keepAliveHandler
+	sticky              stickyQuery
 }
 
 // WithHashMode enables CSR-only hash routing (/#/...). Mutually exclusive with SSR.

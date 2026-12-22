@@ -5,6 +5,7 @@ package ui
 
 import (
 	"context"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -28,8 +29,10 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 	name := rx.New("").DevKey("name")
 	greeting := rx.New("").DevKey("greeting")
 	items := rx.NewKeyedList([]item{{1, "apple"}, {2, "pear"}, {3, "plum"}}, func(i item) int { return i.ID })
+	banner := rx.New(false)
 
 	return h.Main(
+		h.If(banner.Get, func(context.Context) h.Node { return h.Div(h.ID("banner"), h.T("banner")) }),
 		h.H1(h.T("Bridge fixture")),
 		h.P(h.ID("count"), h.Text(func(t *rx.Track) string {
 			return "Count: " + strconv.Itoa(count.Get(t))
@@ -62,10 +65,37 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 		h.Button(h.ID("crash"), h.Type("button"), h.Click(func() {
 			panic("fixture handler panic")
 		}), h.T("Crash")),
+		h.Button(h.ID("faults"), h.Type("button"), h.Click(raisePageFaults), h.T("Faults")),
 		h.Button(h.ID("slow"), h.Type("button"), h.Click(func() {
 			slowSink = burnCPU(400 * time.Millisecond)
 		}), h.T("Slow")),
+		h.Button(h.ID("shift"), h.Type("button"), h.Click(func() {
+			// Content moves 700 ms after the click, outside the 500 ms window
+			// in which a shift counts as caused by input.
+			time.AfterFunc(700*time.Millisecond, func() {
+				app.Go(ctx, func(context.Context) { banner.Set(true) })
+			})
+		}), h.T("Shift")),
+		h.Button(h.ID("churn"), h.Type("button"), h.Click(func() {
+			slowSink = churn()
+		}), h.T("Churn")),
+		h.Button(h.ID("nested"), h.Type("button"), h.Click(pickNested), h.T("Nested")),
+		h.Button(h.ID("step"), h.Type("button"), h.Click(stepClick), h.T("Step")),
 	)
+}
+
+// churn allocates and collects, so the Go collector runs during the recording.
+//
+//go:noinline
+func churn() uint32 {
+	var sum uint32
+	for range 64 {
+		buf := make([]byte, 1<<20)
+		buf[len(buf)-1] = 1
+		sum += uint32(buf[len(buf)-1])
+	}
+	runtime.GC()
+	return sum
 }
 
 // slowSink keeps the compiler from dropping the work of burnCPU.
@@ -101,5 +131,6 @@ func NewApp() *app.App {
 	mux := router.New()
 	mux.HandleIndex(HomePage)
 	mux.Handle("/about", AboutPage)
+	mux.Handle("/input", InputPage)
 	return app.New(mux, app.WithRPC(shared.Registry))
 }

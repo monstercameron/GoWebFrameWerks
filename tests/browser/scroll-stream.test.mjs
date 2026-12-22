@@ -647,6 +647,13 @@ describe("rpc stream reader in real Chromium (#86)", () => {
     if (exe) chromiumRegistry.removeDir(path.dirname(exe));
   });
 
+  guarded("a Suspense chunk that arrives in two parts is swapped in whole", async () => {
+    await cdp.send("Page.navigate", { url: `${srv.baseUrl}/suspense-split` });
+    await cdp.waitFor(`location.pathname === "/suspense-split" && document.readyState === "complete"`, 10000);
+    expect(await cdp.evalAsync(`document.querySelector("#streamed")?.textContent ?? "(missing) " + document.querySelector("main")?.outerHTML`)).toBe("streamed content");
+    expect(await cdp.evalAsync(`document.querySelectorAll("[data-fw-suspense], template[data-fw-chunk]").length`)).toBe(0);
+  });
+
   guarded("events split across TCP writes (field name, JSON, UTF-8 rune, CRLF, end event) decode once and complete", async () => {
     await reload();
     await tl.fireEvent.click("stream-split");

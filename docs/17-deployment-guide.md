@@ -23,12 +23,19 @@ Run these steps in CI before shipping any release:
    # Equivalent manual Wasm compilation flags:
    GOOS=js GOARCH=wasm GOEXPERIMENT=nojsonv2 go build -tags production -trimpath -ldflags="-s -w" -o dist/app.wasm ./client
    ```
+   - **Output directories:** `fw release` and `fw build` write `app.outDir` (default `dist/`), which the server embeds. `fw dev` and `fw build --profile dev` write `.fw/dev/` instead, so a dev rebuild never replaces the release manifest. Each release prints how many files and bytes the server binary embeds and warns about every file in `dist/` that `fw-manifest.json` does not reference. Stale hashed bundles are pruned on each build; the current and the previous build are kept, and symlinks are never followed or removed.
+   - **Picture variants (`images`):** `fw.json` `"images": {"widths": [640, 1280], "formats": ["avif", "webp"], "quality": {"avif": 50}, "dir": "img", "manifest": "ui/fw-images.json"}` makes `fw build` write the variants under `<outDir>/images/`, plus `<outDir>/fw-images.json`. Widths are CSS pixels, and pictures are never upscaled. Each picture also gets a full-size jpeg (png when it has alpha), so the fallback always exists. `avif` needs `avifenc` and `webp` needs `cwebp` on `PATH`; a missing encoder fails the build with `FW-IMAGE-ENCODER`. A bad source (a symlink, an undecodable file, or more than `maxPixels` pixels) fails with `FW-IMAGE-SOURCE`. Outputs are named by a hash of their bytes and are cached in `.fw/images-cache`. Nothing changes when the section is absent. Serve `<outDir>/images` at the site root, next to the Wasm bundle. The manifest copy in `ui/` is for `//go:embed`, so the app can pass it to `h.ImageFallback` on the server and in the Wasm client. EXIF orientation is honoured for jpeg sources only; PNG and WebP metadata is ignored, and WebP sources are not converted (a warning says so).
    - **Default `wasm-opt -Oz` + Brotli `.wasm.br` pipeline (`PERF-20`):** `fw.json` defaults to `"build": { "wasmOpt": "auto", "compress": ["br", "gz"] }`. In release builds, `fw release` runs Binaryen 2-pass `wasm-opt -Oz --vacuum --dce` + `--strip-debug --strip-producers` automatically whenever `wasm-opt` is on `PATH` and writes precompressed `app.<hash>.wasm.br` (Brotli quality 11) and `app.<hash>.wasm.gz` (Gzip level 9) alongside `wasm_exec.<hash>.js.{br,gz}` and `loader.<hash>.js.{br,gz}`. Set `"wasmOpt": "on"` in `fw.json` for CI/release pipelines so a missing `wasm-opt` fails the build instead of silently shipping an unoptimized `.wasm` binary (and optionally append `"zst"` to `build.compress` when `zstd` is installed).
 3. **Verify compressed & raw binary budgets (`fw size`):**
    ```bash
    fw size --wasm dist/app.<hash>.wasm --json
    ```
    Confirm zero accidental heavy stdlib imports (`reflect`, `fmt`, `regexp`, `net/http`) in client `js/wasm` packages.
+
+   **Build the server with `-tags=production`.** A plain `go build` (as many Dockerfiles run it) keeps the development checks on, so every render logs warnings such as the widgets dev warning for a full-URL `kit.Link`. `app.ListenAndServe` logs `development checks are enabled in this server build` at startup when the tag is missing:
+   ```bash
+   go build -tags=production -trimpath -o bin/server ./cmd/server
+   ```
 4. **Verify reproducible builds (`fw reprobuild`) and retain symbol maps:**
    Store `dist/app.<hash>.sym.json` (or an unstripped `.wasm`) in your CI artifact store for `fw symbolicate` — **never** deploy `.sym.json` files to public static web roots.
 5. **Tune Wasm GC via `go.env` (zero `.wasm` bytes):**
@@ -214,7 +221,7 @@ app.example.com {
 
 A public path with characters outside `A-Z a-z 0-9 . _ -` gets no rule, and the export warns about it.
 
-A host config file in the public folder (`_headers`, `vercel.json`, `nginx.conf`, `Caddyfile`) is yours: it wins, fw does not merge into it, skips the file it would have generated for that target and prints a warning. Copy the asset, isolation and cache rules you need into your file. `_redirects` and other files fw never generates are copied as they are.
+A host config file in the public folder (`_headers`, `vercel.json`, `nginx.conf`, `Caddyfile`) is yours: it wins, the framework does not merge into it, skips the file it would have generated for that target and prints a warning. Copy the asset, isolation and cache rules you need into your file. `_redirects` and other files the framework never generates are copied as they are.
 
 Any other generated file (`404.html`, `upload-plan.json`, `functions/_middleware.js`) that shares a path with a public file fails the export with `FW-EXPORT-COLLISION`, naming both paths. Rename or remove the public file.
 

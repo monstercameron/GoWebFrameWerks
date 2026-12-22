@@ -378,10 +378,13 @@ func (s *Server) registerConfigAndBuildTools() {
 					Profile:     builder.Profile(profile),
 					FastNoDwarf: fastNoDwarf,
 				})
+				// The app server's output comes with the build, so a server that
+				// panics on start is seen without reading the dev log (#161).
+				server := s.serverOutput(runCtx, serverLogDefaultLines)
 				if err != nil {
-					return toolErr("FW-BUILD-FAILED", err.Error(), "Inspect diagnostics.", false, map[string]any{"diagnostics": res.Diagnostics})
+					return toolErr("FW-BUILD-FAILED", err.Error(), "Inspect diagnostics.", false, map[string]any{"diagnostics": res.Diagnostics, "server": server})
 				}
-				return toolOK("", res, res.Warnings...)
+				return toolOK("", buildOutput{BuildResult: res, Server: server}, res.Warnings...)
 			}
 			if async, _ := args["async"].(bool); async {
 				job := s.startAsyncJob("fw_build", run)
@@ -423,7 +426,7 @@ func (s *Server) registerConfigAndBuildTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_test_run",
-		Description: "Run test lanes (unit, race, wasm, tinygo, hydration) with optional async=true",
+		Description: "Run test lanes (unit, race, wasm, tinygo, hydration, browser, perf) with optional async=true. browser and perf run in managed browsers of the running dev server and fail without one. Failing testkit tests leave artifacts (failure.json, dom.html, session.fwreplay.json) under the returned artifactDir; fw_test_failures {runId} lists them",
 		InputSchema: objSchema(map[string]any{
 			"lanes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"async": boolProp("Run tests asynchronously"),
@@ -435,7 +438,12 @@ func (s *Server) registerConfigAndBuildTools() {
 			}
 			lanes := stringSliceArg(args, "lanes")
 			run := func(runCtx context.Context) mcpToolCallResult {
-				rep := tools.RunTests(runCtx, s.opts.ProjectDir, cfg, lanes)
+				runID, dir := s.newTestRunDir()
+				rep := tools.RunTestsWithOptions(runCtx, s.opts.ProjectDir, cfg, tools.TestOptions{Lanes: lanes, ArtifactDir: dir, Managed: RunManagedLane})
+				rep.RunID, rep.ArtifactDir = runID, dir
+				if err := writeTestRunRecord(dir, rep); err != nil {
+					return toolErr("FW-MCP-TEST-RUN", err.Error(), "", false, nil)
+				}
 				return toolOK("", rep)
 			}
 			if async, _ := args["async"].(bool); async {
@@ -448,9 +456,10 @@ func (s *Server) registerConfigAndBuildTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_size_analyze",
-		Description: "Analyze Wasm binary size, heavy imports, and size budgets (supports async=true)",
+		Description: "Analyze Wasm binary size, heavy imports, size budgets, and the served CSS split by source (tokens, widgets, app globals, other; raw and gzip). The CSS split needs page: a dist directory or HTML file inside the project, or the URL of a running app. Without page, the result says what to pass and no CSS is measured (supports async=true)",
 		InputSchema: objSchema(map[string]any{
 			"wasmPath": strProp("Path to built .wasm file"),
+			"page":     strProp("Dist directory or HTML file inside the project, or the http(s) URL of a running app, whose CSS is split by source"),
 			"async":    boolProp("Run size analysis asynchronously"),
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
@@ -472,8 +481,17 @@ func (s *Server) registerConfigAndBuildTools() {
 			} else {
 				wasmPath = ""
 			}
+			page, _ := args["page"].(string)
+			page = strings.TrimSpace(page)
+			if page != "" && !strings.HasPrefix(page, "http://") && !strings.HasPrefix(page, "https://") {
+				resolvedPage, _, pathErr := s.resolveProjectPath(page)
+				if pathErr != nil {
+					return toolErr("FW-MCP-PATH-ESCAPE", pathErr.Error(), "Provide a page inside the project directory, or an http(s) URL.", false, nil), nil
+				}
+				page = resolvedPage
+			}
 			run := func(runCtx context.Context) mcpToolCallResult {
-				rep, err := tools.AnalyzeSize(runCtx, s.effectiveProjectDir(), cfg, wasmPath)
+				rep, err := tools.AnalyzeSizeWithOptions(runCtx, s.effectiveProjectDir(), cfg, tools.SizeOptions{WasmPath: wasmPath, Page: page})
 				if err != nil {
 					return toolErr("FW-SIZE", err.Error(), "", false, nil)
 				}

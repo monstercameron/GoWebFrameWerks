@@ -24,6 +24,10 @@ import (
 
 const defaultWSWriteTimeout = 15 * time.Second
 
+// wsCloseLinger bounds how long a socket closed with an error code keeps
+// reading and discarding, so the peer can receive the close frame.
+const wsCloseLinger = time.Second
+
 const (
 	wsOpcodeCont   byte = 0x0
 	wsOpcodeText   byte = 0x1
@@ -103,6 +107,9 @@ func (c *wsFrameConn) Recv() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		if c.closed.Load() {
+			return nil, net.ErrClosed
+		}
 		if opcode >= 0x8 {
 			switch opcode {
 			case wsOpcodePing:
@@ -162,8 +169,20 @@ func (c *wsFrameConn) closeWithCode(code uint16, reason string) error {
 		c.writeMu.Unlock()
 		return nil
 	}
-	_ = c.writeCloseFrameLocked(code, reason)
+	werr := c.writeCloseFrameLocked(code, reason)
 	c.writeMu.Unlock()
+	if hc, ok := c.conn.(interface{ CloseWrite() error }); ok && werr == nil && code != 1000 && hc.CloseWrite() == nil {
+		// Closing a TCP socket that still has unread data resets it. The reset
+		// fails the peer's writes, so it may drop the socket before it reads the
+		// close code. Read what is left until the peer closes, for at most
+		// wsCloseLinger.
+		_ = c.conn.SetReadDeadline(time.Now().Add(wsCloseLinger))
+		go func() {
+			_, _ = io.Copy(io.Discard, c.conn)
+			_ = c.conn.Close()
+		}()
+		return nil
+	}
 	return c.conn.Close()
 }
 

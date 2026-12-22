@@ -10,13 +10,13 @@ All 18 `web/*` packages live under `github.com/monstercameron/GoWebFrameWerks/we
 
 | Package | Browser APIs Wrapped | Native / SSR & Test Parity |
 | --- | --- | --- |
-| `web/storage` | `localStorage` (`LocalSignal`), `sessionStorage` (`SessionSignal`), OPFS (`ReadFile`/`WriteFile`/`ListFiles`/`RemoveFile`), cookies (`Cookie`/`SetCookie`/`DeleteCookie`). Zero-reflect `StorageCodec[T]` (`StringCodec`, `IntCodec`, `Float64Codec`, `BoolCodec`) + schema `WithVersion` migration. | `storage.NewMemoryStorage()` + `storage.WithStorage(ctx, s)` |
+| `web/storage` | `localStorage` (`LocalSignal`), `sessionStorage` (`SessionSignal`), cookies (`CookieSignal`, and the functions `Cookie`/`SetCookie`/`DeleteCookie`), OPFS (`ReadFile`/`WriteFile`/`ListFiles`/`RemoveFile`). Zero-reflect `StorageCodec[T]` (`StringCodec`, `IntCodec`, `Float64Codec`, `BoolCodec`) + schema `WithVersion` migration. | `storage.NewMemoryStorage()` + `storage.WithStorage(ctx, s)` |
 | `web/storage/idb` | IndexedDB (`idb.Open`, versioned `Migration`s, stores/indexes, transactional `Fut[T]` + `Then` chains: `TxGet`, `TxPut`, `TxDelete`, `TxCount`, `TxByIndex`, `TxPutIndex`). | `idb.NewMemoryManager()` + `idb.WithManager(ctx, m)` |
 | `web/storage/idb/sync` (`package idbsync`) | Local-first sync engine (`idbsync.New`, `idbsync.NewCollection`), durable IndexedDB outbox + pull cursor, Hybrid Logical Clocks (`NewClock`, `LastWriteWinsHLC`, `FieldMerge`), single-leader tab sharing, and peer presence. Imports directly alongside stdlib `"sync"` without an alias. | Shared `idb.NewMemoryManager()` + `realtime.NewBroadcastHub()` |
 | `web/cache` | Cache Storage API (`window.caches`: `CacheNames`, `DeleteCache`, cache strategies). | Thread-safe in-memory cache store via `cache.WithStorage` |
 | `web/pwa` | Service Worker `Register`, reactive `Online(ctx)`, `Install(ctx)` prompt, `ClearUserCaches`, durable `MutationQueue[T]` with conflict handling, and server-side `ManifestJSON`/`ServiceWorkerJS` (wired via `app.WithPWA`). | `pwa.NewController()` + `pwa.WithController(ctx, c)` |
 | `web/realtime` | `DialWebSocket` (exponential `BackoffDelay` + jitter reconnect), `OpenEventSource` (SSE with `LastEventID`), and `OpenChannel` (`BroadcastBus` cross-tab pub/sub, `TypedChannel`, `LeaderElection`, `Presence`). | `realtime.NewBroadcastHub()` + `OpenChannelWithHub` |
-| `web/observers` | Reactive `ObserveIntersection`, `ObserveResize`, `ObserveMutation`, `MediaQuery`, `ReducedMotion`, `PrefersDark`, `PrefersHighContrast`, `ViewportSize`, `WindowFocused`, `PageVisibility`, `OnBeforeUnload`, `OnPageHide`. | `observers.NewMocks()` + `observers.WithMocks(ctx, m)` |
+| `web/observers` | Reactive `ObserveIntersection`, `ScrollSpy(ctx, sectionIDs, fn)` (calls `fn` with the id of the section in the top 40% of the viewport), `ObserveResize`, `ObserveMutation`, `MediaQuery`, `ReducedMotion`, `PrefersDark`, `PrefersHighContrast`, `ViewportSize`, `WindowFocused`, `PageVisibility`, `OnBeforeUnload`, `OnPageHide`. | `observers.NewMocks()` + `observers.WithMocks(ctx, m)` |
 | `web/device` | Clipboard text & images (``ClipboardReadText`/`ClipboardWriteText`, `ClipboardWriteTextAsync` (the portable copy for a click handler: it reports a failure such as `ErrPermissionDenied` or `ErrUnavailable` to a callback and records on the Mock), `ReadClipboardImage`/`WriteClipboardImage`), Geolocation (`CurrentPosition`, `WatchPosition`), Pointer Lock (`RequestPointerLock`, `ExitPointerLock`, `PointerLocked`), rich Notifications (`ShowNotification`, `ShowNotificationWithOptions`, `RequestNotificationPermission`), App Badging (`SetAppBadge`, `ClearAppBadge`), Web Share (`Share`/`CanShare`), Fullscreen, Permissions, Wake Lock, Gamepads, `Network`, `ScreenOrientation`, `HardwareConcurrency`, `PreferredLanguages`, `Vibrate`, `DownloadBlob`, `OpenFile`/`SaveFile`, and `BindFiles`. | `device.NewMock()` + `device.WithMock(ctx, m)` |
 | `web/media` | Camera/microphone capture (`UserMedia`), chunked recording (`NewRecorder`, `IsTypeSupported`), and OS media controls (`SetMediaSession`, `SetPlaybackState`) with automatic `rx.Owner` cleanup. | `media.WithProvider(ctx, p)` / `media.SetProvider` |
 | `web/push` | Client `PushManager` subscriptions (`Subscribe`, `Subscription`, `Unsubscribe`, `Supported`) plus zero-dependency server-side RFC 8291 (`aes128gcm`) `EncryptPayload`, RFC 8292 `GenerateVAPIDKeys` / `BuildVAPIDHeader`, and `Send`. | `push.NewClientController()` + `push.WithClientController` & `DecryptPayloadForTest` |
@@ -70,6 +70,34 @@ func setupOfflineState(ctx context.Context) (*storage.StoredSignal[string], *idb
 ```
 
 See [examples/08-offline-pwa-idb/ui.go](../examples/08-offline-pwa-idb/ui.go) for a complete offline-first PWA using `storage.LocalSignal`, `idb`, and `pwa.MutationQueue`.
+
+### Cookies (`storage.Cookie`, `storage.SetCookie`, `storage.DeleteCookie`, `storage.CookieSignal`)
+
+`web/storage` exposes three cookie functions, all taking a context:
+
+- `storage.Cookie(ctx, name) (string, error)` returns the value, or `ErrNotFound`.
+- `storage.SetCookie(ctx, name, val, storage.CookieOptions{...})` writes it. Options cover `Path`, `Domain`, `MaxAge`, `Expires`, `Secure`, and `SameSite`.
+- `storage.DeleteCookie(ctx, name)` expires it.
+
+`storage.CookieSignal` is the reactive form. It is a `*storage.StoredSignal[T]` backed by one cookie, with the same codecs and `Err(t)` as `LocalSignal`:
+
+```go
+theme := storage.CookieSignal(ctx, "theme", "light", storage.CookieOptions{Path: "/", MaxAge: 60 * 60 * 24 * 365})
+theme.Set("dark")   // writes document.cookie in the browser
+theme.Remove()      // expires the cookie and resets the signal to "light"
+```
+
+On the server, cookies belong to the request. During SSR, a `CookieSignal` or `Cookie` call reads the visitor's cookies, and a `Set` stays in that render. To send a cookie to the browser with the SSR response, call `rpc.SetCookie` (see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md#reading-the-request-during-ssr-appcookie-appheader-rpccookie)).
+
+### Server-Side Storage Is Per Request (`web/storage`)
+
+On the server, `web/storage` never shares state between requests. Each SSR render gets its own store, seeded with the request's cookies. Local storage, session storage and cookies written during the render are discarded when it ends, and no other request can read them. A context with no store gets a new empty store on each call. A signal keeps its own writes, but no other signal, cookie call or request sees them. Tests and CLI code that need shared state should attach one store with `storage.WithStorage(ctx, storage.NewMemoryStorage())` and pass that context to every call.
+
+```go
+st := storage.NewMemoryStorage()
+ctx = storage.WithStorage(ctx, st)
+storage.LocalSignal(ctx, "mode", "").Set("dark")
+```
 
 ---
 
@@ -156,6 +184,15 @@ See [examples/07-animations-flip-virtual/ui.go](../examples/07-animations-flip-v
 
 ### Reactive CLDR `i18n` with RTL Support
 
+`intl.DateTimeOptions` also takes the `Year`, `Month`, `Day` and `Weekday` component fields of `Intl.DateTimeFormat`, for formats no date style produces. When one is set, `DateStyle`, `TimeStyle` and `HourCycle` are ignored. Name a locale and a `TimeZone` so server and client print the same text; native builds carry component layouts for `en`, `en-GB`, `es`, `es-MX`, `ar`, `ar-EG`, `de`, `fr`, `it`, `nl`, `pl`, `pt`, `ja`, `ko` and `zh`.
+
+```go
+t := time.Date(2026, time.June, 15, 0, 0, 0, 0, time.UTC)
+intl.FormatDateTime("es", t, intl.DateTimeOptions{Month: intl.FieldShort, TimeZone: "UTC"})                          // jun
+intl.FormatDateTime("en", t, intl.DateTimeOptions{Month: intl.FieldShort, Day: intl.FieldNumeric, TimeZone: "UTC"}) // Jun 15
+intl.FormatDateTime("es", t, intl.DateTimeOptions{Month: intl.FieldLong, Year: intl.FieldNumeric, TimeZone: "UTC"}) // junio de 2026
+```
+
 Package `i18n` pairs SSR locale negotiation (URL prefix, cookie, `Accept-Language` quality weights) with reactive per-request/per-app getters (`i18n.Locale(ctx)`, `i18n.SetLocale`, `i18n.BindDir`), `{name}` interpolation, CLDR plural forms (`i18n.Plural` / `i18n.BindPlural`), and `web/intl` formatting (`BindNumber`, `BindCurrency`, `BindDateTime`, `BindRelativeTime`):
 
 ```go
@@ -199,7 +236,13 @@ func newLocalizedApp() *app.App {
 }
 ```
 
+**Locale from the URL only.** A site that serves each language at its own path (`/` and `/es/encores`) sets `NoAcceptLanguage: true` (and `NoCookie: true` if it never uses the cookie). Negotiation then ignores the browser's `Accept-Language` header and the cookie, so an unprefixed route gets `DefaultLocale` and `<html lang>` cannot disagree with the content. Outer middleware that binds a locale on the request context with `i18n.WithLocale` also sets the route's `lang` and `dir`, because the SSR document follows `i18n.BoundLocale(r.Context())` before any header negotiation. Build links with `i18n.Path(ctx, "/encores")`, which returns `/es/encores` in Spanish and `/encores` in the default locale; `i18n.WithDefaultLocale(ctx, def)` changes which locale stays unprefixed when it is not `en`.
+
 Audit missing translations across locales at test or CI time using `bundle.MissingKeys(locale)` or the MCP tool `fw_i18n_audit`. See [examples/04-i18n-rtl-dashboard/ui.go](../examples/04-i18n-rtl-dashboard/ui.go).
+
+**Several plural sources.** A catalog has one `Plurals` map, so a library's plural forms and the application's are combined with `i18n.MergePlurals(kit.Plurals(l), appPlurals)`. When a key appears in more than one source, the later source wins and its whole `PluralForms` replaces the earlier one; categories are not merged across sources. Nil sources are skipped, and the result never shares storage with the inputs.
+
+**Plurals as flat messages.** When no plural table holds a key, `i18n.Plural` looks for the CLDR-suffixed message keys `key.<category>` and then `key.other`, so `"commits.one"` and `"commits.other"` work without a `PluralForms` entry. Plural tables are checked first. Within a locale the category is tried before `other`, and the fallback chain moves to a parent locale or the default locale only after the current locale has no match.
 
 ### Context-Scoped Feature Flags (`flags`)
 

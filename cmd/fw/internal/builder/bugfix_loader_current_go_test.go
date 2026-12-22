@@ -53,7 +53,7 @@ const sandbox = {
     instantiate: async () => ({}),
     instantiateStreaming: async () => ({ module: {}, instance: {} })
   },
-  fetch: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }),
+  fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) }),
   Go: class Go {
     constructor() { this.importObject = {}; made.push(this); }
     exit() {}

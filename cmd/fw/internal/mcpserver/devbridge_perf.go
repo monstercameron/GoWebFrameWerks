@@ -58,3 +58,22 @@ func (h *RemoteHub) Metrics(ctx context.Context, sessionID string) (perf.Metrics
 	err := h.callToolWith(ctx, h.slow, "fw_metrics", sessionArgs(sessionID, map[string]any{}), &m)
 	return m, err
 }
+
+// WasmDebug implements AgentWasmDebugHub through the dev server.
+func (h *RemoteHub) WasmDebug(ctx context.Context, sessionID string, req WasmDebugRequest) (WasmDebugReport, error) {
+	var rep WasmDebugReport
+	args := sessionArgs(sessionID, map[string]any{"file": req.File, "line": req.Line, "timeoutMs": req.TimeoutMs})
+	if req.Step > 0 {
+		args["step"], args["stepInto"] = req.Step, req.StepInto
+	}
+	if req.Memory != nil {
+		args["memory"] = req.Memory
+	}
+	call := h.callToolWith
+	if len(req.Actions) > 0 {
+		args["actions"] = req.Actions
+		call = h.callMutatingToolWith
+	}
+	err := call(ctx, h.slow, "fw_wasm_debug", args, &rep)
+	return rep, err
+}

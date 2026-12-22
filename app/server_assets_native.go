@@ -37,6 +37,12 @@ func serveAssetWithFallback(w http.ResponseWriter, r *http.Request, primary fs.F
 		http.NotFound(w, r)
 		return
 	}
+	// Symbol and source maps stay on disk for fw symbolicate and the dev tools.
+	// They map the client's internals, so no URL serves them.
+	if isServedSymbolArtifact(cleaned) {
+		http.NotFound(w, r)
+		return
+	}
 	if serveAssetFromFS(w, r, primary, cleaned) {
 		return
 	}
@@ -44,6 +50,19 @@ func serveAssetWithFallback(w http.ResponseWriter, r *http.Request, primary fs.F
 		return
 	}
 	http.NotFound(w, r)
+}
+
+// isServedSymbolArtifact reports whether an asset name is a source map or a symbol
+// map, including its precompressed sidecars (.br, .gz, .zst).
+func isServedSymbolArtifact(rel string) bool {
+	lower := strings.ToLower(rel)
+	for _, ext := range []string{".br", ".gz", ".zst"} {
+		lower = strings.TrimSuffix(lower, ext)
+	}
+	return strings.HasSuffix(lower, ".map") ||
+		strings.HasSuffix(lower, ".sym") ||
+		strings.HasSuffix(lower, ".sym.json") ||
+		strings.HasSuffix(lower, ".debug.wasm")
 }
 
 func serveAssetFromAnyFS(w http.ResponseWriter, r *http.Request, fsysList []fs.FS, cleaned string) bool {
@@ -230,7 +249,7 @@ func isPublicFileExcluded(rel string) bool {
 // the caller falls through to the application. The root document and the
 // reserved /_fw/ namespace are never public. Public files revalidate on every
 // request because they are not content-hashed.
-func servePublicFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, p string, coiEnabled bool, coepMode COEPMode) bool {
+func servePublicFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, p string, coiEnabled bool, coepMode COEPMode, cachePolicy func(path string) string) bool {
 	if fsys == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		return false
 	}
@@ -275,10 +294,26 @@ func servePublicFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, p strin
 		}
 	}
 
+	etag, err := publicFileETag(fsys, rel, info, rs)
+	if err != nil {
+		http.Error(w, "failed to read asset", http.StatusInternalServerError)
+		return true
+	}
 	applyAssetIsolationHeaders(w.Header(), coiEnabled, coepMode)
 	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+	w.Header().Set("Cache-Control", publicCacheControl(cachePolicy, p))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("ETag", `"`+etag+`"`)
+	if !info.ModTime().IsZero() {
+		w.Header().Set("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
+	}
+	// If-None-Match takes precedence over If-Modified-Since (RFC 9110 13.2.2), so
+	// a matching tag answers 304 here, and anything else goes to ServeContent for
+	// Range, If-Range and the If-Modified-Since check.
+	if publicETagMatches(r.Header.Values("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
 	http.ServeContent(w, r, rel, info.ModTime(), rs)
 	return true
 }

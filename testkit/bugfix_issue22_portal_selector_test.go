@@ -12,7 +12,7 @@ import (
 )
 
 // The client resolves an h.Portal target with document.querySelector
-// (app/app_wasm.go jsGlobals.query, called from app/dom_fast_wasm.go
+// (app/app_globals_wasm.go jsGlobals.query, called from app/dom_flow_wasm.go
 // mountPortal), so descendant and child combinators select the first matching
 // element. The testkit matcher supports the same over its simple compounds.
 func TestBugfixIssue22PortalDescendantAndChildCombinators(t *testing.T) {

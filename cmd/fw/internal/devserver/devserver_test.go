@@ -309,7 +309,8 @@ func TestDevServerDNSRebindingAndOriginProtection(t *testing.T) {
 
 func TestDevServerAssetsMimePrecompressedAndFallbackShell(t *testing.T) {
 	dir := t.TempDir()
-	distDir := filepath.Join(dir, "dist")
+	// The dev server serves its own build from .fw/dev, not the release dist (#174).
+	distDir := filepath.Join(dir, ".fw", "dev")
 	if err := os.MkdirAll(distDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -419,15 +420,19 @@ func TestDevServerAssetsMimePrecompressedAndFallbackShell(t *testing.T) {
 		}
 	}
 
-	// Without manifest, fallback shell still references /_fw/assets/wasm_exec.js, loader.js, and client.js.
+	// Without a build, the page names no build asset (none exists yet) and loads
+	// the dev client, which connects the page to fw dev.
 	_ = os.Remove(filepath.Join(distDir, "fw-manifest.json"))
 	recShellNoManifest := httptest.NewRecorder()
 	h.ServeHTTP(recShellNoManifest, reqShell)
 	noManifestShell := recShellNoManifest.Body.String()
-	for _, want := range []string{"/_fw/assets/wasm_exec.js", "/_fw/assets/loader.js", "/_fw/dev/client.js"} {
-		if !strings.Contains(noManifestShell, want) {
-			t.Errorf("fallback shell (no manifest) missing %q:\n%s", want, noManifestShell)
+	for _, banned := range []string{"/_fw/assets/wasm_exec.js", "/_fw/assets/loader.js"} {
+		if strings.Contains(noManifestShell, banned) {
+			t.Errorf("fallback shell (no manifest) names %q, which does not exist before the build:\n%s", banned, noManifestShell)
 		}
+	}
+	if !strings.Contains(noManifestShell, "/_fw/dev/client.js") {
+		t.Errorf("fallback shell (no manifest) does not load the dev client:\n%s", noManifestShell)
 	}
 }
 

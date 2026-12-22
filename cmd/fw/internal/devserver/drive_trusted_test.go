@@ -12,6 +12,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/drivecases"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 )
 
@@ -35,7 +36,7 @@ type fixtureBrowser struct {
 func copyFixture(t *testing.T, dir, name string) {
 	t.Helper()
 	for src, dst := range map[string]string{
-		"index.html":  filepath.Join("dist", "index.html"),
+		"index.html":  filepath.Join(".fw", "dev", "index.html"),
 		"fixture.js":  filepath.Join("public", "fixture.js"),
 		"fixture.css": filepath.Join("public", "fixture.css"),
 	} {
@@ -236,6 +237,43 @@ func requireEvents(t *testing.T, got, want []string) {
 	}
 }
 
+// runCase sets the fixture up for c, drives its actions and checks the result
+// and the page.
+func (f *fixtureBrowser) runCase(t *testing.T, c drivecases.Case) {
+	t.Helper()
+	f.reset()
+	setup, err := json.Marshal(map[string]any{"backdrop": c.Backdrop, "moves": c.Moves, "ime": c.IME})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.eval(`(function(s){document.getElementById("backdrop").hidden=!s.backdrop;window.__logMoves=s.moves;document.getElementById("ime").value=s.ime})(` + string(setup) + `)`)
+	raw, err := json.Marshal(c.Actions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actions []mcpserver.DriveAction
+	if err := json.Unmarshal(raw, &actions); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err = json.Marshal(f.drive(actions...)); err != nil {
+		t.Fatal(err)
+	}
+	var res drivecases.Result
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range c.CheckResult(res) {
+		t.Error(bad)
+	}
+	var seen drivecases.Observed
+	if err := json.Unmarshal(f.eval(`({events: window.__format(), state: window.__state()})`), &seen); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range c.CheckPage(seen) {
+		t.Error(bad)
+	}
+}
+
 // TestTrustedDriveFixture drives every action against the fixture page in a
 // real managed browser and checks the exact event sequence the page sees. It
 // needs an installed Chrome, Chromium or Edge and skips without one.
@@ -246,13 +284,15 @@ func TestTrustedDriveFixture(t *testing.T) {
 		f.reset()
 	}
 
-	t.Run("click is a full pointer sequence with focus", func(t *testing.T) {
+	// The cases the agent-bridge end-to-end test runs too.
+	for _, c := range drivecases.Cases() {
+		t.Run(c.Name, func(t *testing.T) { f.runCase(t, c) })
+	}
+
+	t.Run("a click reports what it hit, the focus change and the causal events", func(t *testing.T) {
 		ensureReset(t)
 		res := f.drive(sel("click", "#btn"))
 		requirePassed(t, res)
-		requireEvents(t, f.events(), []string{
-			"pointerdown@btn", "mousedown@btn", "focusin@btn", "pointerup@btn", "mouseup@btn", "click@btn",
-		})
 		step := requireStep(t, res, 0)
 		if step.Hit == nil || step.Hit.Covered || !strings.HasPrefix(step.Hit.Element, `button#btn.row "Press me"`) {
 			t.Errorf("hit = %+v, want the button, not covered", step.Hit)
@@ -264,33 +304,6 @@ func TestTrustedDriveFixture(t *testing.T) {
 		if !reflect.DeepEqual(step.Causal, wantCausal) {
 			t.Errorf("causal = %+v, want %+v", step.Causal, wantCausal)
 		}
-	})
-
-	t.Run("doubleClick sends two clicks and a dblclick", func(t *testing.T) {
-		ensureReset(t)
-		requirePassed(t, f.drive(sel("doubleClick", "#btn")))
-		requireEvents(t, f.events(), []string{
-			"pointerdown@btn", "mousedown@btn", "focusin@btn", "pointerup@btn", "mouseup@btn", "click@btn",
-			"pointerdown@btn", "mousedown@btn", "pointerup@btn", "mouseup@btn", "click@btn", "dblclick@btn",
-		})
-	})
-
-	t.Run("right click opens the context menu event", func(t *testing.T) {
-		ensureReset(t)
-		act := sel("click", "#btn")
-		act.Button = "right"
-		requirePassed(t, f.drive(act))
-		got := f.events()
-		if !contains(got, "contextmenu@btn") || contains(got, "click@btn") {
-			t.Errorf("events = %q, want contextmenu and no click", got)
-		}
-	})
-
-	t.Run("hover moves the pointer over the target", func(t *testing.T) {
-		ensureReset(t)
-		f.eval(`window.__logMoves = true`)
-		requirePassed(t, f.drive(sel("hover", "#hov")))
-		requireEvents(t, f.events(), []string{"pointerover@hov", "mouseover@hov", "pointermove@hov", "mousemove@hov"})
 	})
 
 	t.Run("a covered button is reported and not clicked", func(t *testing.T) {
@@ -307,215 +320,13 @@ func TestTrustedDriveFixture(t *testing.T) {
 		if !strings.Contains(step.Error, "covered by div#backdrop") {
 			t.Errorf("error = %q, want it to name the cover", step.Error)
 		}
-		requireEvents(t, f.events(), nil)
-
-		forced := sel("click", "#btn")
-		forced.Force = true
-		res = f.drive(forced)
-		requirePassed(t, res)
-		got := f.events()
-		if !contains(got, "click@backdrop") || contains(got, "click@btn") {
-			t.Errorf("forced click events = %q, want the click to land on the backdrop", got)
-		}
 	})
 
-	t.Run("a missing target and a bad selector fail with a message", func(t *testing.T) {
+	t.Run("a bad selector fails with a message", func(t *testing.T) {
 		ensureReset(t)
-		res := f.drive(sel("click", "#nope"))
-		if res.Passed || !strings.Contains(requireStep(t, res, 0).Error, "target not found: #nope") {
-			t.Errorf("missing target result = %+v", res.Steps)
-		}
-		res = f.drive(sel("click", "["))
+		res := f.drive(sel("click", "["))
 		if res.Passed || !strings.Contains(requireStep(t, res, 0).Error, "invalid selector") {
 			t.Errorf("bad selector result = %+v", res.Steps)
-		}
-	})
-
-	t.Run("Tab moves focus by tabindex", func(t *testing.T) {
-		ensureReset(t)
-		res := f.drive(
-			sel("focus", "#t2"),
-			mcpserver.DriveAction{Type: "key", Key: "Tab"},
-			mcpserver.DriveAction{Type: "key", Key: "Tab"},
-			mcpserver.DriveAction{Type: "pressChord", Key: "Shift+Tab"},
-		)
-		requirePassed(t, res)
-		wantAfter := []string{"input#t2", "input#t3", "input#t1", "input#t3"}
-		for i, want := range wantAfter {
-			step := requireStep(t, res, i)
-			if step.Focus == nil || !strings.HasPrefix(step.Focus.After, want) {
-				t.Errorf("step %d focus = %+v, want it on %s", i, step.Focus, want)
-			}
-		}
-		requireEvents(t, f.events(), []string{
-			"focusin@t2",
-			"keydown@t2(Tab)", "focusout@t2", "focusin@t3", "keyup@t3(Tab)",
-			"keydown@t3(Tab)", "focusout@t3", "focusin@t1", "keyup@t1(Tab)",
-			"keydown@t1(Shift)", "keydown@t1(Tab)", "focusout@t1", "focusin@t3", "keyup@t3(Tab)", "keyup@t3(Shift)",
-		})
-	})
-
-	t.Run("typing replaces the value with one insertText", func(t *testing.T) {
-		ensureReset(t)
-		f.eval(`document.getElementById("ime").value = "old"`)
-		act := sel("type", "#ime")
-		act.Text = "new"
-		requirePassed(t, f.drive(act))
-		if got := f.evalString(`document.getElementById("ime").value`); got != "new" {
-			t.Errorf("value = %q, want new", got)
-		}
-		requireEvents(t, f.events(), []string{"focusin@ime", "beforeinput@ime[insertText]{new}", "input@ime[insertText]{new}"})
-	})
-
-	t.Run("a beforeinput handler that rejects digits leaves no digits", func(t *testing.T) {
-		ensureReset(t)
-		act := sel("type", "#nodigit")
-		act.Text, act.PerKey = "a1b2", true
-		requirePassed(t, f.drive(act))
-		if got := f.evalString(`document.getElementById("nodigit").value`); got != "ab" {
-			t.Errorf("per key value = %q, want ab", got)
-		}
-		requireEvents(t, f.events(), []string{
-			"focusin@nodigit",
-			"keydown@nodigit(a)", "keypress@nodigit(a)", "beforeinput@nodigit[insertText]{a}", "input@nodigit[insertText]{a}", "keyup@nodigit(a)",
-			"keydown@nodigit(1)", "keypress@nodigit(1)", "beforeinput@nodigit[insertText]{1}", "keyup@nodigit(1)",
-			"keydown@nodigit(b)", "keypress@nodigit(b)", "beforeinput@nodigit[insertText]{b}", "input@nodigit[insertText]{b}", "keyup@nodigit(b)",
-			"keydown@nodigit(2)", "keypress@nodigit(2)", "beforeinput@nodigit[insertText]{2}", "keyup@nodigit(2)",
-		})
-
-		ensureReset(t)
-		whole := sel("type", "#nodigit")
-		whole.Text = "x9"
-		requirePassed(t, f.drive(whole))
-		if got := f.evalString(`document.getElementById("nodigit").value`); got != "" {
-			t.Errorf("insertText value = %q, want it rejected as a whole", got)
-		}
-	})
-
-	t.Run("append keeps the existing value and clear empties it", func(t *testing.T) {
-		ensureReset(t)
-		f.eval(`document.getElementById("ime").value = "ab"`)
-		act := sel("type", "#ime")
-		act.Text, act.Append = "cd", true
-		requirePassed(t, f.drive(act))
-		if got := f.evalString(`document.getElementById("ime").value`); got != "abcd" {
-			t.Errorf("appended value = %q, want abcd", got)
-		}
-		requirePassed(t, f.drive(sel("clear", "#ime")))
-		if got := f.evalString(`document.getElementById("ime").value`); got != "" {
-			t.Errorf("cleared value = %q, want empty", got)
-		}
-	})
-
-	t.Run("IME types through a composition", func(t *testing.T) {
-		ensureReset(t)
-		act := sel("type", "#ime")
-		act.Text, act.IME = "你好", true
-		requirePassed(t, f.drive(act))
-		if got := f.evalString(`document.getElementById("ime").value`); got != "你好" {
-			t.Errorf("value = %q, want 你好", got)
-		}
-		// Chromium dispatches compositionend as an untrusted event even for a
-		// real input method; every other event of the sequence is trusted.
-		got := f.events("compositionend")
-		for _, want := range []string{"compositionstart@ime", "compositionupdate@ime{你}", "compositionupdate@ime{你好}", "compositionend@ime{你好}"} {
-			if !contains(got, want) {
-				t.Errorf("events = %q, missing %s", got, want)
-			}
-		}
-	})
-
-	t.Run("paste inserts the clipboard text", func(t *testing.T) {
-		ensureReset(t)
-		act := sel("paste", "#paste")
-		act.Text = "pasted text"
-		requirePassed(t, f.drive(act))
-		if got := f.evalString(`document.getElementById("paste").value`); got != "pasted text" {
-			t.Errorf("value = %q, want the pasted text", got)
-		}
-		got := f.events()
-		for _, want := range []string{"paste@paste", "beforeinput@paste[insertFromPaste]{pasted text}", "input@paste[insertFromPaste]{pasted text}"} {
-			if !contains(got, want) {
-				t.Errorf("events = %q, missing %s", got, want)
-			}
-		}
-	})
-
-	t.Run("drag reorders a pointer sortable list", func(t *testing.T) {
-		ensureReset(t)
-		act := sel("drag", "#la")
-		act.DY = intp(90)
-		requirePassed(t, f.drive(act))
-		if got := f.evalString(`window.__order()`); got != "B,C,A" {
-			t.Errorf("order = %q, want B,C,A", got)
-		}
-		got := f.events()
-		if !contains(got, "pointerdown@la") || !contains(got, "pointerup@la") {
-			t.Errorf("events = %q, want a pointerdown and pointerup on the dragged item", got)
-		}
-
-		ensureReset(t)
-		back := sel("drag", "#la")
-		back.ToSelector = "#lc"
-		back.Steps = 4
-		requirePassed(t, f.drive(back))
-		if got := f.evalString(`window.__order()`); got == "A,B,C" {
-			t.Errorf("order = %q after dragging onto another item, want it to change", got)
-		}
-	})
-
-	t.Run("tap is a touch pointer", func(t *testing.T) {
-		ensureReset(t)
-		requirePassed(t, f.drive(sel("tap", "#tap")))
-		got := f.events()
-		for _, want := range []string{"pointerdown@tap/touch", "touchstart@tap", "pointerup@tap/touch", "touchend@tap", "click@tap/touch"} {
-			if !contains(got, want) {
-				t.Errorf("events = %q, missing %s", got, want)
-			}
-		}
-		// A later mouse action is a mouse again: touch emulation is off.
-		ensureReset(t)
-		requirePassed(t, f.drive(sel("click", "#tap")))
-		f.events()
-		if got := f.evalString(`window.__log.filter(function(e){return e.type === "pointerdown"})[0].pointerType`); got != "mouse" {
-			t.Errorf("pointer type after a tap = %q, want mouse", got)
-		}
-	})
-
-	t.Run("swipe scrolls a scroller with touch", func(t *testing.T) {
-		ensureReset(t)
-		act := sel("swipe", "#scroller")
-		act.DY = intp(-30)
-		requirePassed(t, f.drive(act))
-		if top := string(f.eval(`document.getElementById("scroller").scrollTop > 0`)); top != "true" {
-			t.Errorf("scroller did not scroll after a swipe up")
-		}
-		got := f.events()
-		if !contains(got, "touchstart@tall") || !contains(got, "touchend@tall") {
-			t.Errorf("events = %q, want touchstart and touchend", got)
-		}
-	})
-
-	t.Run("wheel scrolls through a non-passive handler", func(t *testing.T) {
-		ensureReset(t)
-		act := sel("wheel", "#scroller")
-		act.DY = intp(25)
-		requirePassed(t, f.drive(act))
-		if top := string(f.eval(`document.getElementById("scroller").scrollTop > 0`)); top != "true" {
-			t.Errorf("scroller did not scroll after the wheel")
-		}
-		if got := f.events(); !contains(got, "wheel@tall") {
-			t.Errorf("events = %q, want a wheel event", got)
-		}
-	})
-
-	t.Run("focus focuses without a pointer", func(t *testing.T) {
-		ensureReset(t)
-		res := f.drive(sel("focus", "#t3"))
-		requirePassed(t, res)
-		requireEvents(t, f.events(), []string{"focusin@t3"})
-		if step := requireStep(t, res, 0); step.Focus == nil || !step.Focus.Changed {
-			t.Errorf("focus = %+v, want a change", step.Focus)
 		}
 	})
 
@@ -559,15 +370,6 @@ func TestTrustedDriveFixture(t *testing.T) {
 		if step := requireStep(t, res, 0); step.Target != "ref:"+ref {
 			t.Errorf("target = %q, want ref:%s", step.Target, ref)
 		}
-	})
-
-	t.Run("steps after a failure do not run", func(t *testing.T) {
-		ensureReset(t)
-		res := f.drive(sel("click", "#nope"), sel("click", "#btn"))
-		if res.Passed || len(res.Steps) != 1 {
-			t.Errorf("result = %+v, want the failed first step only", res)
-		}
-		requireEvents(t, f.events(), nil)
 	})
 
 	t.Run("asserts run in the page between trusted steps", func(t *testing.T) {

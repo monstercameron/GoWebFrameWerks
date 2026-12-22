@@ -193,9 +193,29 @@ func TestAppServerDiesWithFwDev(t *testing.T) {
 		// Linux sends the parent-death signal to the direct child only.
 		waitNotRunning(t, "the app server's worker", worker)
 	}
-	if conn, err := net.DialTimeout("tcp", url, time.Second); err == nil {
+	waitPortClosed(t, url)
+}
+
+// waitPortClosed fails the test when addr still accepts connections after ten
+// seconds. A killed process can count as stopped while its last threads exit,
+// so the kernel may close its listener a moment later.
+func waitPortClosed(t *testing.T, addr string) {
+	t.Helper()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(10 * time.Second)
+	for {
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		if err != nil {
+			return
+		}
 		_ = conn.Close()
-		t.Errorf("the app server still accepts connections on %s", url)
+		select {
+		case <-deadline:
+			t.Errorf("the app server still accepts connections on %s", addr)
+			return
+		case <-tick.C:
+		}
 	}
 }
 

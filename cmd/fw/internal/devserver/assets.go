@@ -543,6 +543,7 @@ const clientCoreJS = `(() => {
       out.push({
         key: typeof s.key === "string" ? s.key : "",
         typeTag: typeof s.typeTag === "string" ? s.typeTag : "",
+        auto: s.auto === true,
         value: s.value
       });
     }
@@ -966,6 +967,9 @@ const clientCoreJS = `(() => {
     return "Monitor KeyedList.All() copy frequency if list size grows.";
   }
 
+  // The profile is measured in two calls, so the Go side can run the actions
+  // as trusted input between them: "start" clears the scale profile and
+  // "stop" reads it after two frames. Without a phase the call does both.
   async function handleProfileRPC(params) {
     const dt = getDT();
     const topN = (typeof params.topN === "number" && params.topN > 0) ? Math.floor(params.topN) : 10;
@@ -973,12 +977,8 @@ const clientCoreJS = `(() => {
     if (reset && dt && typeof dt.resetScaleProfile === "function") {
       try { dt.resetScaleProfile(); } catch (_) {}
     }
-
-    let driveRes = null;
-    if (Array.isArray(params.actions) && params.actions.length > 0) {
-      driveRes = await handleDriveRPC({ actions: params.actions });
-      await waitFrames(2);
-    }
+    if (params.phase === "start") return {};
+    if (params.phase === "stop") await waitFrames(2);
 
     const raw = (dt && typeof dt.scaleProfile === "function")
       ? sanitizeScaleProfile(dt.scaleProfile())
@@ -1029,7 +1029,6 @@ const clientCoreJS = `(() => {
       summary: lines.join("\n"),
       timestamp: new Date().toISOString()
     };
-    if (driveRes) report.drive = driveRes;
     return report;
   }
 
@@ -1218,10 +1217,24 @@ const clientCoreJS = `(() => {
     }
   }
 
+  // agentRetryMs is the wait before the next try after the agent socket drops:
+  // none at first, then doubling up to 2s while the server is away (#180).
+  let agentRetryMs = 0;
   function connectAgentWS(predecessor) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(proto + "//" + location.host + "/_fw/agent-ws");
+    ws.addEventListener("close", () => {
+      // A socket closed on purpose (a hot swap, a page hide) is not retried here:
+      // its closer connects again. Any other close, such as a reload or a dropped
+      // connection, reconnects at once under the same session ID.
+      if (agentWS !== ws || ws.fwStopped) return;
+      agentWS = null;
+      const wait = agentRetryMs;
+      agentRetryMs = Math.min(Math.max(agentRetryMs * 2, 100), 2000);
+      setTimeout(() => { if (!agentWS) connectAgentWS(tabSessionID); }, wait);
+    });
     ws.addEventListener("open", () => {
+      agentRetryMs = 0;
       ws.send(JSON.stringify({
         type: "auth",
         token: sessionToken,
@@ -1303,6 +1316,7 @@ const clientCoreJS = `(() => {
       // A teardown that returns no promise (the boot instance) falls back to the loader's run promise.
       const oldRunPromise = hs.teardown() || currentRunPromise();
       if (agentWS && agentWS.readyState === WebSocket.OPEN) {
+        agentWS.fwStopped = true;
         agentWS.close(4000, "hot-swap");
       }
       // Step 2: Await oldRunPromise with 500ms timeout fallback to location.reload().
@@ -1355,14 +1369,39 @@ const clientCoreJS = `(() => {
     }
   }
 
-  // Subscribe to SSE live-reload & build diagnostic stream.
-  const es = new EventSource("/_fw/dev/events?token=" + encodeURIComponent(sessionToken));
-  es.addEventListener("build-error", (ev) => {
+  // Subscribe to SSE live-reload & build diagnostic stream. A page the browser
+  // keeps in its back/forward cache would hold the connection, and a browser
+  // opens only six to one host, so after six navigations the app's own requests
+  // would wait. The page closes the stream when it is hidden and opens it again
+  // when it is restored.
+  let es = null;
+  function closeDevEvents() {
+    if (es) es.close();
+    es = null;
+  }
+  function openDevEvents() {
+    closeDevEvents();
+    es = new EventSource("/_fw/dev/events?token=" + encodeURIComponent(sessionToken));
+    es.addEventListener("build-count", onBuildCount);
+    es.addEventListener("build-error", onBuildError);
+    es.addEventListener("build-ok", onBuildOK);
+  }
+  // seenBuilds is the build count this page is up to date with. A different count
+  // on a reopened stream means a build finished while the page was away.
+  let seenBuilds = null;
+  function onBuildCount(ev) {
+    let builds;
+    try { builds = JSON.parse(ev.data).builds; } catch (_) { return; }
+    if (seenBuilds !== null && builds !== seenBuilds) reloadWithState(true);
+    seenBuilds = builds;
+  }
+  function onBuildError(ev) {
     try {
       renderErrorOverlay(JSON.parse(ev.data));
     } catch (_) {}
-  });
-  es.addEventListener("build-ok", (ev) => {
+  }
+  function onBuildOK(ev) {
+    if (seenBuilds !== null) seenBuilds++;
     clearErrorOverlay();
     try {
       const data = JSON.parse(ev.data);
@@ -1374,7 +1413,14 @@ const clientCoreJS = `(() => {
     } catch (_) {
       reloadWithState(true);
     }
-  });
+  }
+  openDevEvents();
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", closeDevEvents);
+    window.addEventListener("pageshow", (ev) => {
+      if (ev && ev.persisted) openDevEvents();
+    });
+  }
 
   // One-shot restore of state captured before a devserver reload.
   const bootHMRState = consumeStoredHMRState();
@@ -1392,7 +1438,10 @@ const clientCoreJS = `(() => {
   // frozen, so anything sent to it is lost. Reconnect if the page is restored.
   if (typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", () => {
-      if (agentWS) agentWS.close(1000, "pagehide");
+      if (agentWS) {
+        agentWS.fwStopped = true;
+        agentWS.close(1000, "pagehide");
+      }
     });
     window.addEventListener("pageshow", (ev) => {
       if (ev && ev.persisted) connectAgentWS(tabSessionID);

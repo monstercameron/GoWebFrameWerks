@@ -420,24 +420,48 @@ var skipLinkStyle = css.Style(
 		css.Left(css.Px(12)),
 		css.Width("auto"),
 		css.Height("auto"),
-		css.PaddingX(css.Px(16)),
-		css.PaddingY(css.Px(8)),
+		css.PaddingX(css.Length(skipLinkPadX)),
+		css.PaddingY(css.Length(skipLinkPadY)),
 		css.Margin(css.Px(0)),
 		css.Overflow("visible"),
 		css.RawDecl("clip", "auto"),
 		css.WhiteSpace("nowrap"),
 		css.ZIndex(9999),
-		css.Bg("#111827"),
-		css.Color("#ffffff"),
-		css.Radius(css.Px(6)),
+		css.Bg(skipLinkBg),
+		css.Color(skipLinkFg),
+		css.Radius(css.Length(skipLinkRadius)),
 		css.FontSemibold(),
 		css.TextDecoration("none"),
 	),
 )
 
+// The focused skip link reads the theme tokens that the app defines with
+// css.NewTokens or css.RootVars, so it follows the theme and dark mode. Each
+// reference carries the value the link had before theming as its fallback, so
+// an app without those tokens sees the same link as before. --fw-fg and --fw-bg
+// are the ink and paper pair: the link inverts in a dark theme, where --fw-fg
+// is light.
+const (
+	skipLinkBg     = "var(--fw-fg, #111827)"
+	skipLinkFg     = "var(--fw-bg, #ffffff)"
+	skipLinkRadius = "var(--fw-radius-sm, 6px)"
+	skipLinkPadX   = "var(--fw-space-md, 16px)"
+	skipLinkPadY   = "var(--fw-space-sm, 8px)"
+)
+
 // SkipLink renders an accessible visually-hidden-until-focused skip-to-content
-// anchor targeting targetID.
+// anchor targeting targetID. Its focused colors, radius and padding come from
+// the --fw-fg, --fw-bg, --fw-radius-sm and --fw-space-sm/md theme tokens, with
+// the pre-theme values as fallbacks.
 func SkipLink(targetID, label string) h.Node {
+	return SkipLinkWith(targetID, label, nil)
+}
+
+// SkipLinkWith is SkipLink with an extra css.Style override, such as
+// css.Style(css.Focus(css.Bg("var(--brand)"))) or a bare css.Rule. The override
+// is applied after the default style, so its declarations win. A nil override
+// gives the same output as SkipLink.
+func SkipLinkWith(targetID, label string, override h.Item) h.Node {
 	id := strings.TrimPrefix(targetID, "#")
 	if label == "" {
 		label = "Skip to main content"
@@ -445,6 +469,7 @@ func SkipLink(targetID, label string) h.Node {
 	return h.A(
 		h.Href("#"+id),
 		skipLinkStyle,
+		override,
 		h.Data("fw-skip-link", "1"),
 		h.T(label),
 	)

@@ -16,10 +16,14 @@ import (
 )
 
 type routeEntry struct {
-	Path    string `json:"path"`
+	Path string `json:"path"`
+	// Handler is the handler as written in source; a function literal is
+	// reported as "func literal".
 	Handler string `json:"handler"`
-	File    string `json:"file"`
-	Line    int    `json:"line"`
+	// HandlerKind is one of funcLiteral, function, method, call or other.
+	HandlerKind string `json:"handlerKind"`
+	File        string `json:"file"`
+	Line        int    `json:"line"`
 }
 
 type rpcEntry struct {
@@ -46,11 +50,11 @@ func (s *Server) registerASTTools() {
 		Description: "List routes discovered via Go AST in targets.routes",
 		InputSchema: objSchema(map[string]any{}),
 		Handler: func(_ context.Context, _ map[string]any) (mcpToolCallResult, *rpcError) {
-			routes, err := s.scanRoutes()
+			routes, warnings, err := s.scanRoutes()
 			if err != nil {
 				return toolErr("FW-MCP-AST", err.Error(), "", false, nil), nil
 			}
-			return toolOK("", map[string]any{"routes": routes}), nil
+			return toolOK("", map[string]any{"routes": routes}, warnings...), nil
 		},
 	})
 
@@ -311,41 +315,150 @@ func (s *Server) writeRootFileAtomic(rel string, data []byte) error {
 	return root.Rename(tmpPath, relSlash)
 }
 
-func (s *Server) scanRoutes() ([]routeEntry, error) {
+// routeRegistrars are the router.Mux methods that register a page. Route is
+// the name the route mutation tools use.
+var routeRegistrars = map[string]bool{"Route": true, "Handle": true, "HandleIndex": true, "HandleFunc": true}
+
+// scanRoutes lists the route registrations in targets.routes. A route whose path
+// or handler cannot be resolved to a literal is still listed, as written, and
+// described in warnings. The result is never nil, so it encodes as [].
+func (s *Server) scanRoutes() ([]routeEntry, []string, error) {
 	routesFile, _, _, _ := s.targetPaths()
 	src, err := s.readRootFile(routesFile)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return []routeEntry{}, nil
+			return []routeEntry{}, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, routesFile, src, parser.ParseComments)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []routeEntry
+	imports := importNames(f)
+	type prefixScope struct {
+		start, end token.Pos
+		prefix     string
+		line       int
+	}
+	var prefixes []prefixScope
+	out := make([]routeEntry, 0)
+	var warnings []string
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) < 2 {
+		if !ok {
 			return true
 		}
-		if isSelectorIdent(call.Fun, "router", "Route") || isSelectorMethod(call.Fun, "Route") {
-			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				p, _ := strconv.Unquote(lit.Value)
-				h := exprString(src, fset, call.Args[1])
-				out = append(out, routeEntry{
-					Path:    p,
-					Handler: h,
-					File:    routesFile,
-					Line:    fset.Position(call.Pos()).Line,
-				})
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		line := fset.Position(call.Pos()).Line
+		where := fmt.Sprintf("%s:%d", routesFile, line)
+		if pkg, ok := sel.X.(*ast.Ident); ok && imports[pkg.Name] && (pkg.Name != "router" || sel.Sel.Name != "Route") {
+			// A package-level function such as http.Handle is not a router registration.
+			return true
+		}
+		if sel.Sel.Name == "Prefix" && len(call.Args) == 2 {
+			if v, ok := stringLit(call.Args[0]); ok {
+				prefixes = append(prefixes, prefixScope{start: call.Pos(), end: call.End(), prefix: v, line: line})
+			} else {
+				warnings = append(warnings, fmt.Sprintf("%s: Prefix argument %s is not a string literal; routes under it are listed without it", where, exprString(src, fset, call.Args[0])))
+			}
+			return true
+		}
+		if !routeRegistrars[sel.Sel.Name] {
+			return true
+		}
+		// HandleIndex takes only the page; the others take a path and a page.
+		var pathArg, handler ast.Expr
+		switch {
+		case sel.Sel.Name == "HandleIndex" && len(call.Args) >= 1:
+			handler = call.Args[0]
+		case sel.Sel.Name != "HandleIndex" && len(call.Args) >= 2:
+			pathArg, handler = call.Args[0], call.Args[1]
+		default:
+			return true
+		}
+		routePath := "/"
+		if pathArg != nil {
+			if v, ok := stringLit(pathArg); ok {
+				routePath = v
+			} else {
+				routePath = exprString(src, fset, pathArg)
+				warnings = append(warnings, fmt.Sprintf("%s: route path %s is not a string literal; listed as written", where, routePath))
 			}
 		}
+		kind, text := routeHandler(src, fset, imports, handler)
+		if kind == "other" {
+			warnings = append(warnings, fmt.Sprintf("%s: handler %s cannot be resolved; listed as written", where, text))
+		}
+		for _, p := range prefixes {
+			if call.Pos() >= p.start && call.End() <= p.end {
+				warnings = append(warnings, fmt.Sprintf("%s: route %q is inside Prefix(%q) at line %d; its path is shown without that prefix", where, routePath, p.prefix, p.line))
+				break
+			}
+		}
+		out = append(out, routeEntry{
+			Path:        routePath,
+			Handler:     text,
+			HandlerKind: kind,
+			File:        routesFile,
+			Line:        line,
+		})
 		return true
 	})
-	return out, nil
+	return out, warnings, nil
+}
+
+// routeHandler classifies a handler argument. A function literal is a
+// funcLiteral; a bare name, or a package-qualified one, is a function; x.Method
+// is a method value; a call such as wrap(page) is a call. Anything else is
+// other and cannot be resolved.
+func routeHandler(src []byte, fset *token.FileSet, imports map[string]bool, e ast.Expr) (kind, text string) {
+	text = exprString(src, fset, e)
+	switch x := e.(type) {
+	case *ast.FuncLit:
+		return "funcLiteral", "func literal"
+	case *ast.Ident, *ast.IndexExpr, *ast.IndexListExpr:
+		return "function", text
+	case *ast.SelectorExpr:
+		if id, ok := x.X.(*ast.Ident); ok && imports[id.Name] {
+			return "function", text
+		}
+		return "method", text
+	case *ast.CallExpr:
+		return "call", text
+	}
+	return "other", text
+}
+
+// stringLit returns the unquoted value of a string literal.
+func stringLit(e ast.Expr) (string, bool) {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	v, err := strconv.Unquote(lit.Value)
+	return v, err == nil
+}
+
+// importNames maps each name a file's imports are referred to by to true.
+func importNames(f *ast.File) map[string]bool {
+	names := make(map[string]bool, len(f.Imports))
+	for _, imp := range f.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		name := p[strings.LastIndex(p, "/")+1:]
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		names[name] = true
+	}
+	return names
 }
 
 func (s *Server) mutateRouteCreate(routePath, handler, expRev string, dryRun bool) (mcpToolCallResult, *rpcError) {
@@ -501,7 +614,7 @@ func (s *Server) scanRPCs() ([]rpcEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []rpcEntry
+	out := make([]rpcEntry, 0)
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok || gd.Tok != token.VAR {
@@ -649,7 +762,7 @@ func (s *Server) scanThemeTokens() ([]themeToken, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []themeToken
+	out := make([]themeToken, 0)
 	ast.Inspect(f, func(n ast.Node) bool {
 		kv, ok := n.(*ast.KeyValueExpr)
 		if !ok {

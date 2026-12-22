@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "app": {
+    "serverPkg": "./cmd/server",
+    "clientPkg": "./cmd/client",
+    "publicDir": "./public",
+    "outDir": "./dist"
+  },
+  "dev": {
+    "addr": "127.0.0.1:3000",
+    "debounceMs": 100,
+    "hotReload": true,
+    "mcp": true,
+    "stateSnapshot": true
+  }
+}

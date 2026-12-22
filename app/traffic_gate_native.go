@@ -9,16 +9,33 @@ import (
 	"time"
 )
 
-// Wrap returns an http.Handler protected by the ConcurrencyGate.
+// Wrap returns an http.Handler protected by the ConcurrencyGate. Requests that
+// the Exempt hook accepts skip the gate. A rejected request gets Retry-After
+// (unless its client already went away) and Cache-Control: no-store, so a shared
+// cache never keeps the busy response. Then OnShedFunc runs, and OnShed (or the
+// plain-text 503) writes the response. The hooks run after the gate has released
+// its lock and any slot it took, so a slow hook never holds up other requests.
 func (g *ConcurrencyGate) Wrap(next http.Handler) http.Handler {
 	if next == nil {
 		next = http.NotFoundHandler()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g.exempt != nil && g.exempt(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		acquired, cancelled := g.acquire(r.Context())
 		if !acquired {
 			if !cancelled {
 				w.Header().Set("Retry-After", strconv.Itoa(g.retryAfterSec))
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			if g.onShedFunc != nil {
+				g.onShedFunc(r)
+			}
+			if g.onShed != nil {
+				g.onShed.ServeHTTP(w, r)
+				return
 			}
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return

@@ -343,7 +343,7 @@ func (lb *Listbox) listboxItems() []h.Item {
 
 // Listbox returns a single composable h.Item for the listbox container.
 func (lb *Listbox) Listbox() h.Item {
-	return h.Items(lb.listboxItems()...)
+	return h.Group(lb.listboxItems()...)
 }
 
 // optionItems builds the attributes and handlers that Option groups into one
@@ -391,5 +391,5 @@ func (lb *Listbox) optionItems(idx int) []h.Item {
 
 // Option returns a single composable h.Item containing OptionAttrs(idx).
 func (lb *Listbox) Option(idx int) h.Item {
-	return h.Items(lb.optionItems(idx)...)
+	return h.Group(lb.optionItems(idx)...)
 }

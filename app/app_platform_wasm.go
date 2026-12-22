@@ -28,11 +28,15 @@ type App struct {
 	ssrShell      *ssrShellFallback
 	parallel      ParallelRunner
 	portalSlots   []string
+	bootIndicator bool
+	clientLoad    ClientLoad
 	globalCSS     []css.GlobalRule
+	cssExt        *cssExternal
 	onError       func(ctx context.Context, err error)
 	onMount       func(ctx context.Context)
 	bindI18n      func(ctx context.Context, bootLocale string) context.Context
 	bootCodec     rx.Codec
+	bootCodecMsg  sync.Once
 	bindFlags     func(ctx context.Context, bootFlags map[string]bool) context.Context
 	onClientStart func(ctx context.Context, buildHash string)
 	onClientCrash func(err error)

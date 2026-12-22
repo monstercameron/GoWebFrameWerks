@@ -4,6 +4,7 @@ package rx_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
@@ -151,10 +152,11 @@ func TestComponentReadsAndEffects(t *testing.T) {
 			if !r.HasValue || r.Value != 20 {
 				t.Errorf("derived read = %+v, want value 20", r)
 			}
-		case r.Kind == "signal" && r.Key == "":
+		case r.Kind == "signal" && strings.HasPrefix(r.Key, "rx/dev_component_fwdev_test.go:"):
+			// An unnamed signal is named from its creation site in fwdev.
 			unkeyed = true
 			if r.Ref == "" || r.Value != "x" {
-				t.Errorf("unkeyed read = %+v, want a ref and value x", r)
+				t.Errorf("automatic read = %+v, want a ref and value x", r)
 			}
 		}
 	}

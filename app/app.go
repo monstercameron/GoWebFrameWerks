@@ -196,6 +196,14 @@ func New(mux *router.Mux, opts ...Option) *App {
 			fn(a)
 		}
 	}
+	if a.bootIndicator {
+		a.globalCSS = append(a.globalCSS, bootIndicatorRules()...)
+	}
+	// An explicit WithBootCodec wins. Otherwise an RPC registry that can decode
+	// JSON supplies the codec, so apps with WithRPC need not wire one by hand.
+	if p, ok := a.rpcProv.(bootCodecProvider); ok && a.bootCodec == nil {
+		a.bootCodec = p.BootCodec()
+	}
 	if a.mux == nil {
 		a.mux = router.New()
 	}
@@ -381,6 +389,11 @@ func WithOnError(fn func(ctx context.Context, err error)) Option {
 func WithI18n(cfg i18n.Config) Option {
 	return optionFunc(func(a *App) {
 		a.setI18nConfig(cfg)
+		// The configured DefaultLocale is what i18n.Path leaves unprefixed. Binding
+		// it in the setup chain covers every SSR and streamed render.
+		a.addSetup(func(ctx context.Context) context.Context {
+			return i18n.WithDefaultLocale(ctx, cfg.DefaultLocale)
+		})
 		a.bindI18n = func(ctx context.Context, bootLocale string) context.Context {
 			locale := "en"
 			if bootLocale != "" {
@@ -389,6 +402,7 @@ func WithI18n(cfg i18n.Config) Option {
 				locale = cfg.DefaultLocale
 			}
 			ctx = i18n.WithLocale(ctx, locale)
+			ctx = i18n.WithDefaultLocale(ctx, cfg.DefaultLocale)
 			if cfg.Bundle != nil {
 				ctx = i18n.WithBundle(ctx, cfg.Bundle)
 			}
@@ -397,12 +411,19 @@ func WithI18n(cfg i18n.Config) Option {
 	})
 }
 
+// bootCodecProvider is the optional interface an RPC provider implements to
+// supply the boot codec. *rpc.Registry does, so app does not import rpc.
+type bootCodecProvider interface {
+	BootCodec() rx.Codec
+}
+
 // WithBootCodec sets the codec the js/wasm client uses to decode route-loader
 // results that the server serialised into __fw_boot (the server always writes
 // JSON). Without it the client cannot decode them without reflection, so every
-// router.Loaded loader re-runs on hydration. Supply a codec whose Unmarshal
-// accepts JSON, for example a thin wrapper over encoding/json in client code
-// that already links it; the framework core stays reflect-free. A payload that
+// router.Loaded loader re-runs on hydration. When WithRPC is set and this option
+// is not, the RPC registry's codec (rpc.JSONCodec) is used, so most apps need
+// nothing here. An explicit codec always wins. Supply a codec whose Unmarshal
+// accepts JSON otherwise; the framework core stays reflect-free. A payload that
 // fails to decode falls back to running the loader. It is a no-op on the server.
 func WithBootCodec(codec rx.Codec) Option {
 	return optionFunc(func(a *App) { a.bootCodec = codec })
@@ -453,25 +474,28 @@ func WithBuildHash(hash string) Option {
 // subsequent setup hooks, routes, layouts, guards, loaders, and WithOnMount.
 // Multiple WithSetup options compose in registration order.
 func WithSetup(fn func(context.Context) context.Context) Option {
-	return optionFunc(func(a *App) {
-		if fn == nil {
-			return
+	return optionFunc(func(a *App) { a.addSetup(fn) })
+}
+
+// addSetup chains fn after the setup hooks already registered on a.
+func (a *App) addSetup(fn func(context.Context) context.Context) {
+	if fn == nil {
+		return
+	}
+	prev := a.setupFn
+	if prev == nil {
+		a.setupFn = fn
+		return
+	}
+	a.setupFn = func(ctx context.Context) context.Context {
+		if next := prev(ctx); next != nil {
+			ctx = next
 		}
-		prev := a.setupFn
-		if prev == nil {
-			a.setupFn = fn
-			return
+		if next := fn(ctx); next != nil {
+			ctx = next
 		}
-		a.setupFn = func(ctx context.Context) context.Context {
-			if next := prev(ctx); next != nil {
-				ctx = next
-			}
-			if next := fn(ctx); next != nil {
-				ctx = next
-			}
-			return ctx
-		}
-	})
+		return ctx
+	}
 }
 
 // WithProvide registers an app-scoped dependency via rx.Provide using WithSetup,
@@ -562,6 +586,11 @@ func PortalSlot(id string) h.Node {
 // captureStack captures the current goroutine stack using runtime.Stack
 // directly (avoiding runtime/debug, which pulls fmt and reflect into Wasm).
 func captureStack() []byte {
+	if devhook.Enabled {
+		if s := devhook.TakeTaskPanicStack(); s != nil {
+			return s
+		}
+	}
 	buf := make([]byte, 4096)
 	n := runtime.Stack(buf, false)
 	return buf[:n]
@@ -590,6 +619,25 @@ func (a *App) reportError(ctx context.Context, err error) {
 // of production builds; a blank page is otherwise silent unless WithOnError is set.
 func logUnhandledDev(err error) {
 	if devhook.Enabled {
-		println("[fw] unhandled error (register app.WithOnError to handle it): " + err.Error())
+		msg := "[fw] unhandled error (register app.WithOnError to handle it): " + err.Error()
+		if pe, ok := err.(*PanicError); ok && len(pe.Stack) > 0 {
+			// The Go trace has the file and line of the call that failed. The
+			// browser's own stack does not: it starts where the panic was
+			// recovered. One print keeps it in one console entry.
+			print(msg + "\n" + panicTrace(pe.Stack))
+			return
+		}
+		println(msg)
 	}
+}
+
+// panicTrace returns a recovered panic's stack from the panic call on, without
+// the frames of the recovery above it, ending in a newline. A stack without a
+// panic frame is returned whole.
+func panicTrace(stack []byte) string {
+	s := strings.TrimRight(string(stack), "\n") + "\n"
+	if i := strings.Index(s, "\npanic("); i >= 0 {
+		return s[i+1:]
+	}
+	return s
 }

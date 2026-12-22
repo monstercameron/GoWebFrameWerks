@@ -42,6 +42,15 @@ type Config struct {
 	Supported     []string
 	CookieName    string
 	Bundle        *Bundle
+
+	// NoCookie skips the cookie step of Negotiate, even when CookieName is
+	// set. Use it when the URL is the only source of the locale.
+	NoCookie bool
+	// NoAcceptLanguage skips the Accept-Language step of Negotiate. A site
+	// that serves each language at its own URL sets it so a browser's header
+	// cannot change <html lang> on an unprefixed route; such routes then get
+	// DefaultLocale.
+	NoAcceptLanguage bool
 }
 
 func (c Config) defaultLocale() string {
@@ -53,6 +62,7 @@ func (c Config) defaultLocale() string {
 
 // Negotiate resolves the best locale tag and text direction ("ltr" or "rtl")
 // using precedence: URL prefix -> cookieVal -> Accept-Language -> DefaultLocale.
+// Config.NoCookie and Config.NoAcceptLanguage remove the cookie and header steps.
 func Negotiate(urlPath, cookieVal, acceptLang string, cfg Config) (locale string, dir string) {
 	supported := cfg.Supported
 	def := cfg.defaultLocale()
@@ -68,14 +78,14 @@ func Negotiate(urlPath, cookieVal, acceptLang string, cfg Config) (locale string
 	}
 
 	// 2. Cookie value.
-	if cookieVal != "" {
+	if cookieVal != "" && !cfg.NoCookie {
 		if matched, ok := matchSupported(strings.TrimSpace(cookieVal), supported); ok {
 			return matched, Dir(matched)
 		}
 	}
 
 	// 3. Accept-Language header with quality weights.
-	if acceptLang != "" {
+	if acceptLang != "" && !cfg.NoAcceptLanguage {
 		for _, cand := range parseAcceptLanguage(acceptLang) {
 			if matched, ok := matchSupported(cand.tag, supported); ok {
 				return matched, Dir(matched)

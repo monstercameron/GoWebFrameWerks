@@ -65,6 +65,7 @@ func ProfileForm(store *rx.Store[Profile]) h.Node {
    The parent owns source-of-truth state (`KeyedList`, `selectedID`, `Store`, persistence handles) and passes `rx.Getter[T]`, `rx.Writable[T]` (for controlled inputs), and callbacks down to stateless child views.
 3. **App- or route-wide cross-cutting services -> `rx.Provide` / `rx.Use` (or `rx.MustUse`).**
    Use typed `rx.NewKey[T]()` keys for theme, auth, worker pools, or RPC clients. **Never declare package-level mutable signals** — they bleed state across concurrent SSR requests and are blocked by `fw vet` (`FW-VET-GLOBAL-SIGNAL`).
+   Values a component adds with `rx.Provide`, `i18n.WithLocale` or `context.WithValue` reach a conditional or list branch only when the branch's node is wrapped: `h.WithContext(ctx, h.If(open, func(ctx context.Context) h.Node { ... }))`. Without the wrapper the branch callback gets the renderer's context and falls back to the defaults; `fw vet` reports the shadowed `ctx` as `FW-VET-BRANCH-CTX`.
 
 ```go
 package patterns

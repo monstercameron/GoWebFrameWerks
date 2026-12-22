@@ -15,12 +15,50 @@ type NumberOptions struct {
 }
 
 // DateTimeOptions configures date and time formatting for FormatDateTime.
+//
+// Year, Month, Day and Weekday select individual date components, as
+// Intl.DateTimeFormat does with its component fields; the zero value leaves a
+// component out. Every combination is allowed, and the locale decides the order
+// and punctuation. When any component is set, DateStyle, TimeStyle and
+// HourCycle are ignored (Intl rejects component fields combined with a style);
+// format the time with a second call. TimeZone still applies.
+//
+// A width a field does not support is treated as unset: Year and Day take
+// FieldNumeric or FieldTwoDigit, Weekday takes FieldShort, FieldLong or
+// FieldNarrow, and Month takes all five.
+//
+// Native builds have component layouts for en, en-GB, es, es-MX, ar, ar-EG, de,
+// fr, it, nl, pl, pt, ja, ko and zh; another tag uses its parent tag, then en,
+// with the Gregorian calendar. js/wasm uses the browser's own data. For server
+// and client output to match, name one of these locales and set TimeZone: an
+// empty TimeZone means the zone of t natively and the viewer's zone in a browser.
 type DateTimeOptions struct {
 	DateStyle string
 	TimeStyle string
 	TimeZone  string
 	HourCycle string
+	Year      DateFieldWidth
+	Month     DateFieldWidth
+	Day       DateFieldWidth
+	Weekday   DateFieldWidth
 }
+
+// DateFieldWidth is the display width of one date component in
+// DateTimeOptions. The constants match the strings Intl.DateTimeFormat takes.
+type DateFieldWidth string
+
+const (
+	// FieldNumeric prints the component as a number, such as 5 or 2025.
+	FieldNumeric DateFieldWidth = "numeric"
+	// FieldTwoDigit prints the component as a number padded to two digits, such as 05 or 25.
+	FieldTwoDigit DateFieldWidth = "2-digit"
+	// FieldShort prints the component as an abbreviated name, such as Mar or Wed.
+	FieldShort DateFieldWidth = "short"
+	// FieldLong prints the component as a full name, such as March or Wednesday.
+	FieldLong DateFieldWidth = "long"
+	// FieldNarrow prints the component as a one-letter name, such as M or W.
+	FieldNarrow DateFieldWidth = "narrow"
+)
 
 // RelativeTimeUnit identifies a time unit for FormatRelativeTime.
 type RelativeTimeUnit string

@@ -1,6 +1,6 @@
 // Package head provides reactive and SSR document <head> directives
-// (Title, TitleTemplate, BindTitle, Meta, Property, Robots, Canonical, Preload,
-// Alternate, JSONLD) and a deepest-wins Collector for SSR pass-1 head synthesis.
+// (Title, TitleTemplate, BindTitle, Meta, MetaMedia, Property, Robots, Canonical,
+// Preload, Alternate, Link, JSONLD) and a deepest-wins Collector for SSR pass-1 head synthesis.
 package head
 
 import (
@@ -253,26 +253,34 @@ type Snapshot struct {
 	Canonical     string
 	Preloads      []PreloadLink
 	Alternates    []AlternateLink
+	Links         []LinkTag
+	MetaMedia     []MetaMediaTag
 	JSONLD        []string
 }
 
 // Collector accumulates view.HeadDirective values in RootLayout -> NestedLayout -> Page
 // order, applying deepest-wins merge semantics per key.
 type Collector struct {
-	title         string
-	titleTemplate string
-	meta          map[string]string
-	metaOrder     []string
-	prop          map[string]string
-	propOrder     []string
-	canonical     string
-	preloads      map[string]PreloadLink
-	preloadOrder  []string
-	alternates    map[string]string
-	altOrder      []string
-	jsonld        []string
-	htmlAttrs     []Attr
-	bodyAttrs     []Attr
+	title          string
+	titleTemplate  string
+	meta           map[string]string
+	metaOrder      []string
+	prop           map[string]string
+	propOrder      []string
+	canonical      string
+	preloads       map[string]PreloadLink
+	preloadOrder   []string
+	alternates     map[string]string
+	altOrder       []string
+	links          map[linkKey]LinkTag
+	linkOrder      []linkKey
+	metaMedia      map[metaMediaKey]string
+	metaMediaOrder []metaMediaKey
+	prePaints      map[string]prePaintSpec
+	prePaintOrder  []string
+	jsonld         []string
+	htmlAttrs      []Attr
+	bodyAttrs      []Attr
 }
 
 // Attr is one resolved attribute of the html or body element, as collected
@@ -367,6 +375,12 @@ func (c *Collector) Add(d view.HeadDirective) {
 			c.altOrder = append(c.altOrder, d.Key)
 		}
 		c.alternates[d.Key] = safe
+	case "link":
+		c.addLink(d)
+	case "metaMedia":
+		c.addMetaMedia(d)
+	case "prePaint":
+		c.addPrePaint(d)
 	case "jsonld":
 		if d.Value != "" {
 			c.jsonld = append(c.jsonld, escapeJSONLD(d.Value))
@@ -451,6 +465,7 @@ func (c *Collector) RenderHTML() string {
 		b.WriteString(html.EscapeString(c.meta[k]))
 		b.WriteString(`" data-fw-head>`)
 	}
+	c.writeMetaMedia(&b)
 	for _, k := range c.propOrder {
 		b.WriteString(`<meta property="`)
 		b.WriteString(html.EscapeString(k))
@@ -497,6 +512,7 @@ func (c *Collector) RenderHTML() string {
 		b.WriteString(html.EscapeString(c.alternates[lang]))
 		b.WriteString(`" data-fw-head>`)
 	}
+	c.writeLinks(&b)
 	for _, raw := range c.jsonld {
 		b.WriteString(`<script type="application/ld+json" data-fw-head>`)
 		b.WriteString(raw)
@@ -548,6 +564,8 @@ func (c *Collector) Snapshot() Snapshot {
 		Canonical:     c.canonical,
 		Preloads:      preloads,
 		Alternates:    alternates,
+		Links:         c.linkTags(),
+		MetaMedia:     c.metaMediaTags(),
 		JSONLD:        jsonld,
 	}
 }

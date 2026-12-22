@@ -23,6 +23,7 @@ const maxProbePatterns = 64
 // breakPoint is the run-time state of one labelled Break call site.
 type breakPoint struct {
 	mode     BreakMode
+	explicit bool // mode was set by ConfigureBreak; an unconfigured break follows the page
 	condText string
 	cond     *breakCond
 	hitLimit int
@@ -39,6 +40,10 @@ var (
 	breakLen    int
 	breakSeq    uint64
 	breakPaused func(label string, fields []FieldValue, stack []StackFrame)
+	// breakInPersonTab reports whether the page is one a person uses, so an unconfigured
+	// break should also run the debugger statement. Outside the browser there is no
+	// page, so it is false and nothing pauses.
+	breakInPersonTab = func() bool { return false }
 
 	probesOn       atomic.Bool
 	probePatternsP atomic.Pointer[[]string]
@@ -58,13 +63,15 @@ func setBreakPauseHook(fn func(label string, fields []FieldValue, stack []StackF
 }
 
 // Break marks a point in Go code that an agent or a developer can inspect without a
-// rebuild. By default it records a pause snapshot (the label, kv, the Go stack of the
-// calling goroutine, the owner ancestry, dev-keyed signals and the last causal events)
-// and lets the page keep running; read the snapshots with Breaks or the fw_breaks tool.
-// ConfigureBreak, fw_break_config or __FW_DEVTOOLS__.configureBreak switch one label
-// between off, record and pause. In pause mode it also runs the dev script's debugger
-// statement, which stops Chrome when DevTools is open and does nothing otherwise.
-// Outside -tags fwdev it compiles to nothing.
+// rebuild. Every hit records a pause snapshot (the label, kv, the Go stack of the
+// calling goroutine, the owner ancestry, dev-keyed signals and the last causal events);
+// read the snapshots with Breaks or the fw_breaks tool. A break point nobody has
+// configured also runs the dev script's debugger statement when the page is a person's
+// tab, so Chrome stops there with DevTools open and carries on without it. In a
+// managed agent session it only records, so the page is never frozen.
+// ConfigureBreak, fw_break_config or __FW_DEVTOOLS__.configureBreak set one label to
+// off, record or pause; an explicit mode is kept as set, so record never pauses and
+// pause always runs the debugger statement. Outside -tags fwdev it compiles to nothing.
 func Break(label string, kv ...Field) {
 	if label == "" {
 		return
@@ -81,12 +88,14 @@ func Break(label string, kv ...Field) {
 	}
 	bp.hits++
 	hit := bp.hits
-	mode, cond, limit, window := bp.mode, bp.cond, bp.hitLimit, bp.window
+	mode, explicit, cond, limit, window := bp.mode, bp.explicit, bp.cond, bp.hitLimit, bp.window
+	pauseFn := breakPaused
 	breakMu.Unlock()
 
 	if mode == BreakOff || (limit > 0 && window >= uint64(limit)) {
 		return
 	}
+	pausing := pauseFn != nil && (mode == BreakPause || (mode == BreakRecord && !explicit && breakInPersonTab()))
 	// The condition reads only the caller's own fields, and formatting an Any field may
 	// run a user String method, so neither happens while breakMu is held.
 	if cond != nil && !cond.matches(kv) {
@@ -97,7 +106,7 @@ func Break(label string, kv ...Field) {
 		AtMs:       devhook.NowMs(),
 		Mode:       mode,
 		Hit:        hit,
-		Paused:     mode == BreakPause,
+		Paused:     pausing,
 		Fields:     formatFields(kv),
 		Stack:      captureStack(MaxSnapshotFrames),
 		OwnerChain: ownerChain(),
@@ -119,11 +128,10 @@ func Break(label string, kv ...Field) {
 	if breakLen < MaxBreakSnapshots {
 		breakLen++
 	}
-	pause := breakPaused
 	breakMu.Unlock()
 
-	if mode == BreakPause && pause != nil {
-		pause(label, snap.Fields, snap.Stack)
+	if pausing {
+		pauseFn(label, snap.Fields, snap.Stack)
 	}
 }
 
@@ -201,6 +209,7 @@ func ConfigureBreak(cfg BreakConfig) (BreakPoint, error) {
 	}
 	if cfg.Mode != "" {
 		bp.mode = cfg.Mode
+		bp.explicit = true
 	}
 	bp.cond = cond
 	bp.condText = strings.TrimSpace(cfg.Condition)

@@ -69,16 +69,14 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 			return
 		}
 		scope := hy.nextScope()
-		openM := hy.idx.openMarkers[scope]
-		closeM := hy.idx.closeMarkers[scope]
-		if openM == nil || closeM == nil || openM.parent != closeM.parent {
+		tn := hy.bindSlot(scope)
+		if tn == nil {
 			hy.mismatch("missing text hydration markers at scope " + scope)
 			if hy.recoverMismatch {
 				hy.dom.mountNode(ctx, parent, n)
 			}
 			return
 		}
-		tn := hy.ensureTextBetween(openM, closeM)
 		if n.Eval != nil {
 			expected := n.Eval(rx.Untracked())
 			if tn.text != expected {
@@ -126,16 +124,14 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 			return
 		}
 		scope := hy.nextScope()
-		openM := hy.idx.openMarkers[scope]
-		closeM := hy.idx.closeMarkers[scope]
-		if openM == nil || closeM == nil || openM.parent != closeM.parent {
+		tn := hy.bindSlot(scope)
+		if tn == nil {
 			hy.mismatch("missing int hydration markers at scope " + scope)
 			if hy.recoverMismatch {
 				hy.dom.mountNode(ctx, parent, n)
 			}
 			return
 		}
-		tn := hy.ensureTextBetween(openM, closeM)
 		if n.Eval != nil {
 			expected := strconv.Itoa(n.Eval(rx.Untracked()))
 			if tn.text != expected {

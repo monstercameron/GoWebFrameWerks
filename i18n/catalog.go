@@ -340,6 +340,24 @@ func (b *Bundle) MissingKeys(locale string) []string {
 	return missing
 }
 
+// hasOwnMessage reports whether locale or one of its parents holds key, without
+// the default-locale fallback that lookupMessage adds.
+func (b *Bundle) hasOwnMessage(locale, key string) bool {
+	if b == nil {
+		return false
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for tag := normalizeTag(locale); tag != ""; tag = parentTag(tag) {
+		if msgs := b.messages[tag]; msgs != nil {
+			if _, ok := msgs[key]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (b *Bundle) lookupMessage(locale, key string) (string, string, bool) {
 	if b == nil {
 		return "", "", false
@@ -481,8 +499,26 @@ func resolveMessage(ctx context.Context, locale, key string, args []Arg) string 
 		} else if devhook.Enabled {
 			diagnosePluralKey(b, locale, key)
 		}
+		if devhook.Enabled {
+			diagnoseUntranslated(b, locale, key)
+		}
 	}
 	return formatMessage(ruleLocale, locale, tmpl, args, Arg{}, false)
+}
+
+// diagnoseUntranslated warns in a dev build when T shows a key that has no
+// message of its own in locale: the default locale's text or the bare key is
+// shown instead. The warning is a Warn line, which the dev server collects from
+// the console, so fw_matrix's text check reports it per locale. Plural keys are
+// left to diagnosePluralKey. The check is compiled out of production builds.
+func diagnoseUntranslated(b *Bundle, locale, key string) {
+	if b == nil || locale == "" || b.hasOwnMessage(locale, key) {
+		return
+	}
+	if _, _, ok := b.lookupPlural(locale, key); ok {
+		return
+	}
+	devhook.Warn("i18n: untranslated key " + key + " in locale " + locale)
 }
 
 // diagnosePluralKey reports a T call on a key that only holds a plural table.
@@ -499,6 +535,10 @@ func diagnosePluralKey(b *Bundle, locale, key string) {
 
 // Plural resolves a CLDR pluralized message key for count using the current
 // untracked locale on ctx, auto-injecting {count} if not explicitly provided.
+// The key is looked up in the bundle's plural tables first. When none holds it,
+// the CLDR-suffixed message keys key.<category> and key.other are used, so a
+// catalog can keep plurals as flat messages such as "commits.one" and
+// "commits.other".
 func Plural(ctx context.Context, key string, count float64, args ...Arg) string {
 	return resolvePlural(ctx, Locale(ctx)(rx.Untracked()), key, count, args)
 }
@@ -526,6 +566,9 @@ func resolvePlural(ctx context.Context, locale, key string, count float64, args 
 			if form, hasForm := pf.selectForm(cat); hasForm {
 				tmpl = form
 			}
+		} else if msg, matchedLoc, found := b.lookupSuffixed(locale, key, count); found {
+			ruleLocale = matchedLoc
+			tmpl = msg
 		}
 	}
 	var extra Arg

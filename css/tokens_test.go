@@ -114,9 +114,7 @@ func TestTokensThemeOverrides(t *testing.T) {
 
 	got := css.RenderGlobalCSS([]css.GlobalRule{palette.Global(), dark, hc})
 	for _, want := range []string{
-		`@layer fw-tokens{:root{--app-bg:#ffffff;--app-fg:#111111}}`,
-		`@layer fw-tokens{[data-theme="dark"]{--app-bg:#0f172a;--app-fg:#f8fafc}}`,
-		`@layer fw-tokens{[data-high-contrast]{--app-bg:#000000}}`,
+		`@layer fw-tokens{:root{--app-bg:#ffffff;--app-fg:#111111}[data-theme="dark"]{--app-bg:#0f172a;--app-fg:#f8fafc}[data-high-contrast]{--app-bg:#000000}}`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("theme CSS missing %q:\n%s", want, got)

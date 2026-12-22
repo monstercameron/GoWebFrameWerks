@@ -31,6 +31,34 @@ type Config struct {
 	Features      FeaturesConfig `json:"features"`
 	Security      SecurityConfig `json:"security"`
 	Budgets       BudgetsConfig  `json:"budgets"`
+	// Images turns on build-time picture variants (#194). Nil, the default,
+	// means fw build touches no picture.
+	Images *ImagesConfig `json:"images,omitempty"`
+}
+
+// ImagesConfig configures the picture variants `fw build` writes for the
+// pictures under app.publicDir. Pictures are never upscaled, and the
+// full-size variant of each picture is always built.
+type ImagesConfig struct {
+	// Dir is the directory under app.publicDir whose pictures are converted.
+	// Empty means the whole publicDir.
+	Dir string `json:"dir,omitempty"`
+	// Widths are the variant widths in CSS pixels. Default [640, 1280].
+	Widths []int `json:"widths,omitempty"`
+	// Formats lists the modern formats to build: "avif" (needs avifenc on
+	// PATH) and "webp" (needs cwebp on PATH). The universal fallback, jpeg or
+	// png when the picture has alpha, is always built.
+	Formats []string `json:"formats,omitempty"`
+	// Quality is the encoder quality (1 to 100) per format: "jpeg", "webp" or
+	// "avif". Defaults are 82, 80 and 50. PNG output is lossless.
+	Quality map[string]int `json:"quality,omitempty"`
+	// MaxPixels rejects a picture whose width times height is larger, before
+	// it is decoded. Default 40000000.
+	MaxPixels int64 `json:"maxPixels,omitempty"`
+	// Manifest, a project-relative path ending in .json, is where fw build
+	// also copies fw-images.json, so the app can embed it with go:embed. The
+	// copy is written only when its content changes.
+	Manifest string `json:"manifest,omitempty"`
 }
 
 // AppConfig defines package and directory paths for the application.
@@ -59,6 +87,25 @@ type DevConfig struct {
 	// MaxBrowsers caps the headless browsers the dev server owns at once
 	// (fw_browser_open); 0 means the default of 4.
 	MaxBrowsers int `json:"maxBrowsers,omitempty"`
+	// Matrix sets the environments `fw test --lane matrix` runs and the
+	// defaults fw_matrix uses. Nil means the AGENTS.md set with the default checks.
+	Matrix *MatrixConfig `json:"matrix,omitempty"`
+}
+
+// MatrixConfig configures the matrix test lane.
+type MatrixConfig struct {
+	// Axes maps an fw_matrix axis to its values, for example "width": [375, 1280].
+	// Empty means the AGENTS.md set: themes, locales, widths and reduced motion.
+	Axes map[string][]json.RawMessage `json:"axes,omitempty"`
+	// Checks are the fw_matrix checks. Empty means screenshot, overflow and console.
+	Checks []string `json:"checks,omitempty"`
+	// URL is the page the lane opens. Empty means the app's dev URL.
+	URL string `json:"url,omitempty"`
+	// Baseline is the project-relative JSON file of findings the lane accepts.
+	// Empty means matrix-baseline.json. A finding not in it fails the lane.
+	Baseline string `json:"baseline,omitempty"`
+	// TimeoutMs is the time budget of one run. Empty means the fw_matrix default.
+	TimeoutMs int `json:"timeoutMs,omitempty"`
 }
 
 // BuildConfig configures Wasm compilation, optimization, and precompression.
@@ -114,12 +161,19 @@ type BudgetsConfig struct {
 
 // Manifest is the compiled dist/fw-manifest.json consumed by app.Handler and fw export.
 type Manifest struct {
-	SchemaVersion int               `json:"schemaVersion"`
-	BuildHash     string            `json:"buildHash"`
-	Features      FeaturesConfig    `json:"features"`
-	Security      SecurityConfig    `json:"security"`
-	Assets        ManifestAssets    `json:"assets"`
-	SRI           map[string]string `json:"sri,omitempty"`
+	SchemaVersion int    `json:"schemaVersion"`
+	BuildHash     string `json:"buildHash"`
+	// Profile is the build profile that wrote the bundle: release, dev or tinygo.
+	// It is empty in manifests written before the field existed.
+	Profile  string            `json:"profile,omitempty"`
+	Features FeaturesConfig    `json:"features"`
+	Security SecurityConfig    `json:"security"`
+	Assets   ManifestAssets    `json:"assets"`
+	SRI      map[string]string `json:"sri,omitempty"`
+	// Sizes holds the decoded (uncompressed) byte size of each Wasm bundle
+	// file, keyed by file name. The loader uses it as the progress total,
+	// because Content-Length counts the compressed bytes.
+	Sizes map[string]int64 `json:"sizes,omitempty"`
 }
 
 // ManifestAssets lists the content-hashed client bundle filenames.
@@ -521,6 +575,63 @@ func Validate(cfg Config) error {
 	}
 	if err := ValidateBuildFlags(cfg.Build.Flags); err != nil {
 		return err
+	}
+	if cfg.Images != nil {
+		if err := validateImagesConfig(*cfg.Images); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateImagesConfig checks the images section: known formats and quality
+// keys, sane widths and limits, and paths that stay inside the project.
+func validateImagesConfig(c ImagesConfig) error {
+	if c.Dir != "" {
+		if err := ValidateRelativeDir("images.dir", c.Dir); err != nil {
+			return err
+		}
+	}
+	if len(c.Widths) > 16 {
+		return fmt.Errorf("images.widths lists %d widths (max 16)", len(c.Widths))
+	}
+	for _, w := range c.Widths {
+		if w <= 0 || w > 20000 {
+			return fmt.Errorf("images.widths entry %d must be between 1 and 20000", w)
+		}
+	}
+	seen := map[string]bool{}
+	for _, f := range c.Formats {
+		switch f {
+		case "avif", "webp":
+		default:
+			return fmt.Errorf("images.formats entry %q is not supported (want avif or webp; the jpeg or png fallback is always built)", f)
+		}
+		if seen[f] {
+			return fmt.Errorf("images.formats lists %q twice", f)
+		}
+		seen[f] = true
+	}
+	for k, q := range c.Quality {
+		switch k {
+		case "jpeg", "webp", "avif":
+		default:
+			return fmt.Errorf("images.quality key %q is not supported (want jpeg, webp or avif)", k)
+		}
+		if q < 1 || q > 100 {
+			return fmt.Errorf("images.quality[%q] must be between 1 and 100 (got %d)", k, q)
+		}
+	}
+	if c.MaxPixels < 0 {
+		return fmt.Errorf("images.maxPixels must be >= 0 (got %d)", c.MaxPixels)
+	}
+	if c.Manifest != "" {
+		if err := ValidateRelativeDir("images.manifest", c.Manifest); err != nil {
+			return err
+		}
+		if !strings.HasSuffix(c.Manifest, ".json") {
+			return fmt.Errorf("images.manifest %q must name a .json file", c.Manifest)
+		}
 	}
 	return nil
 }

@@ -55,6 +55,10 @@ type Store struct {
 	changed      chan struct{}
 	onAlert      func(Alert)
 	now          func() time.Time
+	// build, scripts and symbolizer serve Wasm positions: see wasmbuild.go.
+	build      string
+	scripts    map[string]string
+	symbolizer func(build string, e *ConsoleEntry)
 }
 
 // netRecord is a network entry plus bookkeeping that is never reported.
@@ -118,6 +122,7 @@ func (s *Store) NoteDropped(n int64) {
 
 // AddConsole stores e, assigning its sequence number and time, and returns it.
 func (s *Store) AddConsole(e ConsoleEntry) ConsoleEntry {
+	s.symbolize(&e)
 	s.mu.Lock()
 	s.consoleSeq++
 	e.Seq = s.consoleSeq
@@ -227,6 +232,9 @@ func (s *Store) BeginRequest(id string, e NetworkEntry, startMono float64, longL
 		delete(s.byRequest, id)
 	}
 	e.URL = Truncate(e.URL, maxURLBytes)
+	if name := wasmBuildOf(e.URL); name != "" {
+		s.build = name
+	}
 	s.networkSeq++
 	e.Seq = s.networkSeq
 	e.Pending = true

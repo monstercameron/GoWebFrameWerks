@@ -36,6 +36,9 @@ type replaySession struct {
 }
 
 func (s *Server) registerReplayTools() {
+	s.registerReplayRunTools()
+	s.registerTestFailuresTool()
+
 	s.registerTool(toolDef{
 		Name:        "fw_replay_inspect",
 		Description: "Validate and inspect a project-scoped .fwreplay.json bug-report session",

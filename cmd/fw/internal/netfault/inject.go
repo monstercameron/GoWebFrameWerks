@@ -2,7 +2,6 @@ package netfault
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net/url"
 	"slices"
@@ -22,6 +21,13 @@ const commandTimeout = 10 * time.Second
 type Page interface {
 	Call(ctx context.Context, method string, params, result any) error
 	Subscribe(method string, buffer int) *cdp.Subscription
+	NetworkEmulateConditions(ctx context.Context, offline bool, latency, download, upload int) error
+	FetchEnable(ctx context.Context, patterns []cdp.FetchPattern) error
+	FetchDisable(ctx context.Context) error
+	FetchContinueRequest(ctx context.Context, requestID string) error
+	FetchFailRequest(ctx context.Context, requestID, errorReason string) error
+	FetchFulfillRequest(ctx context.Context, f cdp.FetchFulfill) error
+	QueryObjects(ctx context.Context, prototypeObjectID, objectGroup string) (string, error)
 }
 
 // Injector applies faults to one page. Fetch interception is on only while
@@ -99,9 +105,7 @@ func (in *Injector) Apply(ctx context.Context, req Request) (State, error) {
 func (in *Injector) SetOffline(ctx context.Context, offline bool) (State, error) {
 	in.op.Lock()
 	defer in.op.Unlock()
-	err := in.page.Call(ctx, "Network.emulateNetworkConditions", map[string]any{
-		"offline": offline, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1,
-	}, nil)
+	err := in.page.NetworkEmulateConditions(ctx, offline, 0, -1, -1)
 	if err != nil {
 		return State{}, err
 	}
@@ -147,13 +151,11 @@ func (in *Injector) arm(ctx context.Context) error {
 	if armed {
 		return nil
 	}
-	a := &arming{sub: in.page.Subscribe("Fetch.requestPaused", 4096)}
+	a := &arming{sub: in.page.Subscribe(cdp.EventFetchRequestPaused, 4096)}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.wg.Add(1)
 	go in.loop(a)
-	err := in.page.Call(ctx, "Fetch.enable", map[string]any{
-		"patterns": []map[string]any{{"urlPattern": "*", "requestStage": "Request"}},
-	}, nil)
+	err := in.page.FetchEnable(ctx, []cdp.FetchPattern{{URLPattern: "*", RequestStage: "Request"}})
 	if err != nil {
 		a.cancel()
 		a.sub.Close()
@@ -188,7 +190,7 @@ func (in *Injector) clear(ctx context.Context) error {
 		_ = in.resume(ctx, id)
 	}
 	// Disabling also resumes anything still paused.
-	err := in.page.Call(ctx, "Fetch.disable", nil, nil)
+	err := in.page.FetchDisable(ctx)
 	a.sub.Close()
 	return err
 }
@@ -273,9 +275,9 @@ func (in *Injector) finish(id string, rule Rule) {
 	in.run(func(ctx context.Context) error {
 		switch {
 		case rule.Abort:
-			return in.page.Call(ctx, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "Failed"}, nil)
+			return in.page.FetchFailRequest(ctx, id, "Failed")
 		case rule.Status != 0:
-			return in.page.Call(ctx, "Fetch.fulfillRequest", fulfillParams(id, rule), nil)
+			return in.page.FetchFulfillRequest(ctx, fulfillParams(id, rule))
 		default:
 			return in.resume(ctx, id)
 		}
@@ -291,10 +293,10 @@ func (in *Injector) run(send func(ctx context.Context) error) {
 }
 
 func (in *Injector) resume(ctx context.Context, id string) error {
-	return in.page.Call(ctx, "Fetch.continueRequest", map[string]any{"requestId": id}, nil)
+	return in.page.FetchContinueRequest(ctx, id)
 }
 
-func fulfillParams(id string, rule Rule) map[string]any {
+func fulfillParams(id string, rule Rule) cdp.FetchFulfill {
 	body := rule.responseBody()
 	names := make([]string, 0, len(rule.Headers))
 	hasType := false
@@ -303,24 +305,22 @@ func fulfillParams(id string, rule Rule) map[string]any {
 		hasType = hasType || strings.EqualFold(name, "Content-Type")
 	}
 	slices.Sort(names)
-	headers := make([]map[string]string, 0, len(names)+2)
+	headers := make([]cdp.FetchHeader, 0, len(names)+2)
 	for _, name := range names {
-		headers = append(headers, map[string]string{"name": name, "value": rule.Headers[name]})
+		headers = append(headers, cdp.FetchHeader{Name: name, Value: rule.Headers[name]})
 	}
 	if !hasType && len(body) > 0 {
 		contentType := "text/plain; charset=utf-8"
-		if json.Valid(body) {
+		switch {
+		case rule.BodyBase64 != "":
+			contentType = "application/octet-stream"
+		case json.Valid(body):
 			contentType = "application/json"
 		}
-		headers = append(headers, map[string]string{"name": "Content-Type", "value": contentType})
+		headers = append(headers, cdp.FetchHeader{Name: "Content-Type", Value: contentType})
 	}
-	headers = append(headers, map[string]string{"name": "Content-Length", "value": strconv.Itoa(len(body))})
-	return map[string]any{
-		"requestId":       id,
-		"responseCode":    rule.Status,
-		"responseHeaders": headers,
-		"body":            base64.StdEncoding.EncodeToString(body),
-	}
+	headers = append(headers, cdp.FetchHeader{Name: "Content-Length", Value: strconv.Itoa(len(body))})
+	return cdp.FetchFulfill{RequestID: id, ResponseCode: rule.Status, ResponseHeaders: headers, Body: body}
 }
 
 // closeSockets closes the page's live WebSockets that match c. It finds them
@@ -340,12 +340,7 @@ func (in *Injector) closeSockets(ctx context.Context, c SocketClose) (int, error
 	defer func() {
 		_ = in.page.Call(ctx, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": group}, nil)
 	}()
-	var found struct {
-		Objects struct {
-			ObjectID string `json:"objectId"`
-		} `json:"objects"`
-	}
-	err = in.page.Call(ctx, "Runtime.queryObjects", map[string]any{"prototypeObjectId": proto.Result.ObjectID, "objectGroup": group}, &found)
+	foundID, err := in.page.QueryObjects(ctx, proto.Result.ObjectID, group)
 	if err != nil {
 		return 0, err
 	}
@@ -355,7 +350,7 @@ func (in *Injector) closeSockets(ctx context.Context, c SocketClose) (int, error
 		} `json:"result"`
 	}
 	err = in.page.Call(ctx, "Runtime.callFunctionOn", map[string]any{
-		"objectId":            found.Objects.ObjectID,
+		"objectId":            foundID,
 		"functionDeclaration": "function () { return this.map((s, i) => s.readyState < 2 ? s.url : ''); }",
 		"returnByValue":       true,
 	}, &urls)
@@ -378,7 +373,7 @@ func (in *Injector) closeSockets(ctx context.Context, c SocketClose) (int, error
 		code = 1000
 	}
 	err = in.page.Call(ctx, "Runtime.callFunctionOn", map[string]any{
-		"objectId":            found.Objects.ObjectID,
+		"objectId":            foundID,
 		"functionDeclaration": "function (at, code, reason) { at.forEach((i) => this[i].close(code, reason)); }",
 		"arguments":           []map[string]any{{"value": picked}, {"value": code}, {"value": c.Reason}},
 		"returnByValue":       true,

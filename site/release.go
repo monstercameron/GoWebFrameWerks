@@ -16,28 +16,28 @@ import (
 const (
 	// siteVersion is the release line shown in the header, the footer and the
 	// build hash.
-	siteVersion = "1.19"
+	siteVersion = "1.20"
 	// siteReleaseNotesFor names the release line that releaseSummary and
 	// releaseChanges were written for.
-	siteReleaseNotesFor = "1.19"
+	siteReleaseNotesFor = "1.20"
 )
 
-const releaseSummary = "A coding agent can now debug and test an app through fw dev and fw mcp: it opens its own headless browser, reads the console and network, sends trusted input, traces styles and performance, and steps through Go with Delve. rpc cache invalidation now reaches other tabs. The app can also state its build version once for gRPC-WebSocket, serve a data-free shell when SSR is overloaded, and use the client address a trusted proxy reported in CSRF, WebSocket origin and rate checks. Application code builds unchanged."
+const releaseSummary = "Pages are smaller and safer by default: SSR documents and text files are gzip-compressed, SSR responses send security headers, and the Wasm download can wait until after first paint. New in this line are a per-path Content-Security-Policy, request reads during SSR, modal dialogs, iframe embeds, responsive images, Markdown content, password hashing and TOTP, and a managed-browser lane for fw test. Some defaults changed, so read the behaviour changes before upgrading. Application code still builds unchanged."
 
 // Each row pairs a task with its command or migration step.
-const releaseChanges = `Managed browsers|fw dev --browser or fw browser open starts a headless Chrome or Edge. Agents use fw_browser_open, so nobody has to keep a tab open.
-Seeing the page|fw_console, fw_network, fw_wait_for and fw_screenshot read the session. fw_snapshot returns Chrome's accessibility tree, and fw_a11y_audit checks it.
-Input and conditions|fw_drive sends trusted input. fw_emulate and fw_matrix change theme, width, locale and motion. fw_net_fault and fw_offline break the network.
-Finding the cause|fw_component_tree names components, fw_styles traces a style to its Go line, and fw_trace, fw_cpu_profile and fw_metrics measure speed.
-Pause points|devtools.Break and devtools.Probe record state in a live page. They compile to nothing without the fwdev build tag.
-Step debugging|fw debug test and fw debug replay run Delve on a test or a recorded bug report.
-Cross-tab cache|An rpc invalidation in one tab now refetches in the others. Before, every tab used the same source ID and ignored it.
-Build retirement|grpcws.WithBuildVersionSource(app) reads the build versions given to app.WithBuildVersion, so they are stated once.
-Overloaded SSR|app.WithSSRShellFallback() answers a rejected GET with the client-render shell, no data and Cache-Control: no-store, instead of a 503.
-Behind a proxy|app.WithResolvedPeer(), rpc.WithResolvedPeer() and grpcws.WithResolvedPeer() use the client address and host that app.ResolvePeer validated. Requests from untrusted peers are judged as before.
-Range sliders|css.RangeProgressGecko styles Firefox's filled track; the range helpers are checked in Chromium, Firefox and WebKit.
-Moving an app|Update the module version and rebuild. Scripts that read signals through fw mcp now receive redacted values.
-Not yet|There is no matrix test lane, breaks do not cover workers, Delve does not run on windows/arm64, and a force-killed fw leaves the server running on macOS.`
+const releaseChanges = `Compression|SSR documents and text files are gzip-compressed. app.WithoutCompression() turns it off behind a CDN that already compresses.
+Wasm download|app.WithClientLoad chooses LoadEager (the default), LoadAfterPaint or LoadIdle. Under SSR the preload is low priority, and app.WithBootIndicator shows progress.
+Security headers|Permissions-Policy, Cross-Origin-Resource-Policy, HSTS and Content-Language are sent by default. app.WithPermissionsPolicy, WithCrossOriginResourcePolicy, WithHSTS and WithContentLanguage change them.
+Content-Security-Policy|app.CSP and app.CSPForPath add sources per app and per path. The defaults and the nonce stay in place.
+Request during SSR|app.Cookie and app.Header read the visitor's request while a page renders. storage.CookieSignal is a reactive signal backed by one cookie.
+Components|h.ModalDialog, h.IFrame, h.RawFragment, h.WithContext and responsive h.ImageFallback. fw build writes the image variants when fw.json has an images section.
+Head and routing|head.Link, head.MetaMedia and head.PrePaint set icons, feeds and the theme before first paint. router.StickyQuery keeps query parameters across navigations.
+Content and auth|content/markdown renders sanitized Markdown. auth.HashPassword uses Argon2id, and auth.VerifyTOTP checks one-time codes.
+Static export|fw export --target static --ssr writes prerendered pages, and app.WithPrerendered serves them.
+Testing|fw test --lane browser and perf run in managed browsers, and --lane matrix checks themes, widths and locales. fw replay run reports the first step that diverges.
+Agents and dev builds|fw dev writes .fw/dev, so a release dist is kept. A DevTools extension panel, fw check version and binding checks, and fw --help on every command.
+Moving an application|Update the module to v1.20.0, then run fw update --to v1.20.0 --dry-run. Check the behaviour changes in the migration notes: compression, headers, hydration snapshots and the test lanes.
+Embeds|h.IFrame takes a title and an allow-list of origins. h.Elem still blocks iframe.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,
@@ -47,7 +47,7 @@ func releaseSection(ctx context.Context) h.Node {
 		}, textRows(releaseChanges)),
 		linkRow(ctx,
 			extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1190", "Migration guide"),
+			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1200", "Migration guide"),
 			extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")),
 	)
 }

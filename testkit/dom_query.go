@@ -15,7 +15,7 @@ func (d *TestDOM) findByID(id string) *domNode {
 }
 
 // portalTarget resolves an h.Portal selector the way the client does
-// (app/dom_fast_wasm.go mountPortal): the first element matching the selector,
+// (app/dom_flow_wasm.go mountPortal): the first element matching the selector,
 // searched in the mounted tree and then the tree parent belongs to. "body" and
 // a missing target fall back to the root, the testkit stand-in for body.
 func (d *TestDOM) portalTarget(parent *domNode, selector string) *domNode {

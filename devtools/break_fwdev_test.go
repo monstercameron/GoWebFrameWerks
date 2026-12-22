@@ -334,11 +334,36 @@ func TestBreakConfigBeforeFirstHit(t *testing.T) {
 
 func TestBreakRecordModeNeverCallsPauseHook(t *testing.T) {
 	resetBreakState(t)
+	prev := breakInPersonTab
+	t.Cleanup(func() { breakInPersonTab = prev })
 	calls := 0
 	setBreakPauseHook(func(string, []FieldValue, []StackFrame) { calls++ })
+
+	// An explicit record mode never pauses, even in a person's tab.
+	breakInPersonTab = func() bool { return true }
+	if _, err := ConfigureBreak(BreakConfig{Label: "quiet", Mode: BreakRecord}); err != nil {
+		t.Fatal(err)
+	}
 	Break("quiet")
 	if calls != 0 {
-		t.Errorf("pause hook calls in record mode = %d, want 0", calls)
+		t.Errorf("explicit record: pause hook calls = %d, want 0", calls)
+	}
+
+	// An unconfigured break in a managed agent session records and never pauses.
+	breakInPersonTab = func() bool { return false }
+	Break("unconfigured.managed")
+	if calls != 0 {
+		t.Errorf("managed session: pause hook calls = %d, want 0", calls)
+	}
+
+	// An unconfigured break in a person's tab records and runs the pause hook.
+	breakInPersonTab = func() bool { return true }
+	Break("unconfigured.person")
+	if calls != 1 {
+		t.Errorf("person tab: pause hook calls = %d, want 1", calls)
+	}
+	if s := Breaks(); len(s) == 0 || !s[len(s)-1].Paused {
+		t.Errorf("person tab: last snapshot not marked paused: %+v", s)
 	}
 }
 

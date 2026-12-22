@@ -26,12 +26,12 @@ func TestBugfixIssue57ContextListInsidePressActivatesOnce(t *testing.T) {
 			},
 		})
 		return h.Div(
-			h.Button(h.Items(cm.Trigger()), h.TestID("bugfix57-trigger"), h.T("Open")),
+			h.Button(h.Group(cm.Trigger()), h.TestID("bugfix57-trigger"), h.T("Open")),
 			h.Div(
-				h.Items(cm.List()),
+				h.Group(cm.List()),
 				h.TestID("bugfix57-menu"),
-				h.Button(h.Items(cm.Item(0)), h.TestID("bugfix57-item-0"), h.T("Copy")),
-				h.Button(h.Items(cm.Item(1)), h.TestID("bugfix57-item-1"), h.T("Paste")),
+				h.Button(h.Group(cm.Item(0)), h.TestID("bugfix57-item-0"), h.T("Copy")),
+				h.Button(h.Group(cm.Item(1)), h.TestID("bugfix57-item-1"), h.T("Paste")),
 			),
 		)
 	})

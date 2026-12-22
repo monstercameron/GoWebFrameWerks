@@ -3,6 +3,7 @@
 package app
 
 import (
+	"net/http"
 	"sync"
 	"time"
 )
@@ -51,6 +52,9 @@ type ConcurrencyGate struct {
 	maxQueue      int
 	queueTimeout  time.Duration
 	retryAfterSec int
+	exempt        func(*http.Request) bool
+	onShed        http.Handler
+	onShedFunc    func(*http.Request)
 
 	mu        sync.Mutex
 	inFlight  int

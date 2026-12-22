@@ -234,10 +234,8 @@ func TestHydrateHTMLScannerMatchesActualSSRForOutput(t *testing.T) {
 		if rel < 0 || !intMatchesASCII(r.ID, inner[pos:pos+rel]) {
 			t.Fatalf("row %d: td0 int value mismatch", i)
 		}
-		pos, ok = matchScopeComment(inner, pos+rel, endPos, '/', "0", escapeQueryKey(r.Key), 1)
-		if !ok {
-			t.Fatalf("row %d: td0 bind close failed", i)
-		}
+		// A sole child has no closing marker: the end tag follows the text.
+		pos += rel
 		pos, ok = matchCloseTag(inner, pos, endPos, "td")
 		if !ok {
 			t.Fatalf("row %d: td0 close failed", i)
@@ -256,10 +254,8 @@ func TestHydrateHTMLScannerMatchesActualSSRForOutput(t *testing.T) {
 		if rel < 0 || unescapeInnerHTMLText(inner[pos:pos+rel]) != r.Name {
 			t.Fatalf("row %d: td1 text mismatch: got %q want %q", i, unescapeInnerHTMLText(inner[pos:pos+rel]), r.Name)
 		}
-		pos, ok = matchScopeComment(inner, pos+rel, endPos, '/', "0", escapeQueryKey(r.Key), 2)
-		if !ok {
-			t.Fatalf("row %d: td1 bind close failed", i)
-		}
+		// A sole child has no closing marker: the end tag follows the text.
+		pos += rel
 		pos, ok = matchCloseTag(inner, pos, endPos, "td")
 		if !ok {
 			t.Fatalf("row %d: td1 close failed", i)

@@ -16,6 +16,7 @@ Symptom-indexed fixes for common GoWebFrameWerks build, hydration, storage, inte
 | `FW-PARALLEL-COI-REQUIRED` | `parallel.NewSharedRing` called without `COOP`/`COEP` headers | Enable `app.WithCrossOriginIsolation()` or fall back to Transferable `parallel.Bytes`. |
 | `FW-APP-BLOCKING-HANDLER` | Synchronous RPC or Promise await inside `h.Click` / `h.Submit` | Move async work to `rx.Action` (`act.Submit`) or `app.Go(ctx, ...)`. |
 | Missing Go symbols in Chrome DevTools stack trace | Stripped production `.wasm` (`-ldflags="-s -w"` + `wasm-opt`) | Use `fw dev` (`-tags fwdev`) locally, or run `fw symbolicate` with your saved `.sym.json`. |
+| Blank page under `fw dev` with precompressed HTML (`ERR_CONTENT_DECODING_FAILED`) | Older `fw dev` added its meta tags to a `Content-Encoding: br` or `gzip` page | Upgrade `fw`. The dev proxy asks the app for identity on page requests and decodes gzip or br before it adds the tags; a coding it cannot read is passed through unchanged. |
 
 ---
 
@@ -81,7 +82,7 @@ To find and eliminate mismatches:
 
 ## 7. Chrome DevTools Wasm Debugging Limits
 
-- **Go source breakpoints and Go locals do not work in Chrome.** Standard Go writes no DWARF for `js/wasm`, so the C/C++ DevTools Support (DWARF) extension has nothing to load. Do not install it expecting `.go` breakpoints. Checked with Go 1.27.3: a dev build (`GOOS=js GOARCH=wasm go build -tags fwdev ./client`) contains only the `go:buildid`, `producers` and `name` custom sections.
+- **Go source breakpoints and Go locals do not work in Chrome for standard Go builds.** Standard Go writes no DWARF for `js/wasm`, so the C/C++ DevTools Support (DWARF) extension has nothing to load. Do not install it expecting `.go` breakpoints from a standard Go build. Checked with Go 1.27.3: a dev build (`GOOS=js GOARCH=wasm go build -tags fwdev ./client`) contains only the `go:buildid`, `producers` and `name` custom sections. A TinyGo build does write DWARF, but `-tags fwdev` does not compile under TinyGo 0.45.0 and `fw dev` never uses TinyGo; see [14 — Chrome DevTools Wasm Debugging Limits](14-devtools-and-debugging.md#chrome-devtools-wasm-debugging-limits).
 - **What works in Chrome:** Go function names in Wasm frames and stacks (from the `name` section, kept in dev builds), and pausing on Wasm instructions.
 - **`--fast-no-dwarf` does not strip names.** `fw build --fast-no-dwarf` adds `-ldflags=-w`, which on `js/wasm` leaves the `name` section in place. Production `-ldflags="-s -w"` removes it, so production panics show `wasm-function[N]` indices; use `fw symbolicate` on those (see [14 — Chrome DevTools, Replay & Debugging Guide](14-devtools-and-debugging.md)).
 - **Source-level debugging:** reproduce the bug in a `testkit` test or from a `replay` recording, then step through it natively with Delve: `fw debug test ./path/to/pkg -run TestName` (see [the debugging guide](14-devtools-and-debugging.md)).
@@ -107,6 +108,7 @@ Run `fw vet` (or `fw vet --json`) to check all 11 static AST rules:
 | `FW-VET-TW-DYNAMIC` | Info | A `tw.*` class list could not be resolved statically (parameter, reassigned variable, constant from another file); unknown utilities panic in development builds and are dropped in production. Informational only: never fails `fw vet`; not reported by `fw build`. |
 | `FW-VET-BLOCKING-HANDLER` | Warning | Potential blocking call inside synchronous DOM event handler; offload to `rx.Action` or `app.Go`. |
 | `FW-VET-GET-NIL` | Error | `sig.Get(nil)` called; pass reactive `t *rx.Track`, `rx.Untracked()`, or call `sig.Peek()`. |
+| `FW-VET-DEVTOOLS-TEST` | Error | A `_test.go` file outside the `devtools` package calls `devtools.Break` or `devtools.Probe`. Test helpers run in every test and can pause a test run; keep the calls in the code under test. |
 | `FW-VET-UNTRACKED-BINDING` | Warning | A `func(t *rx.Track)` binding reads only with `.Peek()`/`.Peek(k)`/`.PeekAt`/`.PeekLen`/`.PeekAll`/`.Get(rx.Untracked())` and never uses `t`, so it never updates; read with `.Get(t)`. |
 | `FW-VET-MENU-TRIGGER-ID` | Warning | An `h.ID` is set on the same element as a menu `Trigger()`; the trigger sets its own id, so the application id is dropped and `aria-labelledby` points at a missing element. Pass the id as `a11y.MenuOptions.TriggerID` instead. |
 

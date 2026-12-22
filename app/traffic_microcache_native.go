@@ -377,6 +377,10 @@ func (cw *microCacheCaptureWriter) Header() http.Header {
 }
 
 func (cw *microCacheCaptureWriter) WriteHeader(code int) {
+	if isInformational(code) {
+		cw.w.WriteHeader(code)
+		return
+	}
 	if cw.wroteHeader {
 		return
 	}

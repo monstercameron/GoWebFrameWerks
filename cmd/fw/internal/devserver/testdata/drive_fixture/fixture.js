@@ -84,3 +84,57 @@
     log.length = 0;
   };
 })();
+
+// Fixture state: what a test that cannot evaluate script reads. window.__state
+// returns it, and with ?report=<tag> in the URL the page also logs the events
+// and the state after they change. The query sets up the page: backdrop=1,
+// moves=1 and ime=<value>.
+(function () {
+  function value(i) { return document.getElementById(i).value; }
+  // __format returns the events as "type@id" strings, with /touch for a touch
+  // pointer, (key), [inputType] and {data}. An untrusted event ends in "!",
+  // except compositionend, which Chromium dispatches as untrusted even for a
+  // real input method.
+  window.__format = function () {
+    return window.__log.map(function (e) {
+      var s = e.type + "@" + e.id;
+      if (e.pointerType && e.pointerType !== "mouse") s += "/" + e.pointerType;
+      if (/^key/.test(e.type)) s += "(" + e.key + ")";
+      if (e.inputType) s += "[" + e.inputType + "]";
+      if (e.data && e.type !== "paste") s += "{" + e.data + "}";
+      if (!e.trusted && e.type !== "compositionend") s += "!";
+      return s;
+    });
+  };
+  window.__state = function () {
+    var downs = window.__log.filter(function (e) { return e.type === "pointerdown"; });
+    return {
+      ime: value("ime"), nodigit: value("nodigit"), paste: value("paste"),
+      order: window.__order(),
+      scrolled: String(document.getElementById("scroller").scrollTop > 0),
+      lastPointer: downs.length ? downs[downs.length - 1].pointerType : ""
+    };
+  };
+  var query = new URLSearchParams(location.search);
+  if (query.get("backdrop")) document.getElementById("backdrop").hidden = false;
+  if (query.get("moves")) window.__logMoves = true;
+  if (query.has("ime")) document.getElementById("ime").value = query.get("ime");
+  var tag = query.get("report");
+  if (!tag) return;
+  var pending = false;
+  function report() {
+    pending = false;
+    console.log("fixture:" + tag + ":" + JSON.stringify({ events: window.__format(), state: window.__state() }));
+  }
+  function changed() {
+    if (pending) return;
+    pending = true;
+    setTimeout(report, 50);
+  }
+  ["pointerdown", "pointerup", "mouseup", "click", "dblclick", "contextmenu", "keyup", "input",
+   "beforeinput", "focusin", "paste", "compositionend", "touchend", "wheel", "scroll",
+   "pointermove", "mousemove"].forEach(function (t) {
+    document.addEventListener(t, changed, { capture: true, passive: true });
+  });
+  report();
+})();

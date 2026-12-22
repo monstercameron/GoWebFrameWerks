@@ -25,9 +25,8 @@ func TestResetEmitsHiddenDisplayNoneImportant(t *testing.T) {
 		),
 	})
 	for _, want := range []string{
-		`@layer fw-reset{*,*::before,*::after{box-sizing:border-box;margin:0}}`,
-		`@layer fw-reset{@media (prefers-reduced-motion: reduce){*{transition:none}}}`,
-		wantHidden,
+		`@layer fw-reset{*,*::before,*::after{box-sizing:border-box;margin:0}@media (prefers-reduced-motion: reduce){*{transition:none}}`,
+		"[hidden]{display:none!important}}",
 	} {
 		if !strings.Contains(withRules, want) {
 			t.Errorf("Reset(rules...) missing %q in:\n%s", want, withRules)
@@ -41,7 +40,7 @@ func TestResetEmitsHiddenDisplayNoneImportant(t *testing.T) {
 	out := sink.Render()
 
 	idxPrelude := strings.Index(out, css.LayerPrelude)
-	idxHidden := strings.Index(out, wantHidden)
+	idxHidden := strings.Index(out, "[hidden]{display:none!important}}")
 	idxBase := strings.Index(out, "@layer fw-base{")
 	if idxPrelude != 0 || idxHidden < 0 || idxBase < 0 || !(idxHidden < idxBase) {
 		t.Fatalf("unexpected Sink.Render() ordering (prelude=%d hidden=%d base=%d):\n%s",

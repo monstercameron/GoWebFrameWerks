@@ -747,6 +747,93 @@ func TestDraftSimulationAndBlockedStorage(t *testing.T) {
 }
 ```
 
+## Recipe 12: Password Hashing & TOTP Second Factor (`auth.HashPassword`, `auth.VerifyPassword`, `auth.VerifyTOTP`)
+
+Native server builds only (`!js || !wasm`). Passwords are hashed with Argon2id (RFC 9106) in a PHC string, which carries its own salt and parameters, so a stored hash keeps working after the defaults change. The TOTP helpers implement RFC 6238 with a one-step skew and replay protection. Keep the last accepted step per user; it is what stops a code from being used twice.
+
+```go
+package example
+
+import (
+	"errors"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/auth"
+)
+
+// userStore is your own database layer.
+type userStore interface {
+	PasswordHash(userID string) string
+	SetPasswordHash(userID, encoded string) error
+	TOTPSecret(userID string) string
+	// ClaimTOTPStep stores step only when it is greater than the stored one and
+	// reports whether it did, in one atomic update, so that two requests with
+	// the same code cannot both pass.
+	ClaimTOTPStep(userID string, step int64) (bool, error)
+	TOTPLastStep(userID string) int64
+}
+
+var errBadLogin = errors.New("wrong email, password or code")
+
+// signUp stores the whole encoded string.
+func signUp(store userStore, userID, password string) error {
+	encoded, err := auth.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	return store.SetPasswordHash(userID, encoded)
+}
+
+// signIn verifies the password, then upgrades a hash whose stored parameters
+// are weaker than the current defaults.
+func signIn(store userStore, userID, password string) error {
+	ok, rehash, err := auth.VerifyPassword(store.PasswordHash(userID), password)
+	if err != nil {
+		return err // malformed stored hash; do not sign in
+	}
+	if !ok {
+		return errBadLogin
+	}
+	if rehash {
+		return signUp(store, userID, password)
+	}
+	return nil
+}
+
+// enrolTOTP returns a secret to store and a URI to show as a QR code.
+func enrolTOTP(account string) (secret, uri string, err error) {
+	secret, err = auth.NewTOTPSecret() // 160 bits, base32
+	if err != nil {
+		return "", "", err
+	}
+	return secret, auth.TOTPURI(secret, "Acme", account), nil
+}
+
+// checkTOTP accepts a code once and records the step it was accepted at.
+func checkTOTP(store userStore, userID, code string) error {
+	step, ok := auth.VerifyTOTP(store.TOTPSecret(userID), code, time.Now(), store.TOTPLastStep(userID))
+	if !ok {
+		return errBadLogin
+	}
+	claimed, err := store.ClaimTOTPStep(userID, step)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return errBadLogin
+	}
+	return nil
+}
+```
+
+Defaults and limits:
+
+- `HashPassword` uses Argon2id with 64 MiB, 3 passes and 4 lanes, a 16-byte random salt and a 32-byte hash. That is above OWASP's current minimum (19 MiB, 2 passes, 1 lane).
+- `VerifyPassword` rejects a malformed string with `auth.ErrMalformedHash`. It accepts at most 256 MiB, 10 passes and 16 lanes, so a hostile stored value cannot exhaust memory. A wrong password returns `ok == false` with a nil error. `rehash` is true only when `ok` is true and the parameters are below the defaults.
+- The default cost takes about 0.26 s to hash on the development machine (`BenchmarkHashPassword`, 18-core arm64, loaded by other work). Measure it on your own hardware and rate-limit login with `auth.AccountLockout`.
+- `VerifyTOTP` takes a base32 secret of at least 160 bits and a six-digit code. It refuses any step at or before `lastStep`, and it returns the highest matching step. Store that value, not the wall-clock time.
+- `TOTPURI` percent-encodes the issuer and account, so `:`, `/`, `?`, `&` and `#` in a name cannot change the URI's structure.
+
 ---
 
 **Previous:** [&larr; 15 — Component Patterns &amp; Architecture](15-component-patterns.md) &middot; **Next:** [17 — Production Deployment Guide &rarr;](17-deployment-guide.md) &middot; **Up:** [Documentation Index](README.md)

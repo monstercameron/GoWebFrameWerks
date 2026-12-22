@@ -187,6 +187,10 @@ func (w *assetFallbackWriter) Header() http.Header {
 }
 
 func (w *assetFallbackWriter) WriteHeader(code int) {
+	if isInformational(code) {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if w.wroteHeader {
 		return
 	}

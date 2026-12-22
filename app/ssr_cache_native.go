@@ -138,6 +138,9 @@ type routeCacheEntry struct {
 	freshUntil        time.Time
 	staleUntil        time.Time
 	elem              *list.Element
+	// policy is the compression the response was captured with. A hit on an
+	// entry with policy.on is compressed again for the requesting client.
+	policy encodingPolicy
 }
 
 // RouteCache caches 200 OK GET/HEAD HTML responses with LRU eviction, tag-based

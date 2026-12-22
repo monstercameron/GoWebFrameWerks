@@ -551,9 +551,10 @@ func WithToleratedBuildVersions(versions ...string) RollingDeployOption // Toler
 ### 6.3 Streaming SSR Protocol (`app.RenderToStream`)
 - **2-Pass Shell → Document Order:** Guards → blocking `router.Loaded` loaders → shell render (collecting `head.*` tags, `css` rules, `i18n` locale) → `DocumentFunc(ctx, slots)` → HTTP status & `<head>` flush (guaranteeing real `404`/`302`/`500` status codes and complete SEO `<title>`/`<meta>`).
 - **Deferred Chunks:** `h.Suspense` + `h.Await(res)` flush fallback HTML immediately, then stream before `</body>` via `http.ResponseController.Flush()` (default `15s` `WithStreamTimeout`):
-  1. `<template data-fw-chunk="N">...HTML...</template>` (or `data-fw-err="N"` + sanitized error JSON).
-  2. `<script type="application/json" data-fw-css-chunk="N">[{"hash":"...","layer":"fw-base","rule":"..."}]</script>` (applied via CSSOM `sheet.insertRule`, strict-CSP safe).
-  3. `<script type="application/json" data-fw-res="r:1">{"state":"ok","data":{}}</script>`.
+  1. `<script type="application/json" data-fw-css-chunk="N">[{"hash":"...","layer":"fw-base","rule":"..."}]</script>` (applied via CSSOM `sheet.insertRule`, strict-CSP safe).
+  2. `<script type="application/json" data-fw-res="r:1">{"state":"ok","data":{}}</script>`.
+  3. `<template data-fw-chunk="N">...HTML...</template>` (or `data-fw-err="N"` + sanitized error JSON).
+  4. An empty comment that ends the frame. The browser parses a response as it arrives, so a node is used only once a later sibling exists or the document has ended.
 - **Swap Modes:** Default **Zero-JS Wasm Mode** boots Wasm early (`async`), hydrates shell, and runs pure-Go `MutationObserver` on `document.body`; opt-in **`app.WithPreWasmStreamSwap()`** emits a tiny (~15-line) CSP-nonced swapper for instant pre-Wasm visual swaps.
 
 ### 6.4 Strict CSP, Error Containment & Server Hardening

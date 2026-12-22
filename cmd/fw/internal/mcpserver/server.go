@@ -95,6 +95,7 @@ func New(opts Options) *Server {
 	s.registerConfigAndBuildTools()
 	s.registerASTTools()
 	s.registerRuntimeTools()
+	s.registerServerLogTools()
 	s.registerRecordingTools()
 	s.registerI18nAndParallelTools()
 	s.registerExtendedTools()

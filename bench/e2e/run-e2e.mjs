@@ -1249,6 +1249,35 @@ async function testStreamingProtocol(baseUrl) {
   });
 }
 
+// The stress performance gate: what /stress's live list (5,000 rows loaded,
+// 5,000 single-row updates, 20 swaps) may cost. Each budget is several times a
+// loaded developer machine's figure, so going over it means a regression of
+// that order, such as an update whose cost grew with the list, and not noise.
+const TRACKER_BUDGETS = { loadMs: 800, updateMs: 500, swapMs: 400, heapMB: 48 };
+
+async function runTrackerStress(driver, browserName) {
+  await driver.evalAsync(`document.getElementById("run-tracker-btn").click()`);
+  await driver.waitFor(`document.getElementById("tracker-status")?.textContent === "done"`, 180000);
+  const report = await driver.evalAsync(`document.getElementById("tracker-report").textContent`);
+  const [loadMs, updateMs, swapMs, heapMB] = report.split(" ").map(Number);
+  const got = { loadMs, updateMs, swapMs, heapMB };
+  const line = `live list ${Object.entries(got).map(([k, v]) => `${k}=${v}/${TRACKER_BUDGETS[k]}`).join(" ")}`;
+  console.log(`[${browserName}] ${line}`);
+  for (const [name, budget] of Object.entries(TRACKER_BUDGETS)) {
+    // The times are calibrated on Chromium; other engines only report them.
+    if (name !== "heapMB" && browserName !== "chromium") continue;
+    assert(got[name] <= budget, `stress budget exceeded: ${name}=${got[name]}, budget ${budget} (${line})`);
+  }
+  // Fast is no use if the writes were lost: every row was updated once.
+  const updated = await driver.evalAsync(`Array.from(document.querySelectorAll("#tracker-rows li")).filter((li) => li.textContent.endsWith(": 1")).length`);
+  assert(updated === 5000, `live list shows ${updated} updated rows, want 5000`);
+  const first = await driver.evalAsync(`document.querySelector("#tracker-rows li").textContent`);
+  assert(first === "4999: 1", `live list starts with "${first}" after the swaps, want "4999: 1"`);
+  await driver.evalAsync(`document.getElementById("clear-tracker-btn").click()`);
+  await driver.waitFor(`document.querySelectorAll("#tracker-rows li").length === 0`);
+  return line;
+}
+
 async function runBrowserSuite(browserName, baseUrl) {
   const results = [];
   let stressSummaryLine = null;
@@ -1558,6 +1587,8 @@ async function runBrowserSuite(browserName, baseUrl) {
         assert(listenersDelta <= 4, `JSEventListeners leaked: before=${preMetrics.JSEventListeners}, after=${postMetrics.JSEventListeners}, delta=${listenersDelta}`);
       }
 
+      const trackerLine = await runTrackerStress(driver, browserName);
+
       const cspViolations = await driver.evalAsync(`window.__fwCSPViolations`);
       assert(cspViolations.length === 0, `CSP violations on /stress: ${JSON.stringify(cspViolations)}`);
       await runA11yAudit(driver, "/stress");
@@ -1565,11 +1596,12 @@ async function runBrowserSuite(browserName, baseUrl) {
       if (preMetrics.hasCDPPerf) {
         const listenersDelta = postMetrics.JSEventListeners - preMetrics.JSEventListeners;
         stressSummaryLine = `[${browserName}] Stress Metrics (1000 cycles): mounts=${mounts}, cleanups=${cleanups}, Nodes ${preMetrics.Nodes}->${postMetrics.Nodes} (delta=${nodesDelta}), JSEventListeners ${preMetrics.JSEventListeners}->${postMetrics.JSEventListeners} (delta=${listenersDelta}), JSHeapUsed ${Math.round(preMetrics.JSHeapUsedSize / 1024)}KB->${Math.round(postMetrics.JSHeapUsedSize / 1024)}KB`;
-        return `mounts=${mounts}, cleanups=${cleanups}, Nodes ${preMetrics.Nodes}->${postMetrics.Nodes} (delta=${nodesDelta}), JSEventListeners ${preMetrics.JSEventListeners}->${postMetrics.JSEventListeners} (delta=${listenersDelta}), 0 CSP violations`;
+        stressSummaryLine += `, ${trackerLine}`;
+        return `${trackerLine}, mounts=${mounts}, cleanups=${cleanups}, Nodes ${preMetrics.Nodes}->${postMetrics.Nodes} (delta=${nodesDelta}), JSEventListeners ${preMetrics.JSEventListeners}->${postMetrics.JSEventListeners} (delta=${listenersDelta}), 0 CSP violations`;
       }
 
-      stressSummaryLine = `[${browserName}] Stress Metrics (1000 cycles): mounts=${mounts}, cleanups=${cleanups}, DOMNodes ${preMetrics.Nodes}->${postMetrics.Nodes} (delta=${nodesDelta})`;
-      return `mounts=${mounts}, cleanups=${cleanups}, DOMNodes ${preMetrics.Nodes}->${postMetrics.Nodes} (delta=${nodesDelta}), 0 CSP violations`;
+      stressSummaryLine = `[${browserName}] Stress Metrics (1000 cycles): mounts=${mounts}, cleanups=${cleanups}, DOMNodes ${preMetrics.Nodes}->${postMetrics.Nodes} (delta=${nodesDelta}), ${trackerLine}`;
+      return `${trackerLine}, mounts=${mounts}, cleanups=${cleanups}, DOMNodes ${preMetrics.Nodes}->${postMetrics.Nodes} (delta=${nodesDelta}), 0 CSP violations`;
     });
 
     // 10. Zero Runtime Page Exceptions / Console Errors

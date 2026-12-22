@@ -25,7 +25,8 @@ func newPreviewTestServer(t *testing.T) (*Server, http.Handler) {
 func newPreviewTestServerWithUpstream(t *testing.T, upstreamURL string) (*Server, http.Handler) {
 	t.Helper()
 	projectDir := t.TempDir()
-	distDir := filepath.Join(projectDir, "dist")
+	// The dev build lives in .fw/dev, apart from the release dist (#174).
+	distDir := filepath.Join(projectDir, ".fw", "dev")
 	if err := os.MkdirAll(distDir, 0o755); err != nil {
 		t.Fatalf("mkdir dist: %v", err)
 	}

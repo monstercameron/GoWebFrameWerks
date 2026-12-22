@@ -45,6 +45,11 @@ func parseStrictHTML(input string, opts parseOptions) (*parsedDoc, error) {
 	}
 	var stack []string
 	var markerStack []string
+	// A bound value that is the only child of its element has an opening marker
+	// alone: sole names it from the marker until the element ends, while nothing
+	// but its text has followed.
+	var sole string
+	afterOpenTag := false
 
 	i := 0
 	n := len(input)
@@ -79,6 +84,11 @@ func parseStrictHTML(input string, opts parseOptions) (*parsedDoc, error) {
 				if err := checkHydrationComment(&markerStack, body, i); err != nil {
 					return nil, err
 				}
+				sole = ""
+				if afterOpenTag && strings.HasPrefix(body, "$") {
+					sole = body[1:]
+				}
+				afterOpenTag = false
 			}
 			i += 4 + closeRel + 3
 			continue
@@ -102,6 +112,10 @@ func parseStrictHTML(input string, opts parseOptions) (*parsedDoc, error) {
 				return nil, fmt.Errorf("mismatched closing tag </%s>, got top <%s> at offset %d", closeTag, top, i)
 			}
 			stack = stack[:len(stack)-1]
+			if sole != "" && len(markerStack) > 0 && markerStack[len(markerStack)-1] == sole {
+				markerStack = markerStack[:len(markerStack)-1]
+			}
+			sole, afterOpenTag = "", false
 			i += 2 + gt + 1
 			continue
 		}
@@ -125,6 +139,7 @@ func parseStrictHTML(input string, opts parseOptions) (*parsedDoc, error) {
 		}
 		doc.elements = append(doc.elements, el)
 		i = gt + 1
+		sole, afterOpenTag = "", false
 
 		lowTag := strings.ToLower(el.tag)
 		if isHTMLVoidTag(lowTag) {
@@ -154,6 +169,7 @@ func parseStrictHTML(input string, opts parseOptions) (*parsedDoc, error) {
 		}
 
 		stack = append(stack, el.tag)
+		afterOpenTag = true
 	}
 
 	if len(stack) != 0 {

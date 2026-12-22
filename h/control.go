@@ -14,11 +14,19 @@ import (
 )
 
 // If lazily mounts then(ctx) when when(t) is true and disposes it when false.
+//
+// The callback receives the renderer's context, not the context the page built
+// the node with. Wrap the node in h.WithContext to pass the page's values (see
+// WithContext).
 func If(when rx.Getter[bool], then func(ctx context.Context) Node) Node {
 	return IfElse(when, then, nil)
 }
 
 // IfElse lazily mounts then(ctx) when when(t) is true or otherwise(ctx) when false.
+//
+// The callback receives the renderer's context, not the context the page built
+// the node with. Wrap the node in h.WithContext to pass the page's values (see
+// WithContext).
 func IfElse(when rx.Getter[bool], then, otherwise func(ctx context.Context) Node) Node {
 	if when == nil {
 		if otherwise == nil {
@@ -45,6 +53,10 @@ func IfElse(when rx.Getter[bool], then, otherwise func(ctx context.Context) Node
 }
 
 // Unless lazily mounts then(ctx) when when(t) is false.
+//
+// The callback receives the renderer's context, not the context the page built
+// the node with. Wrap the node in h.WithContext to pass the page's values (see
+// WithContext).
 func Unless(when rx.Getter[bool], then func(ctx context.Context) Node) Node {
 	if when == nil {
 		return &view.CondNode{
@@ -152,6 +164,10 @@ func Default[T comparable](render func(ctx context.Context) Node) CaseBranch[T] 
 }
 
 // Switch lazily mounts the first matching branch for target(t).
+//
+// The callback receives the renderer's context, not the context the page built
+// the node with. Wrap the node in h.WithContext to pass the page's values (see
+// WithContext).
 func Switch[T comparable](target rx.Getter[T], branches ...CaseBranch[T]) Node {
 	if target == nil || len(branches) == 0 {
 		return None()
@@ -334,6 +350,10 @@ func (c *forKeyedCursor[K, T]) Render(i int, rowCtx context.Context) Node {
 // K may be any comparable type. Keys with a printable form (primitives and
 // types with KeyString or String) use that text; any other key, such as a
 // struct, is interned to a stable per-list marker, so no key method is needed.
+//
+// The callback receives the renderer's context, not the context the page built
+// the node with. Wrap the node in h.WithContext to pass the page's values (see
+// WithContext).
 func For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
 	return forKeyed(list, render, devcomp.New("for-row", render))
 }
@@ -407,6 +427,10 @@ type sliceRowPending[K comparable, T any] struct {
 //
 // K may be any comparable type; keys without a printable form are interned as
 // described on For.
+//
+// The callback receives the renderer's context, not the context the page built
+// the node with. Wrap the node in h.WithContext to pass the page's values (see
+// WithContext).
 func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(T, T) bool, render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
 	if items == nil || key == nil || render == nil {
 		return None()

@@ -23,15 +23,14 @@ func Reset(rules ...Rule) GlobalRule {
 	acc.collect(nil, "", false, rules)
 	var b strings.Builder
 	if len(acc.baseDecls) > 0 {
-		b.WriteString("@layer fw-reset{*,*::before,*::after{")
+		b.WriteString("*,*::before,*::after{")
 		writeDecls(&b, acc.baseDecls)
-		b.WriteString("}}")
+		b.WriteString("}")
 	}
 	for _, v := range acc.variants {
 		if len(v.decls) == 0 {
 			continue
 		}
-		b.WriteString("@layer fw-reset{")
 		for _, at := range v.atRules {
 			b.WriteString(at)
 			b.WriteByte('{')
@@ -44,11 +43,9 @@ func Reset(rules ...Rule) GlobalRule {
 		for range v.atRules {
 			b.WriteByte('}')
 		}
-		b.WriteByte('}')
 	}
-	b.WriteString("@layer fw-reset{[hidden]{display:none!important}}")
-	rendered := EscapeCSS(b.String())
-	return globalRuleFunc(func() string { return rendered })
+	b.WriteString("[hidden]{display:none!important}")
+	return globalLayerRule{layer: "fw-reset", body: b.String()}
 }
 
 // RootVars emits CSS custom properties on :root inside @layer fw-tokens.
@@ -65,7 +62,6 @@ func Theme(selector string, vars ...VarDecl) GlobalRule {
 		return globalRuleFunc(func() string { return "" })
 	}
 	var b strings.Builder
-	b.WriteString("@layer fw-tokens{")
 	b.WriteString(selector)
 	b.WriteByte('{')
 	for i, v := range vars {
@@ -78,12 +74,11 @@ func Theme(selector string, vars ...VarDecl) GlobalRule {
 		b.WriteByte(':')
 		b.WriteString(v.Value)
 	}
-	b.WriteString("}}")
+	b.WriteByte('}')
 	if devhook.Enabled {
 		recordTokens(selector, vars)
 	}
-	rendered := EscapeCSS(b.String())
-	return globalRuleFunc(func() string { return rendered })
+	return globalLayerRule{layer: "fw-tokens", body: b.String()}
 }
 
 // FontFace emits an @font-face rule after validating all descriptors against
@@ -169,20 +164,52 @@ func Keyframes(name string, stops ...KeyframeStop) GlobalRule {
 	return globalRuleFunc(func() string { return rendered })
 }
 
+// globalLayerRule is a global rule whose CSS belongs inside one @layer block.
+// RenderGlobalCSS merges adjacent rules of the same layer into one block.
+type globalLayerRule struct {
+	layer string
+	// body is the raw CSS inside the layer block, not yet escaped.
+	body string
+}
+
+func (globalLayerRule) globalRule() {}
+
 // RenderGlobalCSS renders a slice of GlobalRule items into a single CSS string.
+// Adjacent layered rules that name the same layer share one @layer block.
+// Why: merging is limited to neighbours, so the cascade order of the input is
+// unchanged; a rule from another layer, or an unlayered rule, closes the block.
 func RenderGlobalCSS(rules []GlobalRule) string {
 	if len(rules) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	for _, r := range rules {
-		if r == nil {
-			continue
-		}
-		if fn, ok := r.(globalRuleFunc); ok {
-			b.WriteString(fn())
+	open := ""
+	closeBlock := func() {
+		if open != "" {
+			b.WriteByte('}')
+			open = ""
 		}
 	}
+	for _, r := range rules {
+		switch v := r.(type) {
+		case globalLayerRule:
+			if v.body == "" {
+				continue
+			}
+			if v.layer != open {
+				closeBlock()
+				b.WriteString("@layer ")
+				b.WriteString(v.layer)
+				b.WriteByte('{')
+				open = v.layer
+			}
+			b.WriteString(EscapeCSS(v.body))
+		case globalRuleFunc:
+			closeBlock()
+			b.WriteString(v())
+		}
+	}
+	closeBlock()
 	return b.String()
 }
 

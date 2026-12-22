@@ -44,6 +44,20 @@ func listPrompts() []mcpPrompt {
 			Description: "Audit client Wasm bundle size, heavy imports, and TinyGo compatibility",
 		},
 		{
+			Name:        "fw/debug-a-page",
+			Description: "Debug a broken page with the reproduce, localize, record, decide, step, lock-in and clean-up loop (skill debug-a-page)",
+			Arguments: []mcpPromptArg{
+				{Name: "symptom", Description: "What the page does wrong, in the user's words", Required: false},
+			},
+		},
+		{
+			Name:        "fw/test-a-change",
+			Description: "Pick the test lanes for a change, run them with fw_test_run and read the failure artifacts (skill test-a-change)",
+			Arguments: []mcpPromptArg{
+				{Name: "change", Description: "Short description of the change, or the packages it touches", Required: false},
+			},
+		},
+		{
 			Name:        "fw/write-hydration-test",
 			Description: "Write a testkit SSR + hydration round-trip test verifying zero mismatches and zero leaks",
 			Arguments: []mcpPromptArg{
@@ -88,6 +102,22 @@ func getPrompt(name string, args map[string]string) (any, *rpcError) {
 	case "fw/audit-wasm-size":
 		desc = "Audit client Wasm bundle size"
 		text = "Run fw_size_analyze and fw_vet to check raw/brotli budgets and banned client Wasm imports (reflect, net/http, fmt, regexp)."
+
+	case "fw/debug-a-page":
+		symptom := args["symptom"]
+		if symptom == "" {
+			symptom = "(not described)"
+		}
+		desc = "Debug a broken page"
+		text = fmt.Sprintf("Follow the debug-a-page skill: call fw_skill_read {name: \"debug-a-page\"} and work through its loop for this symptom: %s. Name the signal or Go function that writes the wrong value before you edit any code, and close every browser, debug session and fault rule you open.", symptom)
+
+	case "fw/test-a-change":
+		change := args["change"]
+		if change == "" {
+			change = "(not described)"
+		}
+		desc = "Test a change"
+		text = fmt.Sprintf("Follow the test-a-change skill: call fw_skill_read {name: \"test-a-change\"}, choose the lanes for this change: %s, run them with fw_test_run, and read every failure with fw_test_failures before reporting.", change)
 
 	case "fw/write-hydration-test":
 		comp := args["component"]

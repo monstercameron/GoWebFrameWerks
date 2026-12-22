@@ -13,10 +13,17 @@ type imageConfig struct {
 	sizes       string
 	widths      []int
 	formats     []string
-	priority    bool
+	loading     string
+	decoding    string
+	fetchPrio   string
 	blurDataURL string
 	formatter   func(src string, width int, format string) string
 	items       []Item
+	manifest    *ImageManifest
+	// renderManifest is set only by ImageFallback. Keeping the picture path
+	// behind this function value lets the linker drop it from apps that never
+	// pass a manifest.
+	renderManifest func(cfg *imageConfig, src, alt string) (Node, bool)
 }
 
 // ImageOption configures an optimized image element produced by Image.
@@ -90,10 +97,66 @@ func ImageFormats(formats ...string) ImageOption {
 }
 
 // ImagePriority marks the image as above-the-fold LCP priority by setting
-// loading="eager", decoding="sync", and fetchpriority="high".
+// loading="eager", decoding="sync", and fetchpriority="high". It is a shortcut
+// for ImageEager, ImageDecoding("sync") and ImageFetchPriority("high") applied
+// together, so options given after it override the individual values.
 func ImagePriority() ImageOption {
 	return func(cfg *imageConfig) {
-		cfg.priority = true
+		cfg.loading = "eager"
+		cfg.decoding = "sync"
+		cfg.fetchPrio = "high"
+	}
+}
+
+// ImageEager sets loading="eager" so the browser fetches the image without
+// waiting for it to scroll into view. Its fetch priority and decoding are left
+// alone; pair it with ImageFetchPriority or ImageDecoding as needed.
+func ImageEager() ImageOption {
+	return func(cfg *imageConfig) {
+		cfg.loading = "eager"
+	}
+}
+
+// ImageFetchPriority sets the fetchpriority attribute to "high", "low" or
+// "auto". Other values are ignored, so the attribute is never emitted with an
+// unknown token.
+func ImageFetchPriority(priority string) ImageOption {
+	return func(cfg *imageConfig) {
+		switch p := strings.ToLower(strings.TrimSpace(priority)); p {
+		case "high", "low", "auto":
+			cfg.fetchPrio = p
+		}
+	}
+}
+
+// ImageDecoding sets the decoding attribute to "sync", "async" or "auto".
+// Other values are ignored. "async" keeps image decoding off the main thread,
+// which suits an LCP image whose layout is already reserved.
+func ImageDecoding(decoding string) ImageOption {
+	return func(cfg *imageConfig) {
+		switch d := strings.ToLower(strings.TrimSpace(decoding)); d {
+		case "sync", "async", "auto":
+			cfg.decoding = d
+		}
+	}
+}
+
+// ImageAboveFold sets the loading and fetch options for item i of a grid of
+// same-size images, such as a row of thumbnails. Item 0 is the LCP candidate:
+// fetchpriority="high", loading="eager", decoding="async". Items 1 to 3 are
+// loading="eager" and decoding="async" with no fetchpriority. Every other
+// index, including negative ones, is loading="lazy" and decoding="async".
+// Unlike ImagePriority it never sets decoding="sync".
+func ImageAboveFold(i int) ImageOption {
+	return func(cfg *imageConfig) {
+		switch {
+		case i == 0:
+			cfg.loading, cfg.decoding, cfg.fetchPrio = "eager", "async", "high"
+		case i > 0 && i <= 3:
+			cfg.loading, cfg.decoding, cfg.fetchPrio = "eager", "async", ""
+		default:
+			cfg.loading, cfg.decoding, cfg.fetchPrio = "lazy", "async", ""
+		}
 	}
 }
 
@@ -146,6 +209,12 @@ func Image(src, alt string, opts ...ImageOption) Node {
 		}
 	}
 
+	if cfg.renderManifest != nil {
+		if node, ok := cfg.renderManifest(&cfg, src, alt); ok {
+			return node
+		}
+	}
+
 	safeSrc, srcOK := sanitize.URL(src)
 	formatter := cfg.formatter
 	if formatter == nil {
@@ -163,17 +232,16 @@ func Image(src, alt string, opts ...ImageOption) Node {
 		imgItems = append(imgItems, Height(strconv.Itoa(cfg.height)))
 	}
 
-	if cfg.priority {
-		imgItems = append(imgItems,
-			strAttr("loading", "eager"),
-			strAttr("decoding", "sync"),
-			strAttr("fetchpriority", "high"),
-		)
-	} else {
-		imgItems = append(imgItems,
-			strAttr("loading", "lazy"),
-			strAttr("decoding", "async"),
-		)
+	loading, decoding := cfg.loading, cfg.decoding
+	if loading == "" {
+		loading = "lazy"
+	}
+	if decoding == "" {
+		decoding = "async"
+	}
+	imgItems = append(imgItems, strAttr("loading", loading), strAttr("decoding", decoding))
+	if cfg.fetchPrio != "" {
+		imgItems = append(imgItems, strAttr("fetchpriority", cfg.fetchPrio))
 	}
 
 	if srcOK && safeSrc != "" {

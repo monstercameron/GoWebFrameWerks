@@ -50,6 +50,38 @@ func searchBox(_ context.Context) h.Node {
 
 > **Root Event Delegation:** The Wasm runtime registers at most **one** `js.FuncOf` per bubbling event type on `document` — never one closure per list row or button. Always wrap table rows in `h.Tbody` inside `h.Table` (`FW-VET-TABLE-TBODY`) so SSR HTML matches the browser HTML5 parser's implicit `<tbody>`.
 
+- **Image loading:** `h.Image` defaults to `loading="lazy"` and `decoding="async"`. `h.ImageEager()`, `h.ImageFetchPriority("high")` and `h.ImageDecoding("async")` set the three attributes one at a time. `h.ImagePriority()` is the shortcut for eager, `decoding="sync"` and `fetchpriority="high"`, and options given after it override its values. `h.ImageAboveFold(i)` suits a grid of same-size images: item 0 is `fetchpriority="high"`, items 1 to 3 are eager, and the rest are lazy. Unknown `fetchpriority` and `decoding` tokens are ignored.
+- **Build-time picture formats (`h.ImageFallback`):** add an `"images"` section to `fw.json` and `fw build` writes width and format variants of the pictures under `app.publicDir`: `avif` and `webp` (through `avifenc` and `cwebp` on `PATH`) and a universal `jpeg`, or `png` when the picture has alpha. It writes `fw-images.json`, which lists every file. Embed that manifest and pass it to `h.ImageFallback`, and the `<picture>` names only files that exist:
+
+  ```go
+  m, err := h.ParseImageManifest([]byte(`{"schemaVersion":1,"entries":[]}`))
+  if err != nil {
+  	_ = err
+  }
+  _ = h.Image("/img/hero.jpg", "Hero", h.ImageFallback(m), h.ImageSizes("100vw"))
+  ```
+
+  A source the manifest does not list renders as a plain `<img>`. `ImageEntry.Negotiate(accept, width)` picks one variant from an `Accept` header for servers that serve one URL per picture. Such responses must send `Vary: Accept`. See the `fw.json` section of the deployment guide.
+- **Embeds (`h.IFrame`):** `h.IFrame(h.IFrameOpts{...}, items...)` is the typed way to put an `<iframe>` on a page; `h.Elem("iframe")` stays blocked. `Src` must be an absolute http or https URL whose scheme, host and port equal one entry of `Origins`. The match is on the parsed parts, so `https://good.com.evil.com` and `https://good.com@evil.com` fail against `https://good.com`. Relative, protocol-relative, `data:`, `javascript:` and `about:` URLs are rejected. `Title` is required. `Sandbox` and `Allow` accept only the known tokens, and a nil `Sandbox` emits `sandbox=""`. Extra items may not set `src`, `srcdoc` or a frame-owned attribute. A dev build panics with `FW-SEC-UNSAFE-URL`, `FW-SEC-UNSAFE-ATTR` or `FW-IFRAME-INVALID`, and production renders nothing. `h.On` and `h.Ref` work on the frame.
+- **Raw fragments (`h.RawFragment`):** `h.RawFragment(safe sanitize.SafeHTML)` inserts sanitized markup into the parent element with no wrapper, so `[data-prose] > *` styles reach its nodes directly. It takes the same `sanitize.SafeHTML` as `h.RawHTML`. The server writes the markup between `<!--fw:rf-->` and `<!--/fw:rf-->`, and If, For and keyed moves replace or remove the run. A fragment whose markup could break its markers is rejected with `FW-SEC-UNSAFE-ATTR`. See [XSS_SAFETY_PROOF.md](XSS_SAFETY_PROOF.md).
+- **Repeated icons (`h.NewSVGSymbol`):** define a shape once and draw it with `<use>` wherever it repeats. `h.SVGSprite` writes the hidden definitions; put it once per page, outside lists and conditionals that could remove it. `Use` draws a decorative icon (`aria-hidden`), `UseLabelled` one with an accessible name. Both are `1em` square unless you set a size, and a shape with `fill="currentColor"` takes the color of the text around it. This changes nothing you did not opt into: `h.Svg` renders as before.
+
+  ```go
+  var checkIcon = h.NewSVGSymbol("icon-check", "0 0 24 24",
+  	h.Path(h.Attr("d", "M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"), h.Attr("fill", "currentColor")))
+
+  func Done(items []string) h.Node {
+  	rows := []h.Item{}
+  	for _, it := range items {
+  		rows = append(rows, h.Li(checkIcon.Use(), h.T(it)))
+  	}
+  	return h.Div(h.SVGSprite([]h.SVGSymbol{checkIcon}), h.Ul(rows...))
+  }
+  ```
+
+  The id is a page-wide HTML id: it starts with a letter and holds letters, digits, `_`, `.` and `-`, and another value panics with `FW-SEC-UNSAFE-ATTR` in a dev build and draws nothing in production. Gradients, masks and clip paths defined inside a hidden sprite are not painted by browsers, and `<use>` does not reach into or out of a shadow root; draw such an icon with `h.Svg`.
+- **Modal dialogs (`h.ModalDialog`):** `h.ModalDialog(open, items...)` is a `<dialog>` whose modal state is the `*rx.Signal[bool]` `open`. True calls `showModal()`, false calls `close()`, and the signal is written back on Escape (`cancel` then `close`), on a `method="dialog"` form and on `ref.Close()`. The server renders a closed dialog. Use `h.ModalBody(open, fn)` for contents that should be out of the DOM while closed. A dialog unmounted while open clears its signal. To stop the page scrolling behind an open modal, add `css.Global(css.LayerBase, ":root:has(dialog[open])", css.Decls("overflow: hidden"))` to a global stylesheet. The browser's modal dialog supplies focus trapping, the inert page and focus return.
+
 ---
 
 ## Fine-Grained Control Flow
@@ -118,6 +150,8 @@ Security is enforced at the builder boundary with zero reflection and zero `rege
 - **URL attributes (`href`, `src`, `action`, `formaction`, `xlink:href`):** Automatically pass through `sanitize.URL`, blocking `javascript:`, `vbscript:`, and unsafe `data:` URIs (`FW-SEC-UNSAFE-URL`). Only audited `h.UnsafeURL(attr, raw)` bypasses URL filtering (flagged by `fw vet` via `FW-VET-UNSAFE-URL`).
 - **Blocked attributes:** Inline event handlers (`on*`) and `srcdoc` are rejected by `sanitize.IsBlockedAttr` (`FW-SEC-UNSAFE-ATTR`). Use typed `h.On*` / `h.Click` / `h.Submit` instead.
 - **HTML injection guard:** `h.RawHTML` accepts **only** `sanitize.SafeHTML`, produced via `sanitize.HTML(raw, sanitize.DefaultPolicy())` (or audited `sanitize.TrustedHTML`). Passing a raw `string` fails at compile time.
+- **Long-form rich text (Markdown output):** `sanitize.ProsePolicy()` is `DefaultPolicy` plus what Markdown renderers emit and `DefaultPolicy` drops: `id`, `class`, `figure`, `del`, `sup`, `details`/`summary`, `dl`, `picture`/`source` and more. Its rules: `id` must match `[A-Za-z0-9_:-]+` (the colon keeps goldmark footnote ids), `class` tokens must start with `language-`, `lang-` or `footnote` and contain only `[A-Za-z0-9_+#-]`, and each `srcset` candidate is sanitized separately. `cite` is a URL. `DefaultPolicy` does not change. The godoc on `sanitize.ProsePolicy` covers the DOM-clobbering decision: ids are not namespaced, so a page must not rely on undeclared globals. `content/markdown` (native server builds) renders Markdown to HTML that passes this policy. Its supported syntax is listed in the `markdown.Render` godoc. Load a collection of Markdown files with `content.LoadCollection(fsys, "posts", markdown.Loader(decode, opts...), nil)`: each `Entry` then holds a `markdown.Page[T]` with `HTML sanitize.SafeHTML`, a table of contents (`Meta.TOC`, headings with unique IDs), an excerpt, a word count and a reading time. Heading IDs use ASCII letters, digits and underscores only; `markdown.WithImageSize` supplies width and height for images that have no size attribute; `markdown.ErrTooLarge` is returned for sources over 4 MiB.
+- **Extending a policy:** `policy.With(tags, attrs)` returns a copy with extra names, and `policy.Clone()` returns a deep copy. Use them rather than copying the maps by hand. Dangerous names stay blocked however they are added.
 
 ---
 
@@ -180,6 +214,7 @@ func statusChip(active *rx.Signal[bool], pct *rx.Signal[float64]) h.Node {
 - **Tailwind-esque utilities (`css/tw`):** Prefer utility composition? Package `css/tw` layers compile-checked Go utility rules (`tw.Use`, `tw.When`, `tw.Flex`, `tw.Hover`, `tw.Md`) and a pure-Go utility class parser (`tw.Parse`, `tw.Class`, `tw.ClassWhen`) directly onto `css`'s Strict-CSP `@layer` stylesheet with zero `reflect` or inline `style` attributes.
 - **Declaration lists:** `css.Decls("display: grid; gap: var(--s3)")` turns a CSS declaration list into one `css.Rule`, so a whole sheet can be written as the CSS it produces: `css.Style(css.Decls("display: grid; gap: var(--s3)"), css.Hover(css.Decls("opacity: .8")))`. Each property must be a known CSS property or a `--custom` property, and each value passes the same injection checks as `RawDecl` (`;`, braces, comments, `</style`, `url(`, `image-set(`, `expression(` are rejected). A mistake panics with `FW-CSS-BAD-DECL` (unknown property, missing `:` or value) or `FW-SEC-RAW-CSS-ESCAPE` (unsafe value), so declare sheets at package level and a typo fails at init, never at render time. The output is identical to the equivalent `css.RawDecl` calls, and `fw vet` does not flag `Decls` because it is checked.
 - **Declaration lists:** `css.Decls("display: grid; gap: var(--s3)")` turns a CSS declaration list into one `css.Rule`, so a whole sheet can be written as the CSS it produces: `css.Style(css.Decls("display: grid; gap: var(--s3)"), css.Hover(css.Decls("opacity: .8")))`. Each property must be a known CSS property or a `--custom` property, and each value passes the same injection checks as `RawDecl` (`;`, braces, comments, `</style`, `url(`, `image-set(`, `expression(` are rejected). A mistake panics with `FW-CSS-BAD-DECL` (unknown property, missing `:` or value) or `FW-SEC-RAW-CSS-ESCAPE` (unsafe value), so declare sheets at package level and a typo fails at init, never at render time. The output is identical to the equivalent `css.RawDecl` calls, and `fw vet` does not flag `Decls` because it is checked.
+- **View transitions:** `css.ViewTransition(css.ViewTransitionNavigationAuto)` emits `@view-transition { navigation: auto; }` at the top level of the stylesheet, which animates same-origin full page loads (cross-document view transitions). Its only accepted values are the `ViewTransitionNavigationAuto` and `ViewTransitionNavigationNone` constants; anything else panics with `FW-CSS-BAD-DECL`. `router.WithViewTransition()` makes the SSR document emit the auto rule, so you do not need to add it yourself. Style the transition with `::view-transition-old(root)` and `::view-transition-new(root)` in `css.Global`.
 - **Auditable escape hatches:** `css.RawDecl(prop, val)` (still injection-validated) and `css.UnsafeExternalClass(name)` are explicitly flagged by `fw vet` (`FW-VET-RAW-CSS`).
 
 ---
@@ -191,13 +226,37 @@ func statusChip(active *rx.Signal[bool], pct *rx.Signal[float64]) h.Node {
 - `a11y.UseID(ctx, prefix)` generates deterministic IDs identical across SSR and client hydration (for `for` / `aria-describedby` wiring).
 - `a11y.Announce(ctx, msg, a11y.Polite)` pushes messages to an accessible ARIA live region.
 - `a11y.FocusTrap(ctx, &modalRef, a11y.FocusTrapOpts{...})` traps Tab/Shift+Tab focus inside modals and restores focus on release.
-- `a11y.SkipLink("main-content", "Skip to main content")` renders a keyboard-accessible skip link.
+- `a11y.SkipLink("main-content", "Skip to main content")` renders a keyboard-accessible skip link. Its focused colors, radius and padding read the `--fw-fg`, `--fw-bg`, `--fw-radius-sm` and `--fw-space-sm`/`--fw-space-md` theme tokens, so it follows the theme and dark mode; without those tokens it falls back to the original values. `a11y.SkipLinkWith(target, label, css.Style(...))` adds an override applied after the default style.
 - `a11y.MoveFocusOnRoute(ctx, "h1")` manages focus after route transitions (or enable globally via `router.WithA11yFocus()`).
 - **Headless WAI-ARIA widgets:** `a11y.NewDialog`, `a11y.NewTabs`, `a11y.NewMenu`, `a11y.NewCombobox`, and `a11y.NewTooltip` provide complete keyboard navigation, ARIA attributes, focus trapping, and SSR/CSR parity with zero prescribed styling (see [10 — End-to-End Full-Stack Tutorial](10-end-to-end-tutorial.md) for `NewDialog` and `NewTabs` in action).
 
 ### Document Head (`head`)
 
 Place `head.Title`, `head.TitleTemplate`, `head.BindTitle`, `head.Meta`, `head.Property`, `head.Canonical`, and `head.JSONLD` directly inside layout or page views. SSR merges directives **deepest-wins** during Pass 1. Always place SEO `head.*` tags outside deferred `h.Suspense` boundaries (`FW-SSR-HEAD-FLUSHED`).
+
+Icons, manifests and feed links use `head.Link(rel, href, opts...)`. Its `rel` must be one of `icon`, `apple-touch-icon`, `manifest`, `mask-icon`, `me`, `author`, `license` or `alternate`, and `href` goes through `sanitize.URL`. Options set `type`, `title`, `hreflang`, `media` and `sizes`, and tags are deduplicated on rel and href:
+
+```go
+head.Link("icon", "/favicon.svg", head.WithLinkType("image/svg+xml"))
+head.Link("alternate", "/feed.xml", head.WithLinkType("application/atom+xml"), head.WithLinkTitle("Blog"))
+head.Link("manifest", "/site.webmanifest")
+```
+
+A `rel` outside the list, or an unsafe `href`, produces no tag. `head.MetaMedia(name, content, media)` emits a `<meta>` keyed by name and media, so light and dark `theme-color` tags can coexist: `head.MetaMedia("theme-color", "#ffffff", "(prefers-color-scheme: light)")`. Both work in SSR and in the client head manager, which updates them on hydration without duplicating the server tags.
+
+### Theme Before First Paint (`head.PrePaint`)
+
+A theme chosen on the client (localStorage, a cookie, or `prefers-color-scheme`) can be set on `<html>` before the first paint, so the page never flashes the wrong theme. Put the directive in the root layout:
+
+```go
+head.PrePaint("data-theme",
+	head.WithPrePaintStorage("theme"),
+	head.WithPrePaintColorScheme("light", "dark"),
+	head.WithPrePaintValues("light", "dark"),
+	head.WithPrePaintFallback("light"))
+```
+
+The value comes from the first of: the stored value, when it equals one of the values listed in `WithPrePaintValues`; the color scheme; the fallback. `WithPrePaintCookie` reads a cookie instead of localStorage. The attribute can be `data-*`, `class` (the chosen value is added and the other listed values are removed) or `color-scheme`. The framework writes one `<script>` with the page's CSP nonce ahead of the styles. The application supplies only data, never script text. A stored value that is not listed is ignored, a throwing storage falls back, and hydration leaves the attribute alone. The script runs once per document load, and only SSR and streamed documents carry it: the CSR shell has no page head, so the directive does nothing there.
 
 ### Shared Client/Server Validation (`validate`)
 

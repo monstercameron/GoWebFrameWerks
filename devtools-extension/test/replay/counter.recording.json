@@ -1,0 +1,33 @@
+{
+  "title": "Counter: two increments",
+  "steps": [
+    {
+      "type": "setViewport",
+      "width": 1280,
+      "height": 900,
+      "deviceScaleFactor": 1,
+      "isMobile": false,
+      "hasTouch": false,
+      "isLandscape": false
+    },
+    {
+      "type": "navigate",
+      "url": "http://127.0.0.1:8080/",
+      "assertedEvents": [{ "type": "navigation", "url": "http://127.0.0.1:8080/", "title": "Counter" }]
+    },
+    {
+      "type": "click",
+      "target": "main",
+      "selectors": [["#inc"], ["aria/increment"], ["xpath//*[@id=\"inc\"]"], ["pierce/#inc"]],
+      "offsetX": 20,
+      "offsetY": 12
+    },
+    {
+      "type": "click",
+      "target": "main",
+      "selectors": [["#inc"], ["aria/increment"], ["xpath//*[@id=\"inc\"]"], ["pierce/#inc"]],
+      "offsetX": 20,
+      "offsetY": 12
+    }
+  ]
+}

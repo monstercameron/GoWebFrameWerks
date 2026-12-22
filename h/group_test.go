@@ -1,6 +1,7 @@
 package h_test
 
 import (
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -453,4 +454,31 @@ func TestShortcutEventOptions(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestItemsIsDeprecatedAliasOfGroup(t *testing.T) {
+	if got := h.Items(); got != nil {
+		t.Fatalf("Items() got %T, want nil", got)
+	}
+	cases := []struct {
+		name  string
+		items []h.Item
+	}{
+		{name: "single", items: []h.Item{h.ID("only")}},
+		{name: "nested", items: []h.Item{h.ID("panel"), nil, h.Group(h.Role("region")), h.T("hello")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := h.Div(h.Group(tc.items...)).(*view.ElementNode)
+			got := h.Div(h.Items(tc.items...)).(*view.ElementNode)
+			if len(got.Items) != len(want.Items) {
+				t.Fatalf("Items flattened to %d items, want %d (Group)", len(got.Items), len(want.Items))
+			}
+			for i := range want.Items {
+				if !reflect.DeepEqual(got.Items[i], want.Items[i]) {
+					t.Fatalf("item[%d] = %#v, want %#v (Group)", i, got.Items[i], want.Items[i])
+				}
+			}
+		})
+	}
 }

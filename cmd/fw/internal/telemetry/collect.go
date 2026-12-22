@@ -194,31 +194,31 @@ func (c *Collector) loop() {
 
 func (c *Collector) handle(ev cdp.Event) {
 	switch ev.Method {
-	case "Runtime.consoleAPICalled":
+	case cdp.EventRuntimeConsoleAPICalled:
 		c.onConsoleAPI(ev.Params)
-	case "Runtime.exceptionThrown":
+	case cdp.EventRuntimeExceptionThrown:
 		c.onException(ev.Params)
-	case "Log.entryAdded":
+	case cdp.EventLogEntryAdded:
 		c.onLogEntry(ev.Params)
-	case "Audits.issueAdded":
+	case cdp.EventAuditIssueAdded:
 		c.onIssue(ev.Params)
-	case "Network.requestWillBeSent":
+	case cdp.EventNetworkRequestWillBeSent:
 		c.onRequest(ev.Params)
-	case "Network.responseReceived":
+	case cdp.EventNetworkResponseReceived:
 		c.onResponse(ev.Params)
-	case "Network.loadingFinished":
+	case cdp.EventNetworkLoadingFinished:
 		c.onFinished(ev.Params)
-	case "Network.loadingFailed":
+	case cdp.EventNetworkLoadingFailed:
 		c.onFailed(ev.Params)
-	case "Network.webSocketCreated":
+	case cdp.EventNetworkWebSocketCreated:
 		c.onWebSocketCreated(ev.Params)
-	case "Network.webSocketHandshakeResponseReceived":
+	case cdp.EventNetworkWebSocketHandshakeResponseReceived:
 		c.onWebSocketHandshake(ev.Params)
-	case "Network.webSocketFrameSent":
+	case cdp.EventNetworkWebSocketFrameSent:
 		c.onWebSocketFrame(ev.Params, DirSent)
-	case "Network.webSocketFrameReceived":
+	case cdp.EventNetworkWebSocketFrameReceived:
 		c.onWebSocketFrame(ev.Params, DirReceived)
-	case "Network.webSocketClosed":
+	case cdp.EventNetworkWebSocketClosed:
 		c.onWebSocketClosed(ev.Params)
 	}
 }
@@ -391,6 +391,9 @@ func (c *Collector) onIssue(raw json.RawMessage) {
 						LineNumber int    `json:"lineNumber"`
 					} `json:"sourceCodeLocation"`
 				} `json:"contentSecurityPolicyIssueDetails"`
+				Generic *struct {
+					ErrorType string `json:"errorType"`
+				} `json:"genericIssueDetails"`
 			} `json:"details"`
 		} `json:"issue"`
 	}
@@ -399,6 +402,9 @@ func (c *Collector) onIssue(raw json.RawMessage) {
 	}
 	is := p.Issue
 	e := ConsoleEntry{Level: "warn", Kind: KindIssue, Source: SourceAudit, Code: is.Code, Text: "audit issue " + is.Code}
+	if g := is.Details.Generic; g != nil && g.ErrorType != "" {
+		e.Text = "audit issue " + is.Code + ": " + g.ErrorType
+	}
 	if csp := is.Details.CSP; csp != nil {
 		e.Text = "CSP issue: " + csp.ViolatedDirective + " blocked " + RedactURL(csp.BlockedURL)
 		if csp.BlockedURL == "" {
@@ -552,11 +558,8 @@ func (c *Collector) fetchBody(id string) {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 3*time.Second)
 	defer cancel()
-	var out struct {
-		Body          string `json:"body"`
-		Base64Encoded bool   `json:"base64Encoded"`
-	}
-	if err := c.sess.Call(ctx, "Network.getResponseBody", map[string]any{"requestId": id}, &out); err != nil || out.Base64Encoded {
+	out, err := c.sess.NetworkGetResponseBody(ctx, id)
+	if err != nil || out.Base64Encoded {
 		return
 	}
 	code := bodyCode(out.Body)

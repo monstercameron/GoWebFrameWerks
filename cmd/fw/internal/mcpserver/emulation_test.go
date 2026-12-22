@@ -60,7 +60,7 @@ func TestParseMatrixRequest(t *testing.T) {
 		{"wrong type", `{"axes":{"width":["wide"]}}`, 0, "", "wrong type"},
 		{"bad theme", `{"axes":{"theme":["neon"]}}`, 0, "", "theme values"},
 		{"bad value", `{"axes":{"locale":["en_US"]}}`, 0, "", "locale"},
-		{"bad check", `{"checks":["a11y"]}`, 0, "", "checks are"},
+		{"bad check", `{"checks":["bogus"]}`, 0, "", "checks are"},
 		{"bad timeout", `{"timeoutMs":500000}`, 0, "", "timeoutMs"},
 		{"too many cells", `{"axes":{"width":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],"locale":["a","b","c","d","e","f","g","h","i","j","k","l","m","n"]}}`, 0, "", "more than"},
 	} {

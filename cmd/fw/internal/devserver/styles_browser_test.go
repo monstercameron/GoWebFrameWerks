@@ -22,10 +22,16 @@ const stylesHTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>styles fixture</title><style data-fw-css nonce="stylesfixture"></style></head>
 <body><div id="app"></div><script src="/_fw/dev/client.js"></script><script src="/wasm_exec.js"></script><script src="/boot.js"></script></body></html>`
 
-// startStylesApp builds testdata/styles_app with -tags fwdev in a project of its
+// startStylesApp serves testdata/styles_app, the page the cascade tests inspect.
+func startStylesApp(t *testing.T) (*startedServer, map[string]string) {
+	t.Helper()
+	return startFwdevFixture(t, "styles_app")
+}
+
+// startFwdevFixture builds testdata/<name> with -tags fwdev in a project of its
 // own, serves it behind a dev server and returns the server and the source lines
 // by their marks.
-func startStylesApp(t *testing.T) (*startedServer, map[string]string) {
+func startFwdevFixture(t *testing.T, name string) (*startedServer, map[string]string) {
 	t.Helper()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
@@ -36,7 +42,7 @@ func startStylesApp(t *testing.T) (*startedServer, map[string]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := os.ReadFile(filepath.Join("testdata", "styles_app", "main.go"))
+	src, err := os.ReadFile(filepath.Join("testdata", name, "main.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

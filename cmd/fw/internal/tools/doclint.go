@@ -20,7 +20,8 @@ var KnownCLICommands = map[string]bool{
 	"export": true, "test": true, "vet": true, "size": true, "buildreport": true,
 	"reprobuild": true, "doctor": true, "import": true, "doclint": true, "check": true,
 	"symbolicate": true, "fix": true, "workbench": true, "soak": true,
-	"add": true, "deploy": true, "audit": true, "extract-i18n": true, "update": true, "gen-routes": true, "version": true, "browser": true, "debug": true,
+	"add": true, "deploy": true, "audit": true, "extract-i18n": true, "update": true, "gen-routes": true, "generate": true, "version": true, "browser": true, "debug": true,
+	"replay": true, "help": true,
 }
 
 // KnownCLIFlags lists valid POSIX --long flags accepted by `fw`.
@@ -30,7 +31,7 @@ var KnownCLIFlags = map[string]bool{
 	"--json": true, "--watch": true, "--lane": true, "--profile": true,
 	"--out": true, "--target": true, "--fix": true, "--docker": true,
 	"--dry-run": true, "--fast-no-dwarf": true, "--config": true,
-	"--precompressed-edge": true, "--allow-csr-fallback": true, "--api-origin": true, "--base": true,
+	"--precompressed-edge": true, "--allow-csr-fallback": true, "--ssr": true, "--api-origin": true, "--base": true,
 	"--wasm": true, "--sym": true, "--stack": true, "--force": true, "--help": true, "--version": true,
 	"--simd": true, "--dual-simd": true, "--experimental": true, "--browser": true, "--results": true, "--baseline": true, "--max-regression": true,
 	"--pkg": true, "--max-mutants": true, "--min-score": true, "--ledger": true, "--packages": true,

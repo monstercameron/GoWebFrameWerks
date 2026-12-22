@@ -10,7 +10,7 @@ Be honest about Go-on-Wasm's trade-off up front:
 
 | Workload | First Cold Load (Uncached) | 30-Minute Interactive Session | Recommendation |
 | --- | --- | --- | --- |
-| **Marketing landing pages, blogs, content storefronts** | ~1.1 MiB gzipped Wasm download + compile (slower than small JS islands on cold mobile networks) | Minimal interaction | **Use static HTML / lightweight JS instead.** Do not ship a Go Wasm runtime for a brochure page. |
+| **Marketing landing pages, blogs, content storefronts** | ~1.2 MiB gzipped Wasm download + compile (slower than small JS islands on cold mobile networks) | Minimal interaction | **Use static HTML / lightweight JS instead.** Do not ship a Go Wasm runtime for a brochure page. |
 | **Admin consoles, internal tools, dashboards, editors, offline field apps** | Paid once (then `immutable` cached + instant streaming SSR shell) | **Flat 31–72 ms row interactions from 1,000 to 100,000 rows**, 22 rendered DOM rows via `virtual.List`, up to 4M records in memory, zero third-party state/sync libraries, strict CSP & single-language Go types from DB to DOM | **GoWebFrameWerks' core sweet spot.** |
 
 ---
@@ -147,7 +147,7 @@ func RestoreInScaleBinary(ctx context.Context) map[string]string {
 
 ## Rule 4: Eliminate Bulk Mount Stalls (`virtual.List` & `router.KeepAlive`)
 
-As documented honestly in [08 — Examples & Benchmarks](08-examples-and-benchmarks.md), once mounted, GoWebFrameWerks incremental updates average **`1.88x` faster than fair `React.memo` React 19.2.4** (and up to **`12.31x`** on keyed swaps), while mounting 1,000+ unvirtualized keyed rows in one shot incurs per-row reactive owner and binding allocation overhead (`krause-create-1k`).
+As documented honestly in [08 — Examples & Benchmarks](08-examples-and-benchmarks.md), once mounted, GoWebFrameWerks incremental updates average **`3.24x` faster than fair `React.memo` React 19.2.4** (and up to **`14.09x`** on keyed swaps; the previous release's CI run `50762304392`, whose regression gate failed on `krause-swap-rows`), while mounting 1,000+ unvirtualized keyed rows in one shot incurs per-row reactive owner and binding allocation overhead (`krause-create-1k`).
 
 Apply three rules so users never hit bulk-mount latency:
 
@@ -168,9 +168,9 @@ CI measures raw production sizes (`GOOS=js GOARCH=wasm GOEXPERIMENT=nojsonv2 -ta
 
 | Target | Purpose | Typical Transferred Size (`.gz` / `.br`) |
 | --- | --- | --- |
-| `examples/01-counter/client` | Minimal core (`rx`, `h`, `css`, `router`, `app`) | `~1.1 MiB` gzip (smaller with `wasm-opt` + Brotli q11) |
-| `scale-demo` | Standalone 100k-row workbench (`parallel`, `virtual`, `web/*`) | `~1.5–1.8 MiB` gzip |
-| `site` | Full multi-demo showcase (all interactive demos + docs UI) | `~3 MiB` gzip |
+| `examples/01-counter/client` | Minimal core (`rx`, `h`, `css`, `router`, `app`) | `~1.2 MiB` gzip (4.39 MiB raw; smaller with `wasm-opt` + Brotli q11) |
+| `scale-demo` | Standalone 100k-row workbench (`parallel`, `virtual`, `web/*`) | `~1.6 MiB` gzip (6.14 MiB raw) |
+| `site` | Full multi-demo showcase (all interactive demos + docs UI) | `~3.8 MiB` gzip (16.61 MiB raw) |
 
 Run the exact CI size and per-package symbol attribution report locally:
 
@@ -331,6 +331,89 @@ func MemoryBanner(ctx context.Context) h.Node {
 
 For one-shot telemetry snapshots (for example before launching a large client-side export), call `app.SampleMemoryPressure(app.MemoryPressureOptions{})`. During development (`-tags fwdev`), pair this with `devtools.MonitorHeapBudget` to log heap high-water doublings in the console.
 
+## Rule 9: When the Wasm Download Starts (`app.WithClientLoad`)
+
+On an SSR page the server document is readable before any Wasm runs, so the
+Wasm download is a choice between two costs: interactivity sooner, or first paint
+and LCP sooner. `app.WithClientLoad` picks the start point:
+
+| Mode | Preload in `<head>` | When the download starts | Use it when |
+|---|---|---|---|
+| `app.LoadEager` (default) | yes, `fetchpriority="low"` | with the document; the loader's fetch is low priority too | controls need Wasm soon and interaction must not wait for a schedule |
+| `app.LoadAfterPaint` | no | after the load event and two animation frames | the SSR page is fully usable without JavaScript and you want fonts and images first |
+| `app.LoadIdle` | no | when the browser is idle after load, or after 2 s at most | the same as after-paint, and you can accept a later start for Wasm-only controls |
+
+The deferred modes start early anyway: a pointer, key or touch before the start
+point starts the download at once, so a visitor who acts first never waits for the
+schedule. A deferred mode sends no preload, so the loader's single fetch is the only
+Wasm request.
+
+**The trade-off.** A Wasm bundle of several megabytes competes with the fonts and
+hero image for bandwidth on a slow connection. Starting it early can make the
+largest text or image paint later: the reporter of issue #168 measured a Lighthouse
+mobile LCP of 9.9 s and a Performance score of 72 with an eager, high-priority
+preload, and an LCP of 0.9 s with the same build under DevTools throttling. The
+default now lowers the preload's priority under SSR, so the browser serves the page's
+own resources first when they compete. Deferred modes remove the competition
+entirely, at the cost of a later start for anything that needs Wasm and has
+received no input yet. Pick the mode by what your page does before the first click:
+
+- A page of links, text and forms that post without Wasm: `LoadAfterPaint` or `LoadIdle`.
+- A page with menus, toggles or popovers that must work at once: keep `LoadEager`.
+- A CSR-only page: `WithClientLoad` does not apply, because there is no server document to show first.
+
+Measure both settings on your own page under the throttling you care about. Lighthouse
+simulation and DevTools throttling can rank them differently, and the real device is the
+authority.
+
+**Boot state.** Whichever mode you pick, the loader sets `data-fw-boot` on `<html>` to
+`loading`, then `ready` once the app reports `fw:ready`, or `error` when the download or
+the program fails. It dispatches `fw:boot-progress` with `{loaded, total}`, where `total`
+is the decoded Wasm size, and `fw:boot-error` with `{code, error}`. `app.WithBootIndicator()`
+draws a progress bar from these signals. It appears only after 300 ms of loading, so a
+cached load never flashes it. Under `prefers-reduced-motion` the bar does not animate. Style the bar with the `--fw-boot-fill` and `--fw-boot-track` custom properties.
+
+**Early hints.** `app.WithEarlyHints(hints...)` sends the bundle's preloads, and any
+`app.PreloadHint` you pass, before the document is ready. A GET document with a 200
+status gets `Link: <...>; rel=preload` headers. On HTTP/2 and HTTP/3 it also gets a
+`103 Early Hints` response first, so a CDN or the browser can start fetching while the
+server renders. HTTP/1.1 gets the Link headers on the final response only, because
+1xx responses are not safe through every proxy. The hints follow the load mode: a
+deferred `WithClientLoad` mode never hints the Wasm module, the same as it never
+preloads it. Redirects, errors, HEAD requests and static assets get no hints. Hints are
+off unless you pass the option, and a `PreloadHint` with a path that could break out of
+the Link header is ignored.
+
+**Compression.** `Handler` gzip-compresses text responses by default: server-rendered
+documents (buffered and streamed, each Suspense chunk flushed), text public files, and
+other text responses outside `/_fw/`. A client must send `Accept-Encoding` with gzip at a
+q-value above zero. Files with a `.br`, `.zst` or `.gz` sibling are sent as that sibling
+when the client accepts it. `app.WithCompression(level)` sets the gzip level, and
+`app.WithoutCompression()` turns compression and sibling negotiation off, for apps behind a
+CDN that already compresses. Responses that set a cookie are never compressed, which is the
+BREACH guard. A page that reflects request input next to a secret held in the body should be
+served with `WithoutCompression`. HEAD, Range, 204, 205, 206 and 304 responses are sent
+as identity.
+
+## Registries and `init` (dead-code elimination)
+
+A package that fills a registry in `init` (glyph sets, widget catalogs, chart
+kinds) links every entry into the Wasm binary, even when an app uses one of
+them. Prefer exported variables or explicit constructors that the app calls:
+
+```go
+type Glyph struct{ Name, Path string }
+
+// Linked only when the app refers to it.
+var Arrow = Glyph{Name: "arrow", Path: "M4 12h16m-6-6 6 6-6 6"}
+
+// Instead of: func init() { registry["arrow"] = ... }
+```
+
+`fw size` reports the package that owns the code, so a large `init` shows up
+as one package row. Check it before and after a change to the registry shape.
+
 ---
 
 **Previous:** [&larr; 12 — Security Threat Model](12-security-threat-model.md) &middot; **Next:** [14 — Chrome DevTools, Replay &amp; Debugging Guide &rarr;](14-devtools-and-debugging.md) &middot; **Up:** [Documentation Index](README.md)
+

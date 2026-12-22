@@ -558,14 +558,14 @@ func TestRunBenchGate(t *testing.T) {
 			t.Fatalf("expected SPREAD WARN 24.0%% status in output, got:\n%s", out.String())
 		}
 
-		// Regression of +20% (2.0 -> 2.40) must FAIL even when spread is 60% —
-		// regressions cannot hide behind wide noise margins.
+		// A +20% regression (2.0 -> 2.40) larger than the measured spread (2.35..2.45,
+		// a 0.10 range around 2.40) must FAIL.
 		v20 := 2.40
 		c.FwVsVanillaRatio = &v20
-		c.Spread.RelSpreadPct = 60.0
+		c.Spread = &benchSpread{Runs: 5, Min: 2.35, Median: 2.40, Max: 2.45, RelSpreadPct: 4.2}
 		currDoc.Comparison["krause-create-1k"] = c
-		currRaw20, _ := json.Marshal(currDoc)
-		writeTestFile(t, currPath, string(currRaw20))
+		currRawFail, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRawFail))
 
 		out.Reset()
 		err := runBenchGateTo([]string{
@@ -574,13 +574,29 @@ func TestRunBenchGate(t *testing.T) {
 			"--max-regression=0.10",
 		}, &out)
 		if err == nil {
-			t.Fatalf("expected FAIL for +20%% regression despite 60%% spread, got nil\n%s", out.String())
+			t.Fatalf("expected FAIL for +20%% regression larger than its spread, got nil\n%s", out.String())
 		}
 		if !strings.Contains(err.Error(), "krause-create-1k") {
 			t.Fatalf("expected krause-create-1k in error, got: %v", err)
 		}
-		if !strings.Contains(out.String(), "SPREAD WARN 60.0%") {
-			t.Fatalf("expected SPREAD WARN 60.0%% in failure output, got:\n%s", out.String())
+
+		// A 50% spread in the current runs excuses nothing: only the baseline's
+		// runs say how much this scenario moves by itself.
+		c.Spread = &benchSpread{Runs: 5, Min: 1.8, Median: 2.40, Max: 3.0, IQR: 0.8, RelSpreadPct: 50.0}
+		currDoc.Comparison["krause-create-1k"] = c
+		currRawNoisy, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRawNoisy))
+
+		out.Reset()
+		if err := runBenchGateTo([]string{
+			"--baseline=" + basePath,
+			"--current=" + currPath,
+			"--max-regression=0.10",
+		}, &out); err == nil {
+			t.Fatalf("expected FAIL for +20%% regression with a noisy current run, got nil\n%s", out.String())
+		}
+		if !strings.Contains(out.String(), "FAIL (+20.0%, SPREAD WARN 50.0%)") {
+			t.Fatalf("expected FAIL with spread warning for krause-create-1k, got:\n%s", out.String())
 		}
 	})
 }

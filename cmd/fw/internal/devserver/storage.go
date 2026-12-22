@@ -173,6 +173,7 @@ func redactValue(key, value string) string {
 
 // Storage implements mcpserver.AgentStateHub.
 func (h *AgentHub) Storage(ctx context.Context, sessionID string, req mcpserver.StorageRequest) (mcpserver.StorageResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return mcpserver.StorageResult{}, err
@@ -225,25 +226,16 @@ func redactStorage(res *mcpserver.StorageResult) {
 // Only the protocol sees HttpOnly cookies.
 func cookieStorage(ctx context.Context, page *cdp.Session, req mcpserver.StorageRequest) (mcpserver.StorageResult, error) {
 	var res mcpserver.StorageResult
-	var out struct {
-		Cookies []struct {
-			Name     string `json:"name"`
-			Value    string `json:"value"`
-			Domain   string `json:"domain"`
-			Path     string `json:"path"`
-			HTTPOnly bool   `json:"httpOnly"`
-			Secure   bool   `json:"secure"`
-		} `json:"cookies"`
-	}
-	if err := page.Call(ctx, "Network.getCookies", nil, &out); err != nil {
+	cookies, err := page.NetworkGetCookies(ctx)
+	if err != nil {
 		return res, err
 	}
-	for _, c := range out.Cookies {
+	for _, c := range cookies {
 		if req.Key != "" && c.Name != req.Key {
 			continue
 		}
 		if req.Op == "clear" {
-			err := page.Call(ctx, "Network.deleteCookies", map[string]any{"name": c.Name, "domain": c.Domain, "path": c.Path}, nil)
+			err := page.NetworkDeleteCookie(ctx, c.Name, c.Domain, c.Path)
 			if err != nil {
 				return res, err
 			}

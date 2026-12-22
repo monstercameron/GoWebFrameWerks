@@ -94,6 +94,9 @@ type MatrixRequest struct {
 	URL       string       `json:"url,omitempty"`
 	Axes      []MatrixAxis `json:"axes"`
 	Checks    []string     `json:"checks"`
+	// Components names fw_component components; each cell keeps a cropped
+	// screenshot of every one that the page has.
+	Components []string `json:"components,omitempty"`
 	// Reload reloads the page in every cell, so it starts in that environment
 	// with no state from the cell before.
 	Reload    bool `json:"reload"`
@@ -123,9 +126,11 @@ type MatrixCell struct {
 	Status     string                     `json:"status"`
 	Findings   []MatrixFinding            `json:"findings,omitempty"`
 	Screenshot string                     `json:"screenshot,omitempty"`
-	Page       *PageEnvironment           `json:"page,omitempty"`
-	Error      string                     `json:"error,omitempty"`
-	DurationMs int64                      `json:"durationMs"`
+	// Components maps each requested component to its cropped PNG under Dir.
+	Components map[string]string `json:"components,omitempty"`
+	Page       *PageEnvironment  `json:"page,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	DurationMs int64             `json:"durationMs"`
 }
 
 // MatrixResult is the fw_matrix output.
@@ -157,7 +162,7 @@ const (
 )
 
 // MatrixChecks are the checks fw_matrix can run in a cell.
-var MatrixChecks = []string{"screenshot", "overflow", "console", "text", "layoutShift"}
+var MatrixChecks = []string{"screenshot", "overflow", "console", "text", "layoutShift", "a11y"}
 
 var defaultMatrixChecks = []string{"screenshot", "overflow", "console"}
 
@@ -425,6 +430,15 @@ func ParseMatrixRequest(args map[string]any) (MatrixRequest, error) {
 			req.Checks = append(req.Checks, name)
 		}
 	}
+	if list, ok := args["components"].([]any); ok {
+		for _, v := range list {
+			name, _ := v.(string)
+			if name == "" {
+				return req, invalidEmulation("components must be non-empty component names")
+			}
+			req.Components = append(req.Components, name)
+		}
+	}
 	if _, err := req.Cells(); err != nil {
 		return req, err
 	}
@@ -495,7 +509,9 @@ func (s *Server) registerEmulationTools() {
 		Name: "fw_matrix",
 		Description: "Run checks and screenshots across a grid of environments in a managed browser, and return findings per cell. Give sessionId (restored afterwards), or url or neither to use a fresh browser that is closed afterwards. " +
 			"The default axes are light, dark and contrast themes, en-US and ar-EG, widths 375, 768, 1280 and 1920, and reduced motion off and on (48 cells). " +
-			"Checks: screenshot (written under .fw/matrix, not returned), overflow (horizontal page scroll and the elements that cause it), console (errors, warnings, CSP violations), text (clipped text), layoutShift (needs reload). " +
+			"Checks: screenshot (the page, written under .fw/matrix, not returned), overflow (horizontal page scroll and the elements that cause it), console (errors, warnings, CSP violations), " +
+			"text (clipped text and i18n keys with no message in the cell's locale), layoutShift (the layout shift while the page loads; needs reload), a11y (the fw_a11y_audit findings of the page). " +
+			"components names fw_component components: each cell keeps a cropped screenshot of every one the page has, and reports one the page lacks. " +
 			"Each cell reloads the page unless reload is false, so no state leaks between cells. Cells the time budget does not reach are reported as skipped",
 		InputSchema: objSchema(map[string]any{
 			"leaseId":   strProp("Active write leaseId"),
@@ -505,10 +521,11 @@ func (s *Server) registerEmulationTools() {
 				"type":        "object",
 				"description": "Value lists per axis: theme (light, dark, contrast, forced), colorScheme, contrast, forcedColors, reducedMotion, locale, timezone, width, network, cpuThrottle, visionDeficiency. Only the axes given vary",
 			},
-			"checks":    map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": MatrixChecks}, "description": "Default screenshot, overflow, console"},
-			"reload":    boolProp("Reload the page in every cell (default true)"),
-			"fullPage":  boolProp("Screenshot the whole scrollable page"),
-			"timeoutMs": intProp("Time budget for the whole run (default 90000, maximum 100000)"),
+			"checks":     map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": MatrixChecks}, "description": "Default screenshot, overflow, console. Any of screenshot, overflow, console, text, layoutShift, a11y"},
+			"components": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Component names (fw_component) to crop in every cell"},
+			"reload":     boolProp("Reload the page in every cell (default true)"),
+			"fullPage":   boolProp("Screenshot the whole scrollable page"),
+			"timeoutMs":  intProp("Time budget for the whole run (default 90000, maximum 100000)"),
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
 			if s.opts.Runtime == nil {

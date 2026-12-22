@@ -671,7 +671,7 @@ func TestSSRWasmPreloadHint(t *testing.T) {
 			t.Fatalf("missing </head> in HTML: %s", res.HTML)
 		}
 		headHTML := res.HTML[:headEnd]
-		want := `<link rel="preload" as="fetch" href="/_fw/assets/app.abc123.wasm" crossorigin="anonymous">`
+		want := `<link rel="preload" as="fetch" href="/_fw/assets/app.abc123.wasm" crossorigin="anonymous" fetchpriority="low">`
 		if !strings.Contains(headHTML, want) {
 			t.Fatalf("expected preload hint %s in <head>, got: %s", want, headHTML)
 		}
@@ -697,7 +697,7 @@ func TestSSRWasmPreloadHint(t *testing.T) {
 		headHTML := res.HTML[:strings.Index(res.HTML, "</head>")]
 		// The preload carries no integrity (Chrome ignores it on as="fetch");
 		// the escaped digest travels in the fw-wasm-sri meta tag instead.
-		want := `<link rel="preload" as="fetch" href="/_fw/assets/app.abc123.wasm" crossorigin="anonymous">`
+		want := `<link rel="preload" as="fetch" href="/_fw/assets/app.abc123.wasm" crossorigin="anonymous" fetchpriority="low">`
 		if !strings.Contains(headHTML, want) {
 			t.Fatalf("expected preload hint %s in <head>, got: %s", want, headHTML)
 		}
@@ -719,7 +719,7 @@ func TestSSRWasmPreloadHint(t *testing.T) {
 			},
 		)
 		headHTML := htmlOut[:strings.Index(htmlOut, "</head>")]
-		want := `<link rel="preload" as="fetch" href="/_fw/assets/app.abc123.wasm" crossorigin="anonymous">`
+		want := `<link rel="preload" as="fetch" href="/_fw/assets/app.abc123.wasm" crossorigin="anonymous" fetchpriority="low">`
 		if !strings.Contains(headHTML, want) {
 			t.Fatalf("expected CSR preload hint %s in <head>, got: %s", want, headHTML)
 		}

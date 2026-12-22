@@ -195,13 +195,27 @@ func TestLoaderJSAndDockerfile(t *testing.T) {
 }
 
 func TestLoaderJSExitRecoveryBehavior(t *testing.T) {
+	runLoaderExitRecovery(t, LoaderJS())
+}
+
+// TestLoaderJSMinifiedExitRecoveryBehavior runs the same scenarios against the
+// minified loader that release builds ship.
+func TestLoaderJSMinifiedExitRecoveryBehavior(t *testing.T) {
+	src, err := minifyScript("loader.js", []byte(LoaderJS()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runLoaderExitRecovery(t, string(src))
+}
+
+func runLoaderExitRecovery(t *testing.T, loaderSrc string) {
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not available for LoaderJS execution test")
 	}
 	dir := t.TempDir()
 	loaderPath := filepath.Join(dir, "loader.js")
-	if err := os.WriteFile(loaderPath, []byte(LoaderJS()), 0o644); err != nil {
+	if err := os.WriteFile(loaderPath, []byte(loaderSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	harness := `
@@ -281,7 +295,7 @@ function runScenario(mode) {
     WebAssembly: {
       instantiateStreaming: async () => ({ module: {}, instance: {} })
     },
-    fetch: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }),
+    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) }),
     Go: class Go {
       constructor() { this.importObject = {}; }
       exit() {}
@@ -912,7 +926,7 @@ async function runCase(opts) {
     },
     fetch: async (url, init) => {
       fetches.push({ url, integrity: (init && init.integrity) || "" });
-      return { arrayBuffer: async () => new ArrayBuffer(0) };
+      return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
     },
     Go: class Go {
       constructor() { this.importObject = {}; }

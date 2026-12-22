@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GoWebFrameWerks</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header class="bar">
+  <span id="status" role="status">Connecting...</span>
+  <label class="editor">Editor link
+    <input id="editor" type="text" spellcheck="false" autocomplete="off" aria-describedby="editor-help">
+  </label>
+  <span id="editor-help" class="muted">Template with {file} and {line}. Allowed schemes: vscode, vscode-insiders, cursor, zed.</span>
+  <button id="pause" type="button" aria-pressed="false">Pause</button>
+</header>
+<nav class="tabs" role="tablist">
+  <button type="button" role="tab" data-tab="components" aria-selected="true">Components</button>
+  <button type="button" role="tab" data-tab="signals" aria-selected="false">Signals</button>
+  <button type="button" role="tab" data-tab="causality" aria-selected="false">Causality</button>
+  <button type="button" role="tab" data-tab="breaks" aria-selected="false">Breaks</button>
+  <button type="button" role="tab" data-tab="probes" aria-selected="false">Probes</button>
+</nav>
+<main>
+  <section id="components" class="tab" role="tabpanel">
+    <div class="split">
+      <div class="list">
+        <input id="filter" type="search" placeholder="Filter by name, key, file or route" aria-label="Filter components">
+        <ul id="tree" class="tree" aria-label="Components"></ul>
+      </div>
+      <div id="detail" class="detail" aria-live="polite"><p class="muted">Select a component.</p></div>
+    </div>
+  </section>
+  <section id="signals" class="tab" role="tabpanel" hidden>
+    <table class="signal-table">
+      <thead><tr><th scope="col">Key</th><th scope="col">Type</th><th scope="col">Value</th><th scope="col">Edit (JSON)</th></tr></thead>
+      <tbody id="signal-rows"></tbody>
+    </table>
+    <p id="signal-note" class="muted"></p>
+  </section>
+  <section id="causality" class="tab" role="tabpanel" hidden>
+    <label class="inline"><input id="perf" type="checkbox"> Mirror events to Performance tracks (perfTracks)</label>
+    <ol id="causal" class="timeline" aria-label="Causal events, oldest first"></ol>
+  </section>
+  <section id="breaks" class="tab" role="tabpanel" hidden>
+    <h2>Break points</h2>
+    <ul id="break-points" class="rows"></ul>
+    <h2>Snapshots</h2>
+    <ul id="break-snaps" class="rows"></ul>
+  </section>
+  <section id="probes" class="tab" role="tabpanel" hidden>
+    <div class="inline">
+      <input id="probe-pattern" type="text" placeholder="cart.*" aria-label="Probe pattern" spellcheck="false">
+      <button id="probe-enable" type="button">Enable</button>
+      <button id="probe-disable" type="button">Disable</button>
+      <button id="probe-read" type="button">Read records</button>
+    </div>
+    <p>Enabled: <span id="probe-patterns" class="muted">none</span></p>
+    <ul id="probe-records" class="rows"></ul>
+  </section>
+</main>
+<script type="module" src="panel.js"></script>
+</body>
+</html>

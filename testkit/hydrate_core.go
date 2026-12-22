@@ -119,7 +119,7 @@ func isDynamicElement(el *view.ElementNode) bool {
 		case view.DynamicAttr, view.DynamicBoolAttr,
 			view.BindValueItem, view.BindCheckedItem, view.BindSelectItem,
 			view.BindFilesItem, view.EventHandler, view.RefBinding,
-			view.MountHook, view.DynamicStyleItem, view.DynamicCSSVarItem:
+			view.MountHook, view.UnmountHook, view.DynamicStyleItem, view.DynamicCSSVarItem:
 			return true
 		case view.Node:
 			if isRaw && containsBindTextOrInt(it) {
@@ -258,7 +258,7 @@ func (hy *hydrator) advanceSkippedScopesRaw(node view.Node, inRawText bool) {
 			case view.DynamicAttr, view.DynamicBoolAttr,
 				view.BindValueItem, view.BindCheckedItem, view.BindSelectItem,
 				view.BindFilesItem, view.EventHandler, view.RefBinding,
-				view.MountHook, view.DynamicStyleItem, view.DynamicCSSVarItem:
+				view.MountHook, view.UnmountHook, view.DynamicStyleItem, view.DynamicCSSVarItem:
 				isDynamic = true
 			case view.Node:
 				if isRaw && !isDynamic && containsBindOrControl(it) {

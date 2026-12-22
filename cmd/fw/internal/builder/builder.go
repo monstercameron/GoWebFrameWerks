@@ -64,6 +64,7 @@ type BuildResult struct {
 	SIMDBrotliBytes   int64             `json:"simdBrotliBytes,omitempty"`
 	SIMDGzipBytes     int64             `json:"simdGzipBytes,omitempty"`
 	Warnings          []string          `json:"warnings,omitempty"`
+	Notes             []string          `json:"notes,omitempty"`
 	Diagnostics       []diag.Diagnostic `json:"diagnostics,omitempty"`
 }
 
@@ -78,7 +79,17 @@ type ReleaseOptions struct {
 	BinaryOut    string
 }
 
+// largeWasmWarningBytes is the release warning limit when fw.json sets no
+// budgets.maxWasmRawBytes. With a budget, the warning uses the budget, so
+// `fw release` and `fw size` never disagree about the same binary.
 const largeWasmWarningBytes int64 = 6 << 20 // 6 MiB
+
+func wasmWarnLimit(budget int64) int64 {
+	if budget > 0 {
+		return budget
+	}
+	return largeWasmWarningBytes
+}
 
 // ReleaseResult summarizes a production release build.
 type ReleaseResult struct {
@@ -154,21 +165,23 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 
 	// Optional 2-pass wasm-opt -Oz pipeline.
 	simdEnabled := primaryOpts.SIMD || primaryOpts.Config.Build.SIMD
-	finalWasmBytes, symJSONBytes, optWarns, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, simdEnabled, rawWasmPath, outDir)
-	res.Warnings = append(res.Warnings, optWarns...)
+	opt, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, simdEnabled, rawWasmPath, outDir)
+	res.Warnings = append(res.Warnings, opt.Warnings...)
+	res.Notes = append(res.Notes, opt.Notes...)
 	if err != nil {
 		return res, err
 	}
+	finalWasmBytes, symJSONBytes := opt.Bytes, opt.Sym
 
 	sum := sha256.Sum256(finalWasmBytes)
 	buildHash := hex.EncodeToString(sum[:])[:12]
 	res.BuildHash = buildHash
 	res.RawBytes = int64(len(finalWasmBytes))
 
-	if opts.Profile == ProfileRelease && res.RawBytes > largeWasmWarningBytes {
+	if limit := wasmWarnLimit(opts.Config.Budgets.MaxWasmRawBytes); opts.Profile == ProfileRelease && res.RawBytes > limit {
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
-			"production Wasm binary is %.2f MiB raw (> 6 MiB); consider splitting secondary routes with router.LazyBinary + router.PrefetchBinary and enabling --dual-simd",
-			float64(res.RawBytes)/(1024*1024),
+			"production Wasm binary is %.2f MiB raw (> %.2f MiB, the budgets.maxWasmRawBytes that fw size enforces); consider splitting secondary routes with router.LazyBinary + router.PrefetchBinary and enabling --dual-simd",
+			float64(res.RawBytes)/(1024*1024), float64(limit)/(1024*1024),
 		))
 	}
 
@@ -206,13 +219,14 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 			return res, err
 		}
 
-		finalSIMDBytes, _, simdOptWarns, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, true, rawSIMDPath, outDir)
-		res.Warnings = append(res.Warnings, simdOptWarns...)
+		simdOpt, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, true, rawSIMDPath, outDir)
+		res.Warnings = append(res.Warnings, simdOpt.Warnings...)
+		res.Notes = append(res.Notes, simdOpt.Notes...)
 		if err != nil {
 			return res, err
 		}
 
-		simdWasmBytes = finalSIMDBytes
+		simdWasmBytes = simdOpt.Bytes
 		simdName = fmt.Sprintf("app.%s.simd.wasm", buildHash)
 		simdPath := filepath.Join(outDir, simdName)
 		if err := os.WriteFile(simdPath, simdWasmBytes, 0o644); err != nil {
@@ -229,6 +243,13 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	if err != nil {
 		return res, err
 	}
+	// Dev builds keep both scripts readable; every other profile ships them
+	// minified, and the SRI digests below cover the minified bytes.
+	if opts.Profile != ProfileDev {
+		if wasmExecBytes, err = minifyScript("wasm_exec.js", wasmExecBytes); err != nil {
+			return res, err
+		}
+	}
 	weSum := sha256.Sum256(wasmExecBytes)
 	wasmExecName := fmt.Sprintf("wasm_exec.%s.js", hex.EncodeToString(weSum[:])[:12])
 	if err := os.WriteFile(filepath.Join(outDir, wasmExecName), wasmExecBytes, 0o644); err != nil {
@@ -238,6 +259,11 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 
 	// Generate static strict-CSP loader.<hash>.js.
 	loaderBytes := []byte(LoaderJS())
+	if opts.Profile != ProfileDev {
+		if loaderBytes, err = minifyScript("loader.js", loaderBytes); err != nil {
+			return res, err
+		}
+	}
 	ldSum := sha256.Sum256(loaderBytes)
 	loaderName := fmt.Sprintf("loader.%s.js", hex.EncodeToString(ldSum[:])[:12])
 	if err := os.WriteFile(filepath.Join(outDir, loaderName), loaderBytes, 0o644); err != nil {
@@ -268,6 +294,21 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 		}
 	}
 
+	// Picture variants for the images section of fw.json (#194). Nothing runs
+	// when the section is absent.
+	if opts.Config.Images != nil {
+		imgRes, err := runImagesBuild(ctx, opts)
+		res.Warnings = append(res.Warnings, imgRes.Warnings...)
+		if err != nil {
+			var ie *ImageBuildError
+			if errors.As(err, &ie) {
+				res.Diagnostics = append(res.Diagnostics, ie.diagnostic())
+			}
+			return res, err
+		}
+		res.Notes = append(res.Notes, fmt.Sprintf("images: %d pictures, %d variants (%d from cache) in %s", imgRes.Pictures, imgRes.Variants, imgRes.CacheHits, ImagesManifestFile))
+	}
+
 	// Emit fw-manifest.json with SHA-384 SRI hashes.
 	sriMap := map[string]string{
 		wasmName:     sriSHA384(finalWasmBytes),
@@ -281,6 +322,7 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	manifest := config.Manifest{
 		SchemaVersion: config.SchemaVersionV1,
 		BuildHash:     buildHash,
+		Profile:       string(opts.Profile),
 		Features:      opts.Config.Features,
 		Security:      opts.Config.Security,
 		Assets: config.ManifestAssets{
@@ -292,6 +334,12 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 			SymMap:            res.SymMap,
 		},
 		SRI: sriMap,
+		Sizes: map[string]int64{
+			wasmName: int64(len(finalWasmBytes)),
+		},
+	}
+	if simdName != "" {
+		manifest.Sizes[simdName] = int64(len(simdWasmBytes))
 	}
 	if err := config.EmitManifest(outDir, manifest); err != nil {
 		return res, err
@@ -559,18 +607,25 @@ func ValidateTinyGoSchedulerNone(ctx context.Context, projectDir, clientPkg stri
 	return nil
 }
 
-func runWasmOptPipeline(ctx context.Context, mode string, simdEnabled bool, rawWasmPath, outDir string) ([]byte, []byte, []string, error) {
+// runWasmOptPipeline returns the Wasm to ship for rawWasmPath. With wasm-opt it
+// runs the -Oz pipeline and keeps the output only when it compresses smaller
+// than the raw module (see chooseWasm). Without wasm-opt, or with mode "off",
+// it ships the raw module.
+func runWasmOptPipeline(ctx context.Context, mode string, simdEnabled bool, rawWasmPath, outDir string) (wasmOptResult, error) {
 	if mode == "off" {
 		b, err := os.ReadFile(rawWasmPath)
-		return b, nil, nil, err
+		return wasmOptResult{Bytes: b}, err
 	}
 	wasmOptBin, err := exec.LookPath("wasm-opt")
 	if err != nil {
 		if mode == "on" {
-			return nil, nil, nil, errors.New("build.wasmOpt=\"on\" but wasm-opt was not found in PATH")
+			return wasmOptResult{}, errors.New("build.wasmOpt=\"on\" but wasm-opt was not found in PATH")
 		}
 		b, readErr := os.ReadFile(rawWasmPath)
-		return b, nil, []string{"wasm-opt not found in PATH; skipping Binaryen -Oz pass"}, readErr
+		return wasmOptResult{
+			Bytes:    b,
+			Warnings: []string{"wasm-opt not found in PATH; the Wasm is shipped without the optional Binaryen -Oz pass. The pass can shrink the raw module, but it does not always shrink the brotli download, so nothing is lost by skipping it"},
+		}, readErr
 	}
 
 	optDebugPath := filepath.Join(outDir, "app.opt.debug.wasm")
@@ -589,26 +644,30 @@ func runWasmOptPipeline(ctx context.Context, mode string, simdEnabled bool, rawW
 	// Pass 1: Optimize + emit exact post-opt symbolmap.
 	pass1 := exec.CommandContext(ctx, wasmOptBin, pass1Args...)
 	if out, err := pass1.CombinedOutput(); err != nil {
-		return nil, nil, nil, fmt.Errorf("wasm-opt pass 1 failed: %w: %s", err, strings.TrimSpace(string(out)))
+		return wasmOptResult{}, fmt.Errorf("wasm-opt pass 1 failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	if err := diag.BuildSymbolMapJSON(symPath, symJSONPath); err != nil {
-		return nil, nil, nil, err
+		return wasmOptResult{}, err
 	}
 	symJSONBytes, err := os.ReadFile(symJSONPath)
 	if err != nil {
-		return nil, nil, nil, err
+		return wasmOptResult{}, err
 	}
 
 	// Pass 2: Strip debug/producers only (preserves function indices).
 	pass2 := exec.CommandContext(ctx, wasmOptBin, pass2Args...)
 	if out, err := pass2.CombinedOutput(); err != nil {
-		return nil, nil, nil, fmt.Errorf("wasm-opt pass 2 failed: %w: %s", err, strings.TrimSpace(string(out)))
+		return wasmOptResult{}, fmt.Errorf("wasm-opt pass 2 failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	finalBytes, err := os.ReadFile(optFinalPath)
+	optimized, err := os.ReadFile(optFinalPath)
 	if err != nil {
-		return nil, nil, nil, err
+		return wasmOptResult{}, err
 	}
-	return finalBytes, symJSONBytes, nil, nil
+	raw, err := os.ReadFile(rawWasmPath)
+	if err != nil {
+		return wasmOptResult{}, err
+	}
+	return chooseWasm(raw, optimized, symJSONBytes)
 }
 
 func wasmOptArgs(simdEnabled bool, symPath, rawWasmPath, optDebugPath, optFinalPath string) (pass1Args, pass2Args []string) {
@@ -681,7 +740,7 @@ func PrecompressFile(ctx context.Context, path string, algos []string) (Compress
 			stats.GzipBytes = int64(buf.Len())
 		case "br":
 			var buf bytes.Buffer
-			bw := brotli.NewWriterLevel(&buf, brotli.BestCompression)
+			bw := brotli.NewWriterLevel(&buf, brotliLevel)
 			if _, err := bw.Write(raw); err != nil {
 				_ = bw.Close()
 				return stats, warns, err
@@ -1136,6 +1195,8 @@ func LoaderJS() string {
       route: window.location ? (window.location.pathname + (window.location.search || "")) : "",
       recentActions: __fwRecentActions.slice()
     };
+    __fwSetBoot("error");
+    __fwDispatch("fw:boot-error", { code: info.fwCode, error: info.error });
     try {
       const endpoint = meta("fw-telemetry") || window.__FW_TELEMETRY_ENDPOINT__ || "";
       if (endpoint && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
@@ -1204,6 +1265,129 @@ func LoaderJS() string {
     __fwCurrentRun = run;
     return run;
   }
+  // __fwStartWhen runs start according to fw-load, which app.WithClientLoad
+  // sets. eager (or no fw-load) starts at once. after-paint starts after the
+  // load event and two animation frames, and idle starts when the browser is
+  // idle after load. A pointer, key or touch before then starts it at once.
+  // start runs exactly once, whichever trigger fires first.
+  function __fwStartWhen(start) {
+    const mode = meta("fw-load");
+    if (mode !== "after-paint" && mode !== "idle") {
+      start();
+      return;
+    }
+    let started = false;
+    const go = () => {
+      if (started) return;
+      started = true;
+      start();
+    };
+    if (typeof window.addEventListener === "function") {
+      ["pointerdown", "keydown", "touchstart"].forEach((t) => {
+        window.addEventListener(t, go, { capture: true, passive: true, once: true });
+      });
+    }
+    const afterLoad = () => {
+      if (mode === "idle" && typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(go, { timeout: 2000 });
+      } else if (mode === "idle") {
+        setTimeout(go, 200);
+      } else if (typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(go));
+      } else {
+        setTimeout(go, 0);
+      }
+    };
+    if (document.readyState === "complete") afterLoad();
+    else if (typeof window.addEventListener === "function") window.addEventListener("load", afterLoad, { once: true });
+  }
+  // Boot state. The loader owns data-fw-boot on <html>: "loading" from its
+  // first run until the app dispatches fw:ready, and "error" when boot or the
+  // program fails. fw:boot-progress {loaded,total} and fw:boot-error {code,error}
+  // are dispatched on window. total is the decoded Wasm size from
+  // fw-wasm-size, or 0 when unknown; loaded never exceeds a known total.
+  const __fwRoot = document.documentElement;
+  function __fwSetBoot(state) {
+    if (__fwRoot && typeof __fwRoot.setAttribute === "function") __fwRoot.setAttribute("data-fw-boot", state);
+  }
+  function __fwDispatch(name, detail) {
+    try {
+      if (typeof CustomEvent === "function" && typeof window.dispatchEvent === "function") {
+        window.dispatchEvent(new CustomEvent(name, { detail: detail }));
+      }
+    } catch (_) {}
+  }
+  function __fwBootProgress(loaded, total) {
+    const t = total > 0 ? total : 0;
+    const l = t > 0 ? Math.min(loaded, t) : loaded;
+    __fwDispatch("fw:boot-progress", { loaded: l, total: t });
+    const track = typeof document.querySelector === "function" ? document.querySelector("[data-fw-boot-indicator] .fw-boot-track") : null;
+    if (!track) return;
+    const bar = track.firstElementChild;
+    if (t > 0) {
+      const pct = Math.round((l / t) * 100);
+      track.removeAttribute("data-fw-indeterminate");
+      track.setAttribute("aria-valuenow", String(pct));
+      if (bar) bar.style.width = pct + "%";
+    } else {
+      track.setAttribute("data-fw-indeterminate", "");
+      track.removeAttribute("aria-valuenow");
+      if (bar) bar.style.width = "";
+    }
+  }
+  // __fwReadAll reads a response body in full, reporting progress per chunk.
+  // The body is decoded, so its length is compared with the decoded total.
+  async function __fwReadAll(resp, total) {
+    if (!resp.body || typeof resp.body.getReader !== "function") {
+      const buf = await resp.arrayBuffer();
+      __fwBootProgress(buf.byteLength, total);
+      return buf;
+    }
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      chunks.push(r.value);
+      loaded += r.value.byteLength;
+      __fwBootProgress(loaded, total);
+    }
+    const out = new Uint8Array(loaded);
+    let off = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      out.set(chunks[i], off);
+      off += chunks[i].byteLength;
+    }
+    return out.buffer;
+  }
+  // __fwProgressResponse re-wraps a fetch response so instantiateStreaming keeps
+  // streaming compilation while the bytes still pass through the progress reader.
+  function __fwProgressResponse(resp, total) {
+    const reader = resp.body.getReader();
+    let loaded = 0;
+    const body = new ReadableStream({
+      async pull(controller) {
+        const r = await reader.read();
+        if (r.done) {
+          controller.close();
+          return;
+        }
+        loaded += r.value.byteLength;
+        __fwBootProgress(loaded, total);
+        controller.enqueue(r.value);
+      },
+      cancel(reason) {
+        return reader.cancel(reason);
+      }
+    });
+    const type = resp.headers && typeof resp.headers.get === "function" ? resp.headers.get("Content-Type") : "";
+    return new Response(body, {
+      status: resp.status,
+      statusText: resp.statusText,
+      headers: type ? { "Content-Type": type } : {}
+    });
+  }
   // Firefox reuses a preload only when the request's integrity matches the
   // preload's, and Chrome ignores integrity on as="fetch" preloads, so the
   // module is fetched without it and the digest is checked here instead.
@@ -1225,28 +1409,48 @@ func LoaderJS() string {
     const got = __fwB64(new Uint8Array(await crypto.subtle.digest(__fwSRIAlgs[best], buf)));
     return toks.some((t) => t.alg === best && t.b64 === got);
   }
-  async function bootWasm(url, sri) {
+  // __fwWasmInit is the fetch init for the Wasm module. It must match the
+  // preload's credentials mode (crossorigin="anonymous" is same-origin), or
+  // the browser downloads the module twice. Under SSR (fw-load present) the
+  // fetch is low priority, the same as the preload.
+  function __fwWasmInit(extra) {
+    const init = { credentials: "same-origin" };
+    if (meta("fw-load")) init.priority = "low";
+    return extra ? Object.assign(init, extra) : init;
+  }
+  // __fwFetchWasm fetches the module and fails with the HTTP status when the
+  // response is not ok, so an error page is not reported as an SRI failure.
+  async function __fwFetchWasm(url, init) {
+    const resp = await fetch(url, init);
+    if (!resp.ok) throw new Error("Failed to load the Wasm module: HTTP " + resp.status + " for '" + url + "'");
+    return resp;
+  }
+  async function bootWasm(url, sri, total) {
     const go = new Go();
     let mod, inst;
     if (sri && typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
-      const resp = await fetch(url, { credentials: "same-origin" });
-      const buf = await resp.arrayBuffer();
+      // The digest needs the whole body, so the module is read in full, then
+      // compiled. The integrity check runs before compilation.
+      const resp = await __fwFetchWasm(url, __fwWasmInit());
+      const buf = await __fwReadAll(resp, total);
       if (!(await __fwVerifySRI(buf, sri))) {
         throw new TypeError("Failed to find a valid digest in the 'integrity' attribute for resource '" + url + "' with computed SHA digest");
       }
       mod = await WebAssembly.compile(buf);
       inst = await WebAssembly.instantiate(mod, go.importObject);
     } else if (sri) {
-      const resp = await fetch(url, { integrity: sri, credentials: "same-origin" });
-      mod = await WebAssembly.compile(await resp.arrayBuffer());
+      const resp = await __fwFetchWasm(url, __fwWasmInit({ integrity: sri }));
+      mod = await WebAssembly.compile(await __fwReadAll(resp, total));
       inst = await WebAssembly.instantiate(mod, go.importObject);
     } else if (WebAssembly.instantiateStreaming) {
-      const res = await WebAssembly.instantiateStreaming(fetch(url, { credentials: "same-origin" }), go.importObject);
+      const resp = await __fwFetchWasm(url, __fwWasmInit());
+      const src = resp.body && typeof resp.body.getReader === "function" ? __fwProgressResponse(resp, total) : resp;
+      const res = await WebAssembly.instantiateStreaming(src, go.importObject);
       mod = res.module;
       inst = res.instance;
     } else {
-      const resp = await fetch(url, { credentials: "same-origin" });
-      mod = await WebAssembly.compile(await resp.arrayBuffer());
+      const resp = await __fwFetchWasm(url, __fwWasmInit());
+      mod = await WebAssembly.compile(await __fwReadAll(resp, total));
       inst = await WebAssembly.instantiate(mod, go.importObject);
     }
     const buildHashAttr = meta("fw-build") || (preload && preload.getAttribute("data-fw-build")) || (loaderScript && loaderScript.getAttribute("data-fw-build")) || "";
@@ -1418,7 +1622,21 @@ func LoaderJS() string {
       }
     }
   };
-  if (selectedWasmURL) bootWasm(selectedWasmURL, selectedWasmSRI).catch((err) => handleWasmExit(1, err));
+  if (selectedWasmURL) {
+    const wasmSize = Number(meta("fw-wasm-size")) || 0;
+    const simdSize = Number(meta("fw-wasm-simd-size")) || 0;
+    if (window.__FW_WASM_READY__) {
+      __fwSetBoot("ready");
+    } else {
+      __fwSetBoot("loading");
+      if (typeof window.addEventListener === "function") {
+        window.addEventListener("fw:ready", () => __fwSetBoot("ready"), { once: true });
+      }
+    }
+    __fwStartWhen(() => {
+      bootWasm(selectedWasmURL, selectedWasmSRI, __fwUseSIMD ? simdSize : wasmSize).catch((err) => handleWasmExit(1, err));
+    });
+  }
 })();
 `
 }

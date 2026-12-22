@@ -30,18 +30,19 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw debug test\|replay` | Step through a test or a `.fwreplay.json` session with Delve (`-run`, `--break`, `--app-factory`, `--import`, `--pkg`, `--vscode`, `--dry-run`). |
 | `fw build` | Build client `.wasm` bundle (`--profile` `dev` / `release` / `tinygo`, `--fast-no-dwarf`, `--simd`, `--out`). |
 | `fw release` | Build production `.wasm` (with 2-pass `wasm-opt` + Brotli q11 / Gzip L9 / Zstd precompression) + static native server binary (`--docker`, `--force`, `--out`). |
-| `fw export` | Export static/CDN bundle (`--out`, `--target`, `--precompressed-edge`, `--allow-csr-fallback`, `--api-origin`). |
-| `fw test` | Execute test lanes (`--lane` `unit,race,wasm,tinygo,hydration,browser,perf`, `--watch`). |
+| `fw export` | Export static/CDN bundle (`--out`, `--target`, `--precompressed-edge`, `--allow-csr-fallback`, `--api-origin`). `--target static --ssr` prerenders the server-rendered pages: see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md#build-time-prerender-fw-export-ssr-pages-on-the-static-target). |
+| `fw test` | Execute test lanes (`--lane` `unit,race,wasm,tinygo,hydration,browser,perf`). `--watch` is refused; use `fw dev`. `browser` and `perf` run in managed browsers of a running `fw dev`; see docs/14. Windows and macOS are not verified for these lanes. |
 | `fw vet` | Run GoWebFrameWerks static AST checks (8 rules below). |
 | `fw doclint` | Run the 5-pillar documentation linter across repository Markdown files. |
-| `fw size` | Analyze `.wasm` raw/compressed size, heavy imports, and configured budgets. |
+| `fw size` | Analyze `.wasm` raw/compressed size, heavy imports, and configured budgets. Prints a per-package table whose rows add up to the module size: packages from function names, a `data section` row, and an `other` row for headers, tables, and unnamed code. A stripped binary has no names, so only `data section` and `other` are filled. Each heavy import is reported once, naming the framework package that links it in. With `--page <dist directory, HTML file, or URL>` it also splits the CSS the page serves into tokens, widgets, app globals and other, with raw and gzip bytes per source, and follows the external sheet from `app.WithExternalCSS`. Without `--page` no CSS is measured and the output says what to pass. |
 | `fw buildreport` | Inspect Go compiler actiongraph timings for slow build bottlenecks. |
 | `fw reprobuild` | Verify reproducible SHA-256 `.wasm` builds across repeated invocations. |
 | `fw symbolicate` | Symbolicate a Wasm stack trace (`--wasm`, `--sym`, `--stack`). |
 | `fw doctor` | Verify Go, TinyGo, `wasm-opt`, and Node toolchain dependencies (`--fix`). |
 | `fw import <file>` | Convert static HTML5 or JSX snippets into typed `h.*` + `css.Style` Go code. |
 | `fw update` | Bump the framework version in `go.mod` and run the AST migration rules over the project's `.go` files (`--to <version>`, `--dry-run`, `--tags <tag,...>` for the build tags the project builds with, such as `fwexp`). The rules type-check the project with `go/types` first, so a method on your own type that shares a framework method's name is left alone; a file whose types cannot be resolved falls back to name matching and is listed in `untypedFiles`. `_wasm.go` files are type-checked for `GOOS=js GOARCH=wasm`. An edit is kept unless it raises the file's type-error count, so a project that does not compile yet mid-migration keeps its correct rewrites; an edit that would add errors is reverted on its own and reported with `FW-UPDATE-TYPECHECK`, its line and the error. |
-| `fw check` | Check the project with vet, doclint, the dev Wasm build when available, unit tests and optional size checks. Add `--wire <file>` to validate a Wire application first. |
+| `fw check` | Check the project with vet, doclint, the dev Wasm build when available, unit tests and optional size checks. Add `--wire <file>` to validate a Wire application first. Before any gate, it reads `go.mod` and the Wire provider imports: a framework or Wire requirement that names no release, a Wire release whose minimum GoWebFrameWerks is newer than the one required, a provider at another release than Wire, or a provider import without its module fails the check with `FW-CHECK-VERSION` or `FW-CHECK-PROVIDER`. The report lists them under `framework.diagnostics`. The same step reads the project source: a typed procedure the client calls with no `rpc.Handle` for it is a `FW-CHECK-BINDING` error, and a procedure nothing in the project calls is a warning. A procedure passed to any other function is not judged, and a project with no `rpc.Handle` at all is taken as a client of a server elsewhere. `FW-CHECK-DEPLOY` reports a package that builds both `wire.New` and `gateway.New`, a Wire document that carries `gateway` together with `drainDelay` or `secrets` (also refused by `fw serve`), and any production build or Wire document that refers to the development MCP endpoint `/_fw/mcp`. |
+| `fw generate` | Write what `fw.gen.json` selects from the shared contract package: form fields and table columns into `<ui>/fw_gen.go`, and tool examples, disabled unless the entry says `"enabled": true`, into `<contract>/fw_tools_gen.go`. A second run with no change writes nothing. A generated file edited by hand, or a file `fw` did not write, is not overwritten without `--force` (exit code for a conflict). The files are ordinary Go, so a build never needs the command. `fw new --template=feed` ships with a selection and its output. |
 | `fw serve` | Validate a Wire document and start an explicitly chosen application. |
 | `fw status` | Fetch the protected snapshot for one application over HTTPS. |
 | `fw migrate` | Review an offline plan or explicitly apply a migration history. |
@@ -49,7 +50,29 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.19.0
+## Migrating to v1.20.0
+
+Application code builds as before: no exported symbol was removed or changed. The changes below alter what a running application sends, or how a tool or test behaves, so check them before upgrading.
+
+- **gzip.** SSR documents and text public files are compressed by default. Use `app.WithoutCompression()` behind a CDN that already compresses, or on a page that reflects request input next to a secret that is not in a cookie.
+- **Wasm download.** `app.WithClientLoad` defaults to `LoadEager`, and under SSR the preload is `fetchpriority="low"`. Choose `LoadAfterPaint` or `LoadIdle` to start the download later.
+- **Security headers.** SSR responses send a default `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-origin` on HTML and `Strict-Transport-Security` over HTTPS (never for `localhost` or an IP literal). Set `app.WithPermissionsPolicy`, `app.WithCrossOriginResourcePolicy`, `app.WithHSTS` or `app.WithContentLanguage` to change one, and check that a feature you use is still allowed.
+- **Hydration markers.** A bound text or number that is the only child of its element has no closing marker. Hydration is unchanged, but exact-HTML snapshots of SSR output change and need regenerating.
+- **SSR cache.** A route whose render reads a cookie or header through `app.Cookie`, `app.Header` or `rpc.Cookie` is not stored by the route cache.
+- **Boot codec.** With `app.WithRPC`, the boot codec is `rpc.JSONCodec()` unless `app.WithBootCodec` names another codec.
+- **Native number formatting.** Server output for `es`, `es-MX`, `ar`, `pl`, `pt-PT` and other locales now matches Chromium.
+- **Deprecated alias.** `h.Items` still works. Use `h.Group`.
+- **Development build.** `fw dev` writes `.fw/dev`, so a release `dist` is no longer replaced by a development rebuild. A server built without `-tags=production` logs that development checks are on.
+- **Release build.** `fw release` minifies `loader.js` and `wasm_exec.js`, and the manifest and SRI describe the minified bytes. `/_fw/assets` no longer serves source maps or symbol files.
+- **Test lanes.** `fw test --lane browser` and `--lane perf` run in the managed browsers of a running `fw dev`, unless `--url` or `--script` is given.
+- **`fw check`.** Version mismatches between the framework and Wire, unbound typed procedures and deployment mistakes now fail the check.
+- **Managed browsers.** A write that the page already received is not sent again when the page drops. The caller gets `FW-MCP-PAGE-LOST` and should decide whether to retry.
+- **Dev builds.** `devtools.Break` in a person's tab pauses at a `debugger` statement when DevTools is open. Agent sessions only record.
+- **`LiveCollection`.** `stop()` called inside a poll returns without waiting for that poll.
+
+---
+
+## Migrating to v1.19.0 <!-- fw:history -->
 
 Application code builds as before: the new `devtools` and `rx` functions are opt-in and compile to nothing without `-tags fwdev`. Agents and scripts that use `fw mcp` should check these behaviour changes.
 
@@ -71,7 +94,7 @@ The additions are opt-in. Existing admission implementations and HTTP/1.1 WebSoc
 
 - **SSR admission contexts.** An admission type may implement `AcquireContext(ctx, pattern) (context.Context, func(), error)` in addition to `Acquire`. Werks uses the returned context for route loaders and rendering, and calls its release function when rendering ends. This extends the existing `WithSSRDeadline` and `WithSSRObserver` options: the deadline still includes queue time, while the observer still reports queue, loader and first-byte timing. There is no second deadline or observer API.
 - **HTTP/2 Extended CONNECT.** On Go 1.28, enable `http.Server.HTTP2Config.EnableConnectProtocol` on every server or proxy hop. `grpcws.Server` and `UpstreamProxy` accept CONNECT with `:protocol=websocket`; native clients can opt in with `grpcws.WithExtendedConnect(true)`. The existing HTTP/1.1 Upgrade path remains available. A browser probe can verify the HTTP/2 negotiation in Chromium.
-- **Feed scaffold.** Run `fw new --template=feed` to create the feed application. The generated module pins the released framework version; the included integration guide documents the optional Wire services.
+- **Feed scaffold.** Run `fw new --template=feed` to create the feed application. The generated module pins the released framework version. Its server takes admission, drain, shutdown and health from `wire.New`, and serves an authenticated status endpoint with `operator.New(...).Handler()`. Wire has no server-side migrate adapter, so migration runs through `fw migrate plan|apply scripts/001_feed.json` and fw-wire. The template ships a `fw.gen.json` selection and the files `fw generate` writes from it; its `README.md` says where serve, migrate and status run.
 
 ---
 
@@ -97,10 +120,10 @@ Nothing to change: every addition is opt-in and existing code builds and behaves
 
 ## Migrating to v1.15.0 <!-- fw:history -->
 
-Existing applications can keep their current build and check commands. Only the optional Wire operations need the [Wire adapter](https://github.com/monstercameron/GoWebFrameWire/blob/89a29001e99fb430ac3405b982ae642b0c7ffe7a/docs/fw-adapter.md). Install the reviewed adapter with Go 1.28rc1 and set `FW_WIRE_ADAPTER` to the absolute path of the installed binary in a trusted directory. Werks and its CLI keep their Go 1.25 minimum.
+Existing applications can keep their current build and check commands. Only the optional Wire operations need the [Wire adapter](https://github.com/monstercameron/GoWebFrameWire/blob/v0.3.0/docs/fw-adapter.md), published as `providers/sql/cmd/fw-wire` at Wire v0.3.0. Install the reviewed adapter with Go 1.28rc1 and set `FW_WIRE_ADAPTER` to the absolute path of the installed binary in a trusted directory. Werks and its CLI keep their Go 1.25 minimum.
 
 ```sh
-GOWORK=off GOTOOLCHAIN=go1.28rc1 go install github.com/monstercameron/GoWebFrameWire/providers/sql/cmd/fw-wire@v0.0.0-20261220211843-89a29001e99f
+GOWORK=off GOTOOLCHAIN=go1.28rc1 go install github.com/monstercameron/GoWebFrameWire/providers/sql/cmd/fw-wire@v0.3.0
 export FW_WIRE_ADAPTER="$(go env GOPATH)/bin/fw-wire"  # adjust if GOBIN is set
 fw check --wire wire.json --json
 fw migrate plan migrations.json --json
@@ -109,8 +132,8 @@ fw serve --wire wire.json --app /opt/feed/bin/server
 fw status --url https://admin.example.org/status --app feed-a --json
 ```
 
-- **Check.** Start with `{"drainDelay":"3s","secrets":{"db":"env:APP_DB"}}` in `wire.json`. The static validator reports the effective delay, its source and the number of unresolved secrets in `data.wire`. It rejects gateway routes, developer MCP mounts, unknown or duplicate fields and documents over 1 MiB. It opens no listeners and reads no secrets. A valid document proceeds to the usual project checks, which execute project tests. Run them only in a trusted checkout, without operator credentials.
-- **Migrate.** Use the [reviewed SQL format](https://github.com/monstercameron/GoWebFrameWire/blob/89a29001e99fb430ac3405b982ae642b0c7ffe7a/providers/sql/README.md#explicit-migrations). Plan assumes an empty ledger and never opens the database. Only apply reads `WIRE_MIGRATION_DSN`. For SQLite supply a file path. For MySQL or PostgreSQL supply the appropriate driver DSN. Review the ledger after any interruption.
+- **Check.** Start with `{"drainDelay":"3s","secrets":{"db":"env:APP_DB"}}` in `wire.json`. The static validator reports the effective delay, its source and the number of unresolved secrets in `data.wire`. It rejects invalid gateway routes, unknown or duplicate fields and documents over 1 MiB. `fw` also refuses a document that mixes `gateway` with `drainDelay` or `secrets`, and one that refers to `/_fw/mcp`. It opens no listeners and reads no secrets. A valid document proceeds to the usual project checks, which execute project tests. Run them only in a trusted checkout, without operator credentials.
+- **Migrate.** Use the [reviewed SQL format](https://github.com/monstercameron/GoWebFrameWire/blob/v0.3.0/providers/sql/README.md#explicit-migrations). Plan assumes an empty ledger and never opens the database. Only apply reads `WIRE_MIGRATION_DSN`. For SQLite supply a file path. For MySQL or PostgreSQL supply the appropriate driver DSN. Review the ledger after any interruption.
 - **Serve.** The application executable receives the same validated JSON on stdin, inherits application settings and writes directly to stdout and stderr. Serve strips both operator credentials and the adapter path. It accepts no `--json`. The compiled app must consume stdin, check runtime policies and registrations, and handle shutdown. Static validation cannot inspect routes compiled into an arbitrary binary. Never mount development tools in that binary.
 - **Status.** Supply `WIRE_STATUS_TOKEN` through the environment for this operation only. Choose a trusted HTTPS URL without user info, query or fragment. Redirects are disabled. The snapshot must match `--app`. Check the returned readiness field even on success.
 
@@ -237,8 +260,10 @@ Reported only: `session.Get()` and `session.Track(t)` in files that import `auth
 - `FW-VET-RAW-CSS` — audited call to `css.RawDecl` or `css.UnsafeExternalClass`.
 - `FW-VET-TABLE-TBODY` — `h.Tr` directly inside `h.Table` without `h.Tbody` (prevents hydration mismatch with HTML5 implicit `<tbody>`).
 - `FW-VET-BANNED-WASM-IMPORT` — banned heavy imports (`reflect`, `fmt`, `regexp`, `net/http`, `encoding/json`, `html/template`, `log/slog`, `database/sql`) in core Wasm targets.
+  Why dev Wasm still links `encoding/json/v2`, `reflect` and `fmt`: they come in only with the `fwdev` build tag, which `fw dev` sets. Under that tag `internal/devhook` imports `reflect` and `encoding/json`, `fwlog` imports `fmt`, and `app` and `devtools` import `encoding/json`, which Go 1.27 implements on `encoding/json/v2`. Production builds (no `fwdev` tag) link none of them; `fw size` names these owners when it reports them as heavy imports.
 - `FW-VET-PARALLEL-CLOSURE` — `parallel.Define` task closure capturing mutable external state that will not transfer to Web Workers.
 - `FW-VET-INIT-DOM` — DOM manipulation inside package `init()`.
+- `FW-VET-CSP-WILDCARD` — a `app.CSPSources` source that is a bare scheme (`https:`, `data:`, `blob:`) or `*`, which allows every host of that scheme. Name the hosts instead, or add `//fw:ignore FW-VET-CSP-WILDCARD <reason>` above the line.
 
 ### `fw doclint` 5-Pillar Checks
 
@@ -268,8 +293,9 @@ Reported only: `session.Get()` and `session.Track(t)` in files that import `auth
 - **Conditions, faults and performance (managed browsers):** `fw_emulate`, `fw_matrix`, `fw_net_fault`, `fw_offline`, `fw_targets`, `fw_storage`, `fw_permissions`, `fw_webauthn`, `fw_trace`, `fw_cpu_profile`, `fw_metrics`.
 - **Pause points and step debugging:** `fw_breaks`, `fw_break_config`, `fw_probes`, `fw_stack`, `fw_debug_start`, `fw_debug_break`, `fw_debug_clear`, `fw_debug_continue`, `fw_debug_step`, `fw_debug_state`, `fw_debug_eval`, `fw_debug_stop`, `fw_debug_list`.
 - **AST & Scaffolding:** `fw_route_list`, `fw_route_create`, `fw_route_update`, `fw_route_delete`, `fw_rpc_list`, `fw_rpc_create`, `fw_rpc_delete`, `fw_theme_get`, `fw_theme_set_token`, `fw_theme_delete_token`, `fw_scaffold_new`, `fw_import_html`, `fw_i18n_audit`, `fw_i18n_add_key`, `fw_parallel_list`, `fw_parallel_create`.
+  `fw_route_list` returns each registration of `Handle`, `HandleIndex` or `HandleFunc` (and `Route`) in `targets.routes`, with `handlerKind` set to `funcLiteral` (a closure, reported as `func literal`), `function`, `method` (a method value), `call` (a wrapped handler such as `wrap(page)`) or `other`. A path or handler that is not a literal, a name, or a call is still listed as written, with a `warnings` entry. A route inside `Prefix` is listed without its prefix, with a warning. Empty lists are `[]`, never `null`.
 - **Config, Flags & Build Gates:** `fw_config_get`, `fw_config_set`, `fw_config_patch`, `fw_config_reset`, `fw_feature_list`, `fw_feature_enable`, `fw_feature_disable`, `fw_flag_create`, `fw_flag_update`, `fw_flag_delete`, `fw_build`, `fw_build_report`, `fw_vet`, `fw_test_run`, `fw_size_analyze`, `fw_doclint`, `fw_export`, `fw_reprobuild`, `fw_symbolicate`, `fw_doctor`, `fw_error_code_lookup`, `fw_job_status`, `fw_job_cancel`.
-- **Live Dev Runtime Inspection, Replay & Recording (via `.fw/dev.json` bridge):** `fw_session_list`, `fw_signal_list`, `fw_signal_get`, `fw_signal_set`, `fw_owner_tree`, `fw_navigate`, `fw_reload`, `fw_trace_causal`, `fw_crash_report`, `fw_recording_start`, `fw_recording_stop`, `fw_export_test`, `fw_replay_inspect`, `fw_replay_to_test` (see [14 — Chrome DevTools, Replay & Debugging Guide](14-devtools-and-debugging.md)).
+- **Live Dev Runtime Inspection, Replay & Recording (via `.fw/dev.json` bridge):** `fw_session_list`, `fw_signal_list`, `fw_signal_get`, `fw_signal_set`, `fw_owner_tree`, `fw_navigate`, `fw_reload`, `fw_trace_causal`, `fw_crash_report`, `fw_server_log`, `fw_recording_start`, `fw_recording_stop`, `fw_export_test`, `fw_replay_inspect`, `fw_replay_to_test` (see [14 — Chrome DevTools, Replay & Debugging Guide](14-devtools-and-debugging.md)). `fw_server_log` returns the app server's recent stdout and stderr, redacted, with its last panic and any startup failure. `fw_build` and `fw_crash_report` carry the same output as a `server` section, so a server that panics at startup or after it was up shows without reading the dev log (#161).
 
 ### Chrome DevTools Wasm Integration (`devtools`, `-tags fwdev`)
 
@@ -314,6 +340,69 @@ func main() {
   - `__FW_DEVTOOLS__.signals()`, `__FW_DEVTOOLS__.setSignal(key, val)`, `__FW_DEVTOOLS__.causalTrace()`, `__FW_DEVTOOLS__.perfTrace()`, and `__FW_DEVTOOLS__.lastError()`.
 
 ---
+
+### Debugging MCP Tools: One Example Each
+
+Every debugging tool, with one example call. Each example is validated against the tool's input schema by `TestDebugDocsExamplesMatchSchemas`. The full loop is in `docs/14` section 9 and the `debug-a-page` skill.
+
+| Tool | Use it to | One example call |
+| --- | --- | --- |
+| `fw_browser_open` | Start a managed browser on a dev-server page | `{"name":"fw_browser_open","arguments":{"url":"/cart","colorScheme":"dark"}}` |
+| `fw_browser_list` | List managed browser sessions | `{"name":"fw_browser_list","arguments":{}}` |
+| `fw_browser_close` | Close one managed browser | `{"name":"fw_browser_close","arguments":{"sessionId":"sess-1","leaseId":"lease-1"}}` |
+| `fw_drive` | Run user steps (click, type, key, wait) in a browser | `{"name":"fw_drive","arguments":{"sessionId":"sess-1","leaseId":"lease-1","actions":[{"type":"click","selector":"#add-item"}]}}` |
+| `fw_wait_for` | Wait for a selector, text, signal, network idle or console line | `{"name":"fw_wait_for","arguments":{"sessionId":"sess-1","condition":"textPresent","text":"Total: 3"}}` |
+| `fw_console` | Read console and framework log entries since a cursor | `{"name":"fw_console","arguments":{"sessionId":"sess-1","level":"warn","since":0}}` |
+| `fw_network` | Read requests, responses and failures | `{"name":"fw_network","arguments":{"sessionId":"sess-1","failed":true,"includeBodies":false}}` |
+| `fw_snapshot` | Element refs and the accessibility tree of the page | `{"name":"fw_snapshot","arguments":{"sessionId":"sess-1"}}` |
+| `fw_why` | Which signal, owner and expression produced an element's value | `{"name":"fw_why","arguments":{"sessionId":"sess-1","selector":"#badge"}}` |
+| `fw_signal_list` | List the dev-keyed signals and their values | `{"name":"fw_signal_list","arguments":{"sessionId":"sess-1"}}` |
+| `fw_signal_get` | Read one signal's current value | `{"name":"fw_signal_get","arguments":{"sessionId":"sess-1","key":"cart.count"}}` |
+| `fw_signal_set` | Set a signal to test a hypothesis (needs a lease) | `{"name":"fw_signal_set","arguments":{"sessionId":"sess-1","leaseId":"lease-1","key":"cart.count","value":3}}` |
+| `fw_trace_causal` | Causal chain of signal writes and effects | `{"name":"fw_trace_causal","arguments":{"sessionId":"sess-1"}}` |
+| `fw_owner_tree` | Reactive owner tree of the mounted page | `{"name":"fw_owner_tree","arguments":{"sessionId":"sess-1"}}` |
+| `fw_component_tree` | Mounted components with owner IDs | `{"name":"fw_component_tree","arguments":{"sessionId":"sess-1"}}` |
+| `fw_component` | One component's HTML, accessibility subtree and screenshot | `{"name":"fw_component","arguments":{"sessionId":"sess-1","name":"CartBadge"}}` |
+| `fw_styles` | Computed styles and the rules that set them | `{"name":"fw_styles","arguments":{"sessionId":"sess-1","selector":"#badge","properties":["background-color"]}}` |
+| `fw_css_coverage` | Unused CSS per route | `{"name":"fw_css_coverage","arguments":{"sessionId":"sess-1","routes":["/","/cart"]}}` |
+| `fw_breaks` | Snapshots recorded at devtools.Break points | `{"name":"fw_breaks","arguments":{"sessionId":"sess-1","label":"after-add","limit":5}}` |
+| `fw_break_config` | Turn a devtools.Break point off, record or pause | `{"name":"fw_break_config","arguments":{"sessionId":"sess-1","leaseId":"lease-1","label":"after-add","mode":"record"}}` |
+| `fw_probes` | Read or enable labelled value probes | `{"name":"fw_probes","arguments":{"sessionId":"sess-1","leaseId":"lease-1","enable":["cart.*"]}}` |
+| `fw_stack` | Stack of the stopped page at a break | `{"name":"fw_stack","arguments":{"sessionId":"sess-1"}}` |
+| `fw_recording_start` | Start recording a reproduction | `{"name":"fw_recording_start","arguments":{"sessionId":"sess-1","label":"badge-wrong"}}` |
+| `fw_recording_stop` | Stop a recording and keep its session | `{"name":"fw_recording_stop","arguments":{"recordingId":"rec-1"}}` |
+| `fw_replay_inspect` | Summarize a saved .fwreplay.json file | `{"name":"fw_replay_inspect","arguments":{"path":"testdata/cart.fwreplay.json"}}` |
+| `fw_replay_run` | Replay a recording in the browser or the testkit | `{"name":"fw_replay_run","arguments":{"path":"testdata/cart.fwreplay.json","target":"testkit","appFactory":"cart.NewApp()","imports":["example.com/shop/cart"],"headless":true,"stampHashes":true}}` |
+| `fw_replay_to_test` | Write a regression test from a recording | `{"name":"fw_replay_to_test","arguments":{"path":"testdata/cart.fwreplay.json","packageName":"cart_test","testName":"TestBadgeRegression"}}` |
+| `fw_debug_start` | Start a Go debugger session on a test or replay | `{"name":"fw_debug_start","arguments":{"leaseId":"lease-1","target":{"test":{"pkg":"./internal/cart","run":"^TestAdd$"}}}}` |
+| `fw_debug_break` | Add a Go breakpoint in a debug session | `{"name":"fw_debug_break","arguments":{"id":"dbg-1","file":"internal/cart/cart.go","line":42}}` |
+| `fw_debug_clear` | Remove a Go breakpoint | `{"name":"fw_debug_clear","arguments":{"id":"dbg-1","breakpointId":1}}` |
+| `fw_debug_continue` | Run a debug session to its next stop | `{"name":"fw_debug_continue","arguments":{"id":"dbg-1"}}` |
+| `fw_debug_step` | Step over, into or out of the current line | `{"name":"fw_debug_step","arguments":{"id":"dbg-1","kind":"over"}}` |
+| `fw_debug_state` | Locals, arguments and goroutines at the stop | `{"name":"fw_debug_state","arguments":{"id":"dbg-1","depth":2}}` |
+| `fw_debug_eval` | Evaluate a Go expression in the stopped frame | `{"name":"fw_debug_eval","arguments":{"id":"dbg-1","expr":"len(items)"}}` |
+| `fw_debug_list` | List debug sessions | `{"name":"fw_debug_list","arguments":{}}` |
+| `fw_debug_stop` | End a debug session | `{"name":"fw_debug_stop","arguments":{"id":"dbg-1","leaseId":"lease-1"}}` |
+| `fw_test_run` | Run test lanes (unit, race, wasm, browser, ...) | `{"name":"fw_test_run","arguments":{"lanes":["unit"]}}` |
+| `fw_test_failures` | Artifacts of a failed test run | `{"name":"fw_test_failures","arguments":{"runId":"run-1"}}` |
+| `fw_server_log` | Recent lines of the dev server log | `{"name":"fw_server_log","arguments":{"lines":100}}` |
+| `fw_trace` | Record a Chrome trace while running steps | `{"name":"fw_trace","arguments":{"sessionId":"sess-1","durationMs":2000}}` |
+| `fw_cpu_profile` | Record a CPU profile while running steps | `{"name":"fw_cpu_profile","arguments":{"sessionId":"sess-1","durationMs":2000,"topN":10}}` |
+| `fw_profile` | Scale profile counters of the watchers and lists | `{"name":"fw_profile","arguments":{"sessionId":"sess-1","topN":5}}` |
+| `fw_metrics` | Page metrics of the managed browser | `{"name":"fw_metrics","arguments":{"sessionId":"sess-1"}}` |
+| `fw_net_fault` | Inject failures, delays or hangs into requests | `{"name":"fw_net_fault","arguments":{"sessionId":"sess-1","leaseId":"lease-1","rules":[{"rpc":"cart.Add","status":500,"once":true}]}}` |
+| `fw_targets` | Workers, frames and other targets of the page | `{"name":"fw_targets","arguments":{"sessionId":"sess-1"}}` |
+| `fw_storage` | List, read or clear browser storage | `{"name":"fw_storage","arguments":{"sessionId":"sess-1","area":"localStorage","op":"list","limit":20}}` |
+| `fw_webauthn` | Virtual passkey authenticator | `{"name":"fw_webauthn","arguments":{"sessionId":"sess-1","op":"list"}}` |
+| `fw_emulate` | Emulate colour scheme, locale, network, CPU or viewport | `{"name":"fw_emulate","arguments":{"sessionId":"sess-1","leaseId":"lease-1","colorScheme":"dark"}}` |
+| `fw_matrix` | Run the same checks across environment cells | `{"name":"fw_matrix","arguments":{"sessionId":"sess-1","leaseId":"lease-1","axes":{"colorScheme":["light","dark"]},"checks":["console","overflow"]}}` |
+| `fw_a11y_audit` | Accessibility findings for the page or one element | `{"name":"fw_a11y_audit","arguments":{"sessionId":"sess-1"}}` |
+| `fw_crash_report` | Crash report of the page's last failure | `{"name":"fw_crash_report","arguments":{"sessionId":"sess-1"}}` |
+| `fw_symbolicate` | Map a stripped Wasm stack trace back to source | `{"name":"fw_symbolicate","arguments":{"symFile":"dist/app.sym.json","trace":"wasm-function[12]"}}` |
+| `fw_size_analyze` | Wasm size, heavy imports and CSS split by source | `{"name":"fw_size_analyze","arguments":{"wasmPath":"dist/app.wasm"}}` |
+| `fw_budget_check` | Check size and interaction numbers against budgets | `{"name":"fw_budget_check","arguments":{"sizeBudgetBytes":300000,"wasmPath":"dist/app.wasm"}}` |
+| `fw_doclint` | Check docs pages for the five-pillar rules | `{"name":"fw_doclint","arguments":{"rootDir":"docs"}}` |
+| `fw_session_list` | List connected browser sessions | `{"name":"fw_session_list","arguments":{}}` |
 
 ## Headless Full-Stack Testing (`testkit`) & Real Wasm Tests (`gowasmexec`)
 
@@ -360,6 +449,18 @@ func TestCounterHydrationAndClicks(t *testing.T) {
 	}
 }
 ```
+
+### Build Constraints for SSR Helpers in Tests
+
+`app.RenderNodeSSR` exists only in native builds. Its js/wasm stub has the same signature so that a package which also builds for Wasm still compiles, but a call panics with `FW-APP-INVALID-CONFIG` because a `string` return cannot carry an error. A test file that calls `RenderNodeSSR` or `(*app.App).Handler` must therefore carry the native constraint at the top (`Handler` is native-only for the same reason):
+
+```text
+//go:build !js || !wasm
+
+package example
+```
+
+Without the constraint, `GOOS=js GOARCH=wasm go vet ./...` still passes, but `go test` under the Wasm runner fails at the first call. Shared test helpers that only build a view tree can stay untagged.
 
 ### Additional `testkit` Capabilities
 

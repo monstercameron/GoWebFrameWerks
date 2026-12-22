@@ -13,6 +13,7 @@ func TestRunPerfVetFlagsAllFiveScalingTrapsWithPatches(t *testing.T) {
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -25,8 +26,10 @@ func badPatterns(ctx context.Context, list *rx.KeyedList[int, int], derived *rx.
 	// 1. PeekAll()[i]
 	v := list.PeekAll()[0]
 
-	// 2. sort.SliceStable in Wasm/shared code
-	sort.SliceStable(items, func(i, j int) bool { return items[i] < items[j] })
+	// 2. sort.Slice with a plain ordered less func (patched to slices.Sort)
+	sort.Slice(items, func(i, j int) bool { return items[i] < items[j] })
+	sort.Ints(items)
+	_ = slices.Index(items, 0)
 
 	// 3 & 4. All(t) and SetAll inside WatchSync
 	rx.WatchSync(ctx, func(t *rx.Track) {

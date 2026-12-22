@@ -104,6 +104,9 @@ func writeFixtureApp(t *testing.T, fw, work string) string {
 	appDir := filepath.Join(work, "app")
 	for from, to := range map[string]string{
 		"ui/app.go":         "ui/app.go",
+		"ui/nested.go":      "ui/nested.go",
+		"ui/input.go":       "ui/input.go",
+		"ui/steps.go":       "ui/steps.go",
 		"ui/back_native.go": "ui/back_native.go",
 		"ui/back_wasm.go":   "ui/back_wasm.go",
 		"shared/rpc.go":     "shared/rpc.go",
@@ -148,13 +151,20 @@ func writeFixtureApp(t *testing.T, fw, work string) string {
 // waits for the first build. The process is stopped on cleanup.
 func startDevFixture(t *testing.T, browser string) *devFixture {
 	t.Helper()
+	return startDevFixtureWith(t, browser, writeFixtureApp)
+}
+
+// startDevFixtureWith is startDevFixture for a fixture app that write creates
+// in the work directory and returns the path of.
+func startDevFixtureWith(t *testing.T, browser string, write func(t *testing.T, fw, work string) string) *devFixture {
+	t.Helper()
 	work := shortTempDir(t)
 	f := &devFixture{fw: filepath.Join(work, "fw"), tmp: shortTempDir(t)}
 	if runtime.GOOS == "windows" {
 		f.fw += ".exe"
 	}
 	run(t, filepath.Join("..", ".."), "go", "build", "-o", f.fw, ".")
-	f.appDir = writeFixtureApp(t, f.fw, work)
+	f.appDir = write(t, f.fw, work)
 
 	logs := &lockedBuffer{}
 	cmd := exec.Command(f.fw, "dev")

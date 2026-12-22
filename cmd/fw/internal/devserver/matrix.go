@@ -95,16 +95,23 @@ const clippedTextExpr = `(function(){
   return found;
 })()`
 
-// layoutShiftExpr sums the layout shifts since the page loaded.
-const layoutShiftExpr = `new Promise(function(done){
+// layoutShiftSettleMs is how long the layout-shift check watches after the page
+// has gone quiet. Content that arrives on a timer or after a fetch moves things
+// after the DOM has settled, so a shorter window misses it.
+const layoutShiftSettleMs = 800
+
+// layoutShiftExpr sums the layout shifts since the page loaded, after settleMs.
+func layoutShiftExpr(settleMs int) string {
+	return `new Promise(function(done){
   var total = 0;
   function add(list){ list.forEach(function(e){ if (!e.hadRecentInput) total += e.value; }); }
   try {
     var observer = new PerformanceObserver(function(l){ add(l.getEntries()); });
     observer.observe({type: "layout-shift", buffered: true});
-    setTimeout(function(){ add(observer.takeRecords()); observer.disconnect(); done(total); }, 50);
+    setTimeout(function(){ add(observer.takeRecords()); observer.disconnect(); done(total); }, ` + strconv.Itoa(settleMs) + `);
   } catch (e) { done(0); }
 })`
+}
 
 // Matrix implements mcpserver.AgentEmulateHub. It runs every combination of the
 // request's axes on top of the page's current environment, one at a time, and
@@ -172,7 +179,7 @@ func (h *AgentHub) Matrix(ctx context.Context, req mcpserver.MatrixRequest) (mcp
 				end = deadline
 			}
 			cctx, cancel := context.WithDeadline(ctx, end)
-			err := h.runCell(cctx, mb, req, before, dir, &cell)
+			err := h.runCell(cctx, sessionID, mb, req, before, dir, &cell)
 			cancel()
 			cell.DurationMs = time.Since(cellStart).Milliseconds()
 			switch {
@@ -225,7 +232,7 @@ func (h *AgentHub) Matrix(ctx context.Context, req mcpserver.MatrixRequest) (mcp
 
 // runCell puts the page into one combination of the axes and runs the checks.
 // The caller holds mb.inputMu.
-func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserver.MatrixRequest, base mcpserver.EmulationState, dir string, cell *mcpserver.MatrixCell) error {
+func (h *AgentHub) runCell(ctx context.Context, sid string, mb *ManagedBrowser, req mcpserver.MatrixRequest, base mcpserver.EmulationState, dir string, cell *mcpserver.MatrixCell) error {
 	env := base
 	for _, axis := range req.Axes {
 		change, err := axis.Change(cell.Env[axis.Name])
@@ -264,7 +271,7 @@ func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserve
 
 	if slices.Contains(req.Checks, "layoutShift") && req.Reload {
 		var total float64
-		if err := evaluateInto(ctx, mb.page, layoutShiftExpr, true, &total); err != nil {
+		if err := evaluateInto(ctx, mb.page, layoutShiftExpr(layoutShiftSettleMs), true, &total); err != nil {
 			return err
 		}
 		if total > layoutShiftLimit {
@@ -283,7 +290,7 @@ func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserve
 		}
 		if o.Amount > 0 {
 			cell.Findings = append(cell.Findings, mcpserver.MatrixFinding{Check: "overflow",
-				Message: "the page scrolls " + strconv.Itoa(o.Amount) + "px sideways in a " + strconv.Itoa(o.Viewport) + "px viewport", Details: o.Elements})
+				Message: "the page scrolls sideways in a " + strconv.Itoa(o.Viewport) + "px viewport", Details: o.Elements})
 		}
 	}
 	if slices.Contains(req.Checks, "text") {
@@ -294,6 +301,10 @@ func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserve
 		if len(clipped) > 0 {
 			cell.Findings = append(cell.Findings, mcpserver.MatrixFinding{Check: "text", Message: "text is cut off", Details: clipped})
 		}
+		if err := mb.collector.Sync(ctx); err != nil {
+			return err
+		}
+		cell.Findings = append(cell.Findings, untranslatedFindings(mb.store.Console(telemetry.ConsoleQuery{Since: since}).Entries)...)
 	}
 	if slices.Contains(req.Checks, "screenshot") {
 		name, err := writeCellScreenshot(ctx, mb.page, dir, req, cell)
@@ -302,13 +313,26 @@ func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserve
 		}
 		cell.Screenshot = name
 	}
+	if len(req.Components) > 0 {
+		if err := h.matrixComponentShots(ctx, sid, dir, cell.ID, req.Components, cell); err != nil {
+			return err
+		}
+	}
 	if slices.Contains(req.Checks, "console") {
 		if err := mb.collector.Sync(ctx); err != nil {
 			return err
 		}
-		if f, ok := consoleFinding(mb.store.Console(telemetry.ConsoleQuery{Level: "warn", Since: since}).Entries); ok {
+		if f, ok := consoleFinding(withoutUntranslated(mb.store.Console(telemetry.ConsoleQuery{Level: "warn", Since: since}).Entries)); ok {
 			cell.Findings = append(cell.Findings, f)
 		}
+	}
+	if slices.Contains(req.Checks, "a11y") {
+		// Last: the focus walk moves focus, which the other checks should not see.
+		findings, err := matrixA11yFindings(ctx, mb)
+		if err != nil {
+			return err
+		}
+		cell.Findings = append(cell.Findings, findings...)
 	}
 	return nil
 }
@@ -317,7 +341,7 @@ func consoleFinding(entries []telemetry.ConsoleEntry) (mcpserver.MatrixFinding, 
 	if len(entries) == 0 {
 		return mcpserver.MatrixFinding{}, false
 	}
-	f := mcpserver.MatrixFinding{Check: "console", Message: strconv.Itoa(len(entries)) + " console warning(s) or error(s)"}
+	f := mcpserver.MatrixFinding{Check: "console", Message: "console warnings or errors"}
 	for _, e := range entries {
 		line := e.Level + " (" + e.Source + "): " + telemetry.Truncate(e.Text, 200)
 		if len(f.Details) < maxFindingDetails && !slices.Contains(f.Details, line) {
@@ -336,7 +360,7 @@ func (h *AgentHub) loadPage(ctx context.Context, mb *ManagedBrowser, target stri
 		return err
 	}
 	if target == "" {
-		if err := mb.page.Call(ctx, "Page.reload", map[string]any{}, nil); err != nil {
+		if err := mb.page.Reload(ctx); err != nil {
 			return err
 		}
 	} else {

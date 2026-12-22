@@ -204,7 +204,7 @@ func benchmarksPage(ctx context.Context, _ *router.Context) h.Node {
 	return widgets.Stack(ctx, widgets.StackOpts{Gap: widgets.GapXL, Items: []func(context.Context) h.Node{
 		func(ctx context.Context) h.Node {
 			return pageHead(ctx, "Benchmarks",
-				"Twenty-three scenarios in headless Chromium against vanilla JS, the physical ceiling, and React 19.2.4 with React.memo. Every scenario checks that all three produce the same DOM. Across seven mount scenarios, Werks was faster than React in five and slower in two.",
+				"Twenty-three scenarios in headless Chromium against vanilla JS, the physical ceiling, and React 19.2.4 with React.memo. Every scenario checks that all three produce the same DOM. Across seven mount scenarios, Werks was faster than React in four, level in one and slower in two.",
 				el("p", mutedStyle, benchRun))
 		},
 		func(ctx context.Context) h.Node {
@@ -232,9 +232,9 @@ func benchmarksPage(ctx context.Context, _ *router.Context) h.Node {
 }
 
 const archLayers = `5|Tooling and agents|cmd/fw, devtools, testkit|Dev server with hot reload, MCP server, size budgets, a headless full-stack test harness and leak checks.
-4|Platform suites|rpc, parallel, anim, virtual, validate, i18n, web/*|Typed RPC, Web Worker pools, springs and FLIP, virtual lists, IndexedDB and storage.
-3|App and delivery|app, router, head, a11y, flags|Streaming SSR, HTTP/2 and HTTP/3 delivery, the router, hydration and CSP nonces.
-2|UI and styling|h, css, css/tw, sanitize|Typed HTML and SVG builders, the seven-layer typed CSS engine and sanitisers.
+4|Platform suites|rpc, parallel, anim, virtual, validate, i18n, auth, content/markdown, web/*|Typed RPC, Web Worker pools, springs and FLIP, virtual lists, passwords and TOTP, Markdown content, IndexedDB and storage.
+3|App and delivery|app, router, head, a11y, flags|Streaming SSR, gzip, HTTP/2 and HTTP/3 delivery, the router, hydration, CSP nonces and security headers.
+2|UI and styling|h, css, css/tw, sanitize|Typed HTML and SVG builders, including modal dialogs, iframes and responsive images, the seven-layer typed CSS engine and sanitisers.
 1|Reactive core|rx, internal/view, fwerr|Signals, memos, keyed lists, selectors, the owner tree and stable FW error codes.
 0|Browser bridge|window.__FW_DOM__, syscall/js|A Strict-CSP command buffer of template bulk mounts and typed-array ops, with a pure-Go fallback.`
 

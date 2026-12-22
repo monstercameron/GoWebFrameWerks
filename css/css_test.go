@@ -559,9 +559,8 @@ func TestGlobalRulesAndSink(t *testing.T) {
 	renderedGlobals := css.RenderGlobalCSS(globals)
 	for _, want := range []string{
 		`@import url("https://fonts.example.com/inter.css") layer(fw-reset);`,
-		`@layer fw-reset{*,*::before,*::after{box-sizing:border-box;margin:0}}`,
-		`@layer fw-tokens{:root{--bg:#fff;--fg:#111}}`,
-		`@layer fw-tokens{[data-theme="dark"]{--bg:#111}}`,
+		`@layer fw-reset{*,*::before,*::after{box-sizing:border-box;margin:0}[hidden]{display:none!important}}`,
+		`@layer fw-tokens{:root{--bg:#fff;--fg:#111}[data-theme="dark"]{--bg:#111}}`,
 		`@font-face{font-family:Inter;`,
 		`@keyframes fadeIn{0%{opacity:0}100%{opacity:1}}`,
 	} {

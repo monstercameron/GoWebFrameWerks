@@ -238,7 +238,7 @@ func (t *Tabs) listItems() []h.Item {
 
 // List returns ListAttrs grouped into a single composable h.Item.
 func (t *Tabs) List() h.Item {
-	return h.Items(t.listItems()...)
+	return h.Group(t.listItems()...)
 }
 
 // tabItems builds the attributes and handlers that Tab groups into one
@@ -286,7 +286,7 @@ func (t *Tabs) tabItems(idx int) []h.Item {
 
 // Tab returns TabAttrs(idx) grouped into a single composable h.Item.
 func (t *Tabs) Tab(idx int) h.Item {
-	return h.Items(t.tabItems(idx)...)
+	return h.Group(t.tabItems(idx)...)
 }
 
 // panelItems builds the attributes and handlers that Panel groups into one
@@ -308,5 +308,5 @@ func (t *Tabs) panelItems(idx int) []h.Item {
 
 // Panel returns PanelAttrs(idx) grouped into a single composable h.Item.
 func (t *Tabs) Panel(idx int) h.Item {
-	return h.Items(t.panelItems(idx)...)
+	return h.Group(t.panelItems(idx)...)
 }

@@ -2,6 +2,8 @@ package devserver
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -30,6 +32,15 @@ const (
 	findingFormLabel   = "form-label"
 	findingElement     = "element-accessibility"
 	findingFocusTrap   = "focus-trap"
+	findingLowContrast = "low-contrast"
+)
+
+// Where a finding came from (A11yFinding.Via).
+const (
+	viaPageJS       = "page-js"       // the dev client's scan in the page
+	viaChromeAX     = "chrome-ax"     // Chrome's accessibility tree
+	viaChromeAudits = "chrome-audits" // Chrome's Audits.issueAdded
+	viaFocusWalk    = "focus-walk"    // keys sent to the page while walking Tab
 )
 
 // closeControlName matches the name of a control that gets a user out of a dialog.
@@ -56,6 +67,7 @@ type auditPage struct {
 // findingList collects findings once each, inside the audited element.
 type findingList struct {
 	list []mcpserver.A11yFinding
+	via  string // the source stamped on each finding added
 }
 
 func (l *findingList) has(kind, ref string) bool {
@@ -69,6 +81,7 @@ func (l *findingList) add(kind, message string, info elementInfo, details map[st
 	l.list = append(l.list, mcpserver.A11yFinding{
 		Kind: kind, Ref: info.Ref, Element: info.Element, Message: message,
 		Component: info.Component, OwnerID: info.OwnerID, Source: info.Source, Details: details,
+		Via: l.via,
 	})
 }
 
@@ -78,10 +91,12 @@ type nodeFault struct {
 	kind    string
 	message string
 	details map[string]any
+	via     string
 }
 
 // A11yAudit implements mcpserver.AgentA11yHub. It needs a managed browser.
 func (h *AgentHub) A11yAudit(ctx context.Context, sessionID string, req mcpserver.A11yAuditRequest) (mcpserver.A11yAudit, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	sid, mb, err := h.sessionBrowser(sessionID)
 	if err != nil {
 		return mcpserver.A11yAudit{}, err
@@ -95,6 +110,12 @@ func (h *AgentHub) A11yAudit(ctx context.Context, sessionID string, req mcpserve
 	// The focus walk sends keys, so it must not interleave with fw_drive.
 	mb.inputMu.Lock()
 	defer mb.inputMu.Unlock()
+	return auditLocked(ctx, sid, mb, req)
+}
+
+// auditLocked runs the audit on mb. The caller holds mb.inputMu: fw_matrix holds
+// it for the whole run and audits each cell this way.
+func auditLocked(ctx context.Context, sid string, mb *ManagedBrowser, req mcpserver.A11yAuditRequest) (mcpserver.A11yAudit, error) {
 	page := mb.page
 	defer func() { _ = page.ReleaseObjectGroup(ctx, a11yObjectGroup) }() // handles also go when the page navigates
 
@@ -110,7 +131,7 @@ func (h *AgentHub) A11yAudit(ctx context.Context, sessionID string, req mcpserve
 		Environment: mcpserver.A11yEnvironment{ColorScheme: scan.ColorScheme, ForcedColors: scan.ForcedColors, ReducedMotion: scan.ReducedMotion},
 		Timestamp:   time.Now().UTC().Format(time.RFC3339),
 	}
-	found := &findingList{list: []mcpserver.A11yFinding{}}
+	found := &findingList{list: []mcpserver.A11yFinding{}, via: viaPageJS}
 	for i := range scan.Findings {
 		f := &scan.Findings[i]
 		found.add(f.Kind, f.Message, f.Info, f.Details)
@@ -131,6 +152,7 @@ func (h *AgentHub) A11yAudit(ctx context.Context, sessionID string, req mcpserve
 		return mcpserver.A11yAudit{}, err
 	}
 
+	found.via = viaFocusWalk
 	stops, notes, err := focusAudit(ctx, mb, req.Ref, scan.TabStops, found)
 	if err != nil {
 		return mcpserver.A11yAudit{}, err
@@ -154,7 +176,7 @@ func unnamedNodes(ctx context.Context, page *cdp.Session) ([]nodeFault, error) {
 			continue
 		}
 		out = append(out, nodeFault{node: n.BackendDOMNodeID, kind: findingMissingName,
-			message: "this " + role + " has no accessible name", details: map[string]any{"role": role}})
+			message: "this " + role + " has no accessible name", details: map[string]any{"role": role}, via: viaChromeAX})
 	}
 	return out, nil
 }
@@ -165,21 +187,25 @@ func unnamedNodes(ctx context.Context, page *cdp.Session) ([]nodeFault, error) {
 // issues mostly for what the page held when it loaded, so the page scan checks
 // label targets itself.
 func auditIssues(ctx context.Context, page *cdp.Session) (faults []nodeFault, note string, err error) {
-	var target struct {
-		TargetInfo cdp.TargetInfo `json:"targetInfo"`
-	}
-	if err := page.Call(ctx, "Target.getTargetInfo", nil, &target); err != nil {
+	target, err := page.CurrentTarget(ctx)
+	if err != nil {
 		return nil, "", err
 	}
-	audit, err := page.Client().Attach(ctx, target.TargetInfo.TargetID)
+	audit, err := page.Client().Attach(ctx, target.TargetID)
 	if err != nil {
 		return nil, "", err
 	}
 	defer func() {
 		// The session also ends with the browser, so a failed detach leaks nothing.
-		_ = page.Client().Browser().Call(context.WithoutCancel(ctx), "Target.detachFromTarget", map[string]any{"sessionId": audit.ID()}, nil)
+		_ = page.Client().DetachFromTarget(context.WithoutCancel(ctx), audit.ID())
 	}()
-	sub := audit.Subscribe("Audits.issueAdded", auditIssueBuffer)
+	// Chrome's Audits domain sends form-label issues here. On the Chrome build
+	// probed for #139 it sent no colour-contrast or duplicate-id issue: Enable
+	// replayed only two form-label issues, and Audits.checkContrast answered
+	// FW-CDP-UNSUPPORTED. Contrast and duplicate IDs therefore stay with the
+	// page scan (fwContrast and the duplicate-id check in a11y_scripts.go), which
+	// is also why a contrast issue from Audits is only accepted, never required.
+	sub := audit.Subscribe(cdp.EventAuditIssueAdded, auditIssueBuffer)
 	defer sub.Close()
 	if err := audit.Enable(ctx, "Audits"); err != nil {
 		if cdp.CodeOf(err) == cdp.CodeUnsupported {
@@ -204,6 +230,10 @@ func drainIssues(sub *cdp.Subscription) []nodeFault {
 			if !ok {
 				return out
 			}
+			if f, ok := contrastFault(ev.Params); ok {
+				out = append(out, f)
+				continue
+			}
 			issue, err := cdp.DecodeAuditIssue(ev.Params)
 			if err != nil {
 				continue
@@ -227,11 +257,11 @@ func issueFault(issue cdp.AuditIssue) (nodeFault, bool) {
 			return nodeFault{}, false
 		}
 		return nodeFault{node: d.Generic.ViolatingNodeID, kind: findingFormLabel,
-			message: "Chrome reports " + typ, details: map[string]any{"errorType": typ}}, true
+			message: "Chrome reports " + typ, details: map[string]any{"errorType": typ}, via: viaChromeAudits}, true
 	case d.ElementAccessibility != nil:
 		e := d.ElementAccessibility
 		return nodeFault{node: e.NodeID, kind: findingElement,
-			message: "Chrome reports " + e.Reason, details: map[string]any{"reason": e.Reason}}, true
+			message: "Chrome reports " + e.Reason, details: map[string]any{"reason": e.Reason}, via: viaChromeAudits}, true
 	}
 	return nodeFault{}, false
 }
@@ -266,6 +296,7 @@ func addNodeFaults(ctx context.Context, page *cdp.Session, scopeRef string, faul
 			}
 		case f.kind == findingFormLabel && (broken || found.has(findingMissingName, info.Ref)):
 		default:
+			found.via = f.via
 			found.add(f.kind, f.message, info, f.details)
 		}
 	}
@@ -394,4 +425,34 @@ func focusAudit(ctx context.Context, mb *ManagedBrowser, scopeRef string, tabSto
 	}
 	found.add(findingFocusTrap, "Tab and Shift+Tab stay inside this element, Escape does not release focus and it has no close control", box, map[string]any{"loop": loop})
 	return order, notes, nil
+}
+
+// contrastFault reads a colour-contrast issue from an Audits.issueAdded event.
+// cdp.DecodeAuditIssue decodes only the generic and element-accessibility details,
+// so this reads colorContrastIssueDetails itself, with the protocol's field names
+// (nodeId, contrastRatio, thresholdAA). The page scan stays the contrast source
+// on the probed Chrome; a contrast issue from Chrome is used only when it arrives,
+// and the page scan's finding for the same element wins (findingList.has).
+func contrastFault(params json.RawMessage) (nodeFault, bool) {
+	var ev struct {
+		Issue struct {
+			Details struct {
+				Contrast *struct {
+					NodeID        int     `json:"nodeId"`
+					ContrastRatio float64 `json:"contrastRatio"`
+					ThresholdAA   float64 `json:"thresholdAA"`
+				} `json:"colorContrastIssueDetails"`
+			} `json:"details"`
+		} `json:"issue"`
+	}
+	if json.Unmarshal(params, &ev) != nil || ev.Issue.Details.Contrast == nil {
+		return nodeFault{}, false
+	}
+	c := ev.Issue.Details.Contrast
+	if c.NodeID == 0 {
+		return nodeFault{}, false
+	}
+	return nodeFault{node: c.NodeID, kind: findingLowContrast, via: viaChromeAudits,
+		message: fmt.Sprintf("Chrome reports text contrast %.2f:1, below %.1f:1", c.ContrastRatio, c.ThresholdAA),
+		details: map[string]any{"contrastRatio": c.ContrastRatio, "thresholdAA": c.ThresholdAA}}, true
 }

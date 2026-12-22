@@ -1,0 +1,134 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>grpc-ws browser probe</title>
+<script>
+"use strict";
+// Runs the messaging, cancellation and drain fixtures over one WebSocket per
+// scenario, then posts the result to /_probe/result. The page speaks grpc-ws.v1
+// frames directly; stream 1 carries each RPC.
+const lane = "__LANE__";
+const wsURL = "wss://" + location.host + "/_fw/grpc-ws";
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function frame(type, payload) {
+  const body = payload || new Uint8Array(0);
+  const out = new Uint8Array(10 + body.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 1);
+  out[4] = type;
+  view.setUint32(6, body.length);
+  out.set(body, 10);
+  return out;
+}
+
+function openPayload(method) {
+  const m = enc.encode(method);
+  const out = new Uint8Array(2 + m.length + 8 + 2);
+  new DataView(out.buffer).setUint16(0, m.length);
+  out.set(m, 2);
+  return out;
+}
+
+function lpm(text) {
+  const data = enc.encode(text);
+  const out = new Uint8Array(5 + data.length);
+  new DataView(out.buffer).setUint32(1, data.length);
+  out.set(data, 5);
+  return out;
+}
+
+function hex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// open returns a socket that has completed the WebSocket handshake with the
+// grpc-ws.v1 subprotocol, or rejects when the handshake fails.
+function open() {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsURL, "grpc-ws.v1");
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => resolve(ws);
+    ws.onerror = () => reject(new Error("handshake failed"));
+    ws.onclose = () => reject(new Error("closed before open"));
+  });
+}
+
+// collect reads frames for stream 1 until a TRAILERS frame arrives.
+function collect(ws) {
+  return new Promise((resolve) => {
+    const got = { data: [], trailers: null, closed: false };
+    ws.onmessage = (event) => {
+      const f = new Uint8Array(event.data);
+      const type = f[4];
+      const length = new DataView(f.buffer, f.byteOffset).getUint32(6);
+      const payload = f.subarray(10, 10 + length);
+      if (type === 2) {
+        got.data.push(dec.decode(payload.subarray(5)));
+      } else if (type === 4) {
+        got.trailers = hex(payload);
+        resolve(got);
+      }
+    };
+    ws.onclose = () => {
+      got.closed = true;
+      resolve(got);
+    };
+  });
+}
+
+async function echo() {
+  const ws = await open();
+  const done = collect(ws);
+  ws.send(frame(1, openPayload("/probe.Service/Echo")));
+  ws.send(frame(2, lpm("hello")));
+  ws.send(frame(3));
+  const got = await done;
+  ws.close();
+  return { subprotocol: ws.protocol, data: got.data, trailers: got.trailers };
+}
+
+// cancel resets the stream while the backend call is still blocked. The
+// backend records whether its request context ended; the driver checks that.
+async function cancel() {
+  const ws = await open();
+  ws.send(frame(1, openPayload("/probe.Service/Slow")));
+  ws.send(frame(2, lpm("cancel")));
+  ws.send(frame(3));
+  await fetch("/_probe/started?kind=cancel", { method: "POST" });
+  ws.send(frame(5, new Uint8Array([0, 0, 0, 1])));
+  ws.close();
+  return { resetSent: true };
+}
+
+async function drain() {
+  const ws = await open();
+  const done = collect(ws);
+  ws.send(frame(1, openPayload("/probe.Service/Slow")));
+  ws.send(frame(2, lpm("drain")));
+  ws.send(frame(3));
+  await fetch("/_probe/started?kind=drain", { method: "POST" });
+  const got = await done;
+  ws.close();
+  let refused = false;
+  try {
+    const late = await open();
+    late.close();
+  } catch (_) {
+    refused = true;
+  }
+  return { data: got.data, trailers: got.trailers, refusedAfterDrain: refused };
+}
+
+(async () => {
+  const result = { lane, page: location.protocol };
+  try {
+    result.echo = await echo();
+    result.cancel = await cancel();
+    result.drain = await drain();
+  } catch (error) {
+    result.error = String(error);
+  }
+  await fetch("/_probe/result", { method: "POST", body: JSON.stringify(result) });
+})();
+</script>

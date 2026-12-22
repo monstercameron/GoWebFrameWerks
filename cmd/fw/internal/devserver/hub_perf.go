@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/builder"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/perf"
@@ -32,17 +33,18 @@ const (
 // startMetrics prepares a new page for fw_metrics, before its first navigation.
 func startMetrics(ctx context.Context, page *cdp.Session) error {
 	// Chrome ignores new-document scripts while the Page domain is off.
-	for _, method := range []string{"Page.enable", "Performance.enable"} {
-		if err := page.Call(ctx, method, nil, nil); err != nil {
-			return err
-		}
+	if err := page.Enable(ctx, "Page"); err != nil {
+		return err
 	}
-	return page.Call(ctx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": perf.VitalsScript}, nil)
+	if err := page.PerformanceEnable(ctx); err != nil {
+		return err
+	}
+	return page.AddScriptOnNewDocument(ctx, perf.VitalsScript)
 }
 
 // Trace implements mcpserver.AgentPerfHub.
-func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.TraceRequest) (mcpserver.TraceReport, error) {
-	var rep mcpserver.TraceReport
+func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.TraceRequest) (rep mcpserver.TraceReport, err error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return rep, err
@@ -62,25 +64,25 @@ func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.Tr
 		categories = append(slices.Clone(categories), "blink.user_timing")
 	}
 
-	done := mb.page.Subscribe("Tracing.tracingComplete", 1)
+	done := mb.page.Subscribe(cdp.EventTracingComplete, 1)
 	defer done.Close()
 	restore, err := throttle(ctx, mb, req.RecordOptions)
 	if err != nil {
 		return rep, err
 	}
-	defer restore()
-	err = mb.page.Call(ctx, "Tracing.start", map[string]any{
-		"transferMode": "ReturnAsStream",
-		"streamFormat": "json",
-		"traceConfig":  map[string]any{"includedCategories": categories, "excludedCategories": []string{"*"}},
-	}, nil)
+	defer func() {
+		if rerr := restore(); rerr != nil && err == nil {
+			rep, err = mcpserver.TraceReport{}, rerr
+		}
+	}()
+	err = mb.page.TracingStart(ctx, categories)
 	if err != nil {
 		return rep, perfError("start tracing", err)
 	}
 	ended := false
 	defer func() {
 		if !ended { // leave the browser ready for the next recording
-			_ = mb.page.Call(context.WithoutCancel(ctx), "Tracing.end", nil, nil)
+			_ = mb.page.TracingEnd(context.WithoutCancel(ctx))
 		}
 	}()
 	if _, err := mb.page.Evaluate(ctx, perf.PageStartScript, false); err != nil {
@@ -102,7 +104,7 @@ func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.Tr
 	}
 
 	ended = true
-	if err := mb.page.Call(ctx, "Tracing.end", nil, nil); err != nil {
+	if err := mb.page.TracingEnd(ctx); err != nil {
 		return rep, perfError("end tracing", err)
 	}
 	var complete struct {
@@ -135,8 +137,8 @@ func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.Tr
 }
 
 // CPUProfile implements mcpserver.AgentPerfHub.
-func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserver.CPUProfileRequest) (mcpserver.CPUProfileReport, error) {
-	var rep mcpserver.CPUProfileReport
+func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserver.CPUProfileRequest) (rep mcpserver.CPUProfileReport, err error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return rep, err
@@ -152,34 +154,43 @@ func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserv
 	if err != nil {
 		return rep, err
 	}
-	defer restore()
-	for _, step := range []struct {
-		method string
-		params any
-	}{
-		{"Profiler.enable", nil},
-		{"Profiler.setSamplingInterval", map[string]any{"interval": perf.SamplingIntervalMicros}},
-		{"Profiler.start", nil},
-	} {
-		if err := mb.page.Call(ctx, step.method, step.params, nil); err != nil {
-			return rep, perfError("start the CPU profiler", err)
+	defer func() {
+		if rerr := restore(); rerr != nil && err == nil {
+			rep, err = mcpserver.CPUProfileReport{}, rerr
 		}
+	}()
+	if err := mb.page.ProfilerEnable(ctx); err != nil {
+		return rep, perfError("start the CPU profiler", err)
 	}
-	defer func() { _ = mb.page.Call(context.WithoutCancel(ctx), "Profiler.disable", nil, nil) }()
+	if err := mb.page.ProfilerSetSamplingInterval(ctx, perf.SamplingIntervalMicros); err != nil {
+		return rep, perfError("start the CPU profiler", err)
+	}
+	if err := mb.page.ProfilerStart(ctx); err != nil {
+		return rep, perfError("start the CPU profiler", err)
+	}
+	defer func() { _ = mb.page.ProfilerDisable(context.WithoutCancel(ctx)) }()
 	started := time.Now()
 	drive, err := h.exercise(ctx, mb, req.RecordOptions)
 	if err != nil {
 		return rep, err
 	}
-	var out struct {
-		Profile perf.CPUProfile `json:"profile"`
-	}
-	if err := mb.page.Call(ctx, "Profiler.stop", nil, &out); err != nil {
+	raw, err := mb.page.ProfilerStop(ctx)
+	if err != nil {
 		return rep, perfError("stop the CPU profiler", err)
 	}
-	data, sum, err := perf.Convert(out.Profile, moduleNames(h.projectDir), req.TopN, started.UnixNano())
+	var profile perf.CPUProfile
+	if err := json.Unmarshal(raw, &profile); err != nil {
+		return rep, perfError("stop the CPU profiler", err)
+	}
+	names := moduleNames(h.projectDir)
+	locate, warning := perf.WasmLocator(builder.DevOutDir(h.projectDir))
+	names.Locate = locate
+	data, sum, err := perf.Convert(profile, names, req.TopN, started.UnixNano())
 	if err != nil {
 		return rep, err
+	}
+	if warning != "" {
+		sum.Warnings = append(sum.Warnings, warning)
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return rep, perfError("write the profile", err)
@@ -189,6 +200,7 @@ func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserv
 
 // Metrics implements mcpserver.AgentPerfHub.
 func (h *AgentHub) Metrics(ctx context.Context, sessionID string) (perf.Metrics, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return perf.Metrics{}, err
@@ -215,6 +227,40 @@ func (h *AgentHub) Metrics(ctx context.Context, sessionID string) (perf.Metrics,
 		return perf.Metrics{}, perfError("the page holds no Web Vitals collector; reopen it with fw_browser_open", nil)
 	}
 	return m, nil
+}
+
+// profile implements fw_profile. The scale profile is cleared, the actions run
+// through Drive and the profile is read afterwards. A managed browser therefore
+// runs them as trusted input, and a tab a person opened gets the in-page driver
+// with trusted:false.
+func (h *AgentHub) profile(ctx context.Context, sessionID string, opts mcpserver.ProfileRequest) (mcpserver.ProfileReport, error) {
+	var rep mcpserver.ProfileReport
+	var none struct{}
+	if _, err := h.callSessionRPC(ctx, sessionID, "profile", map[string]any{"phase": "start", "reset": opts.Reset}, inPageDriveTimeout, &none); err != nil {
+		return rep, err
+	}
+	var drive *mcpserver.DriveResult
+	if len(opts.Actions) > 0 {
+		res, err := h.Drive(ctx, sessionID, opts.Actions)
+		if err != nil {
+			return rep, err
+		}
+		drive = &res
+	}
+	sid, err := h.callSessionRPC(ctx, sessionID, "profile", map[string]any{"phase": "stop", "topN": opts.TopN}, inPageDriveTimeout, &rep)
+	if err != nil {
+		return mcpserver.ProfileReport{}, err
+	}
+	rep.SessionID = sid
+	rep.Reset = opts.Reset
+	rep.Drive = drive
+	if rep.TopWatchers == nil {
+		rep.TopWatchers = []mcpserver.RecomputeStat{}
+	}
+	if rep.TopListCopies == nil {
+		rep.TopListCopies = []mcpserver.ListCopyStat{}
+	}
+	return rep, nil
 }
 
 // exercise runs the actions of a recording and waits out its duration.
@@ -248,9 +294,11 @@ func (h *AgentHub) exercise(ctx context.Context, mb *ManagedBrowser, o mcpserver
 
 // throttle applies the CPU and network limits of a recording and returns the
 // function that puts back what fw_emulate and fw_offline have in force by then.
-func throttle(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions) (func(), error) {
+// The returned function reports a failed restore: the page would otherwise keep
+// the recording's limits while the agent believes the emulation is back.
+func throttle(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions) (func() error, error) {
 	if o.CPUThrottle == 0 && o.Network == "" {
-		return func() {}, nil
+		return func() error { return nil }, nil
 	}
 	limited := func(env mcpserver.EmulationState) mcpserver.EmulationState {
 		if o.CPUThrottle != 0 {
@@ -281,13 +329,16 @@ func throttle(ctx context.Context, mb *ManagedBrowser, o mcpserver.RecordOptions
 		}
 		return nil
 	}
-	restore := func() {
+	restore := func() error {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revertTimeout)
 		defer cancel()
-		_ = move(rctx, true) // it fails only when the browser is gone, which ends the overrides too
+		if err := move(rctx, true); err != nil {
+			return perfError("restore the page's emulated environment", err)
+		}
+		return nil
 	}
 	if err := move(ctx, false); err != nil {
-		restore()
+		_ = restore() // the first error is the one to report
 		return nil, perfError("throttle the page", err)
 	}
 	return restore, nil

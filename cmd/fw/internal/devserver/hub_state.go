@@ -3,6 +3,7 @@ package devserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -118,7 +119,11 @@ func (h *AgentHub) consoleCrash(sid string) (*mcpserver.CrashReport, error) {
 			Stack:     diag.ClassifyStack(e.Text),
 			Timestamp: e.Time,
 		}
-		if len(e.Stack) > 0 {
+		if len(rep.Stack.App) > 0 {
+			// The Go trace a fwdev build prints names the call that failed.
+			f := rep.Stack.App[0]
+			rep.Where = fmt.Sprintf("%s (%s:%d)", f.Function, f.File, f.Line)
+		} else if len(e.Stack) > 0 {
 			f := e.Stack[0]
 			rep.Where = f.Function
 			if len(rep.Stack.App)+len(rep.Stack.Framework)+len(rep.Stack.Platform) == 0 {
@@ -141,6 +146,7 @@ func (h *AgentHub) consoleCrash(sid string) (*mcpserver.CrashReport, error) {
 // ComponentScreenshot implements mcpserver.ComponentScreenshotHub for managed
 // browsers: a PNG of the component's box.
 func (h *AgentHub) ComponentScreenshot(ctx context.Context, sessionID string, box mcpserver.ComponentBox) (string, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		var coded *browserError

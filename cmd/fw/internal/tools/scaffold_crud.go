@@ -465,9 +465,9 @@ type appState struct {
 
 func newAppState(ctx context.Context) *appState {
 	items := rx.NewKeyedListEqual[string, {{ENTITY}}](nil, func(v {{ENTITY}}) string { return v.ID }, Equal{{ENTITY}})
-	search := rx.New("")
-	filter := rx.New("all")
-	sortBy := rx.New("priority")
+	search := rx.New("").DevKey("search")
+	filter := rx.New("all").DevKey("filter")
+	sortBy := rx.New("priority").DevKey("sortBy")
 	selectedID := rx.New("")
 	draftStore := rx.NewStore({{ENTITY}}{Priority: 3})
 
@@ -905,6 +905,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					tw.Class("flex items-center gap-2 flex-1 min-w-60"),
 					h.Input(
 						h.Type("search"),
+						h.Attr("name", "search"),
 						h.TestID("crud-search"),
 						h.Aria("label", "Search {{LABEL_PLURAL}}"),
 						h.Placeholder("Filter {{LABEL_PLURAL}}..."),
@@ -913,6 +914,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					),
 					h.Select(
 						h.TestID("crud-sort"),
+						h.Attr("name", "sort"),
 						h.Aria("label", "Sort {{LABEL_PLURAL}}"),
 						tw.Class("px-3 py-1.5 border border-slate-300 rounded-md text-sm bg-white"),
 						h.BindSelect(st.sortBy),
@@ -959,6 +961,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					tw.Class("flex items-center gap-3 flex-1 min-w-0"),
 					h.Input(
 						h.Type("checkbox"),
+						h.Attr("name", "done"),
 						h.TestID("toggle-"+id),
 						h.Aria("label", "Toggle {{LABEL}} completion"),
 						h.BindCheckedFn(

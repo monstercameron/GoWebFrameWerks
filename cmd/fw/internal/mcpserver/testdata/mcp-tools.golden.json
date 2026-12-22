@@ -1428,15 +1428,23 @@
           "type": "object"
         },
         "checks": {
-          "description": "Default screenshot, overflow, console",
+          "description": "Default screenshot, overflow, console. Any of screenshot, overflow, console, text, layoutShift, a11y",
           "items": {
             "enum": [
               "screenshot",
               "overflow",
               "console",
               "text",
-              "layoutShift"
+              "layoutShift",
+              "a11y"
             ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "components": {
+          "description": "Component names (fw_component) to crop in every cell",
+          "items": {
             "type": "string"
           },
           "type": "array"
@@ -1518,6 +1526,10 @@
               "description": "Close code: 1000 (default) or 3000-4999",
               "type": "integer"
             },
+            "method": {
+              "description": "Close the socket that carried a gRPC-WS call of this method, e.g. /pkg.Service/Call (instead of url)",
+              "type": "string"
+            },
             "reason": {
               "description": "Close reason",
               "type": "string"
@@ -1543,6 +1555,10 @@
               },
               "body": {
                 "description": "Response body: a string as is, anything else as JSON"
+              },
+              "bodyBase64": {
+                "description": "Response body as exact bytes, base64: encode the value with the app's codec for a binary procedure (instead of body)",
+                "type": "string"
               },
               "delayMs": {
                 "description": "Hold the request this long (at most 60000)",
@@ -1938,6 +1954,61 @@
     }
   },
   {
+    "name": "fw_replay_run",
+    "inputSchema": {
+      "properties": {
+        "appFactory": {
+          "description": "Go expression returning the *app.App for the testkit target, for example mypkg.NewApp()",
+          "type": "string"
+        },
+        "headless": {
+          "description": "Replay in the testkit instead of a browser",
+          "type": "boolean"
+        },
+        "imports": {
+          "description": "Import paths the appFactory expression needs (testkit target)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (browser target)",
+          "type": "string"
+        },
+        "path": {
+          "description": "Project-scoped path to a .fwreplay.json session file (optional if sessionJson is set)",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Managed browser session to replay into (browser target)",
+          "type": "string"
+        },
+        "sessionJson": {
+          "description": "Inline .fwreplay.json session JSON (optional if path is set)",
+          "type": "string"
+        },
+        "stampHashes": {
+          "description": "Return the session with the DOM hash of every replayed step",
+          "type": "boolean"
+        },
+        "stopAtStep": {
+          "description": "Replay only steps up to this 1-based sequence number",
+          "type": "integer"
+        },
+        "target": {
+          "description": "browser or testkit (default browser when sessionId is set or headless is false)",
+          "type": "string"
+        },
+        "withHTML": {
+          "description": "With stampHashes, also keep each step's serialized DOM so a later divergence has a diff",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_replay_to_test",
     "inputSchema": {
       "properties": {
@@ -2197,6 +2268,18 @@
     }
   },
   {
+    "name": "fw_server_log",
+    "inputSchema": {
+      "properties": {
+        "lines": {
+          "description": "Recent lines to return (default 200, at most 500)",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_session_list",
     "inputSchema": {
       "properties": {},
@@ -2268,6 +2351,10 @@
         "async": {
           "description": "Run size analysis asynchronously",
           "type": "boolean"
+        },
+        "page": {
+          "description": "Dist directory or HTML file inside the project, or the http(s) URL of a running app, whose CSS is split by source",
+          "type": "string"
         },
         "wasmPath": {
           "description": "Path to built .wasm file",
@@ -2461,6 +2548,21 @@
     }
   },
   {
+    "name": "fw_test_failures",
+    "inputSchema": {
+      "properties": {
+        "runId": {
+          "description": "runId returned by fw_test_run",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_test_run",
     "inputSchema": {
       "properties": {
@@ -2644,6 +2746,7 @@
             "textPresent",
             "signalEquals",
             "networkIdle",
+            "noPendingResources",
             "consoleMatch"
           ],
           "type": "string"
@@ -2709,6 +2812,71 @@
       },
       "required": [
         "condition"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_wasm_debug",
+    "inputSchema": {
+      "properties": {
+        "actions": {
+          "description": "fw_drive actions to run while the breakpoints are set",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "file": {
+          "description": "Go source file, matched from the end of its path, such as ui/app.go",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed with actions)",
+          "type": "string"
+        },
+        "line": {
+          "description": "Go source line to break at",
+          "type": "integer"
+        },
+        "memory": {
+          "description": "Raw page memory to read at the pause",
+          "properties": {
+            "addr": {
+              "description": "Byte address in linear memory",
+              "type": "integer"
+            },
+            "len": {
+              "description": "Bytes to read, at most 4096",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "addr",
+            "len"
+          ],
+          "type": "object"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        },
+        "step": {
+          "description": "Go lines to step after the pause, at most 20",
+          "type": "integer"
+        },
+        "stepInto": {
+          "description": "Enter the functions a line calls while stepping (default: step over them)",
+          "type": "boolean"
+        },
+        "timeoutMs": {
+          "description": "How long to wait for the pause, at most 30000 (default 5000)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "line"
       ],
       "type": "object"
     }

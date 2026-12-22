@@ -192,6 +192,8 @@ type consoleResult struct {
 	Entries []struct {
 		Level  string `json:"level"`
 		Source string `json:"source"`
+		Kind   string `json:"kind"`
+		Code   string `json:"code"`
 		Text   string `json:"text"`
 	} `json:"entries"`
 }
@@ -721,6 +723,10 @@ func exercise(t *testing.T, s *session) {
 	if profile.Drive == nil || !profile.Drive.Passed || !strings.Contains(profile.Summary, "Scale Profile") {
 		t.Errorf("fw_profile: got %+v, want a passed drive and a summary", profile)
 	}
+	// The actions run as trusted input in a managed browser, between the start and the stop of the profile.
+	if profile.Drive != nil && !profile.Drive.Trusted {
+		t.Errorf("fw_profile drive: got trusted=false, want trusted input in a managed browser")
+	}
 
 	checkPerformanceTools(t, s)
 
@@ -746,10 +752,72 @@ func exercise(t *testing.T, s *session) {
 		t.Errorf("fw_export_test: got %.300s, want a Go test", exported.Code)
 	}
 
+	// Replay: a stamped run of a navigate and a click records the hash of every
+	// step, and the stamped session replays against the same page with the same
+	// hashes on every step.
+	const bridgeReplay = `{"formatVersion":1,"initialURL":"/","steps":[` +
+		`{"seq":1,"offsetMs":0,"kind":"navigate","target":"/"},` +
+		`{"seq":2,"offsetMs":1,"kind":"click","selector":"#inc"}]}`
+	var stamped struct {
+		OK      bool            `json:"ok"`
+		Session json.RawMessage `json:"session"`
+		Steps   []struct {
+			Status   string `json:"status"`
+			DOMHash  string `json:"domHash"`
+			Expected string `json:"expectedDOMHash"`
+			Error    string `json:"error"`
+		} `json:"steps"`
+	}
+	// A hard reload resets the page's state, so each run starts from the same page.
+	freshPage := func() {
+		t.Helper()
+		s.ok(t, "fw_reload", map[string]any{"hard": true}, nil)
+		s.waitText(t, "Bridge fixture")
+		s.ready(t)
+	}
+	replayArgs := func(sessionJSON string, extra map[string]any) map[string]any {
+		args := map[string]any{"sessionId": s.sid, "sessionJson": sessionJSON}
+		if s.lease != "" {
+			args["leaseId"] = s.lease
+		}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return args
+	}
+	freshPage()
+	s.ok(t, "fw_replay_run", replayArgs(bridgeReplay, map[string]any{"stampHashes": true, "withHTML": true}), &stamped)
+	if !stamped.OK || len(stamped.Steps) != 2 || len(stamped.Session) == 0 {
+		t.Fatalf("fw_replay_run stamp: got ok=%v steps=%+v session=%d bytes, want a stamped session of 2 steps", stamped.OK, stamped.Steps, len(stamped.Session))
+	}
+	var replayed struct {
+		OK         bool            `json:"ok"`
+		Divergence json.RawMessage `json:"divergence"`
+		Steps      []struct {
+			Status   string `json:"status"`
+			DOMHash  string `json:"domHash"`
+			Expected string `json:"expectedDOMHash"`
+			Error    string `json:"error"`
+		} `json:"steps"`
+	}
+	freshPage()
+	s.ok(t, "fw_replay_run", replayArgs(string(stamped.Session), nil), &replayed)
+	if !replayed.OK || (len(replayed.Divergence) > 0 && string(replayed.Divergence) != "null") {
+		t.Errorf("fw_replay_run: got ok=%v divergence=%s, want the stamped session to replay clean", replayed.OK, replayed.Divergence)
+	}
+	for i, st := range replayed.Steps {
+		if st.Status != "ok" || st.Expected == "" || st.Expected != st.DOMHash {
+			t.Errorf("fw_replay_run step %d: got status %q hash %q, want ok with the recorded hash %q", i+1, st.Status, st.DOMHash, st.Expected)
+		}
+	}
+
 	// No CSP violation and no console error up to here.
 	if errs := s.console(t, map[string]any{"level": "error"}); len(errs.Entries) != 0 {
 		t.Errorf("console errors before the deliberate panic: %+v\nnetwork: %.2000s", errs.Entries,
 			s.call(t, "fw_network", map[string]any{}).raw)
+	}
+	if csp := s.console(t, map[string]any{"source": "csp"}); len(csp.Entries) != 0 {
+		t.Errorf("securitypolicyviolation before the faults: %+v", csp.Entries)
 	}
 
 	// A panic in a handler.
@@ -768,6 +836,7 @@ func exercise(t *testing.T, s *session) {
 	if crash.Crash == nil || !strings.Contains(crash.Crash.Message, "fixture handler panic") {
 		t.Errorf("fw_crash_report: got %.600s, want the panic", raw)
 	}
+	checkNestedPanic(t, s)
 
 	// Going back may restore the first page from the back-forward cache, where it
 	// held no socket: it must reconnect and answer again.
@@ -801,15 +870,32 @@ func exercise(t *testing.T, s *session) {
 	reload(false, 7)
 	reload(true, 0)
 
-	// The only console errors of the whole session are the deliberate panic, and
-	// no page load raised a securitypolicyviolation.
-	for _, e := range s.console(t, map[string]any{"level": "error"}).Entries {
-		if !strings.Contains(e.Text, "fixture handler panic") {
-			t.Errorf("unexpected console error: %+v", e)
-		}
+	// The #faults button raises three cases through the app's own handler: a
+	// rejected promise, a framework warning and a CSP violation. fw_console must
+	// show each, and they are the only errors the session has apart from the panic.
+	s.drive(t, map[string]any{"type": "click", "selector": "#faults"})
+	s.ok(t, "fw_wait_for", map[string]any{"condition": "consoleMatch", "contains": "fixture rejection"}, nil)
+	s.ok(t, "fw_wait_for", map[string]any{"condition": "consoleMatch", "contains": "FW-APP-BLOCKING-HANDLER"}, nil)
+	s.ok(t, "fw_wait_for", map[string]any{"condition": "consoleMatch", "source": "csp"}, nil)
+	all := s.console(t, map[string]any{}).Entries
+	var rejected, warned, violated bool
+	for _, e := range all {
+		rejected = rejected || (e.Source == "js" && e.Kind == "rejection" && strings.Contains(e.Text, "fixture rejection"))
+		warned = warned || (e.Source == "framework" && e.Code == "FW-APP-BLOCKING-HANDLER" && e.Level == "warn")
+		violated = violated || e.Source == "csp"
 	}
-	if csp := s.console(t, map[string]any{"source": "csp"}); len(csp.Entries) != 0 {
-		t.Errorf("securitypolicyviolation events: %+v", csp.Entries)
+	if !rejected || !warned || !violated {
+		t.Errorf("fw_console after #faults: rejection=%v framework warning=%v csp=%v, want all three: %+v", rejected, warned, violated, all)
+	}
+	for _, e := range s.console(t, map[string]any{"level": "error"}).Entries {
+		// The CSP violation also comes back as an audit issue, which is the same fault.
+		if e.Source == "csp" || (e.Source == "audit" && strings.Contains(e.Code, "ContentSecurityPolicy")) ||
+			strings.Contains(e.Text, "fixture handler panic") || strings.Contains(e.Text, "fixture rejection") ||
+			// The panic checkNestedPanic raises.
+			strings.Contains(e.Text, "index out of range [7]") {
+			continue
+		}
+		t.Errorf("unexpected console error: %+v", e)
 	}
 
 	// Closing leaves no process.

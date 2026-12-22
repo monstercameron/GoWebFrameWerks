@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ func normalizeAssetsFS(fsys fs.FS) (fs.FS, assetRefs, *manifestFile) {
 	refs.wasmExec = mf.Assets.WasmExec
 	refs.loader = mf.Assets.Loader
 	refs.sri = mf.SRI
+	refs.sizes = mf.Sizes
 	return fsys, refs, &mf
 }
 
@@ -97,6 +99,8 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		nonceFn:       defaultCSPNonce,
 		streamTimeout: defaultStreamTimeout,
 		preWasmSwap:   true,
+		security:      defaultSecurityHeaders(),
+		compression:   compressionDefaults,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -112,6 +116,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		cfg.nonceFn = defaultCSPNonce
 	}
 	readiness := &readinessState{}
+	compiledCSP := cfg.security.csp.compile(cfg.imagePreviews)
 
 	assetsFS, assets, mf := normalizeAssetsFS(cfg.assets)
 	if assets.buildHash == "" {
@@ -170,6 +175,10 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		swBytes = pwa.ServiceWorkerJS(pwaCfg)
 	}
 
+	earlyLinks := earlyHintLinksFor(opts, assets, a.clientLoadMode())
+	publicCache := publicCachePolicyFor(opts)
+	exporter := newPrerenderExporter(a, &cfg, compiledCSP, assets, effectiveBuild)
+	prerendered := newPrerenderedSite(a, &cfg, assets, effectiveBuild)
 	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if cfg.resolvedPeer {
@@ -252,14 +261,35 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 
 		if strings.HasPrefix(p, "/_fw/assets/") {
 			applyAssetIsolationHeaders(w.Header(), cfg.coiEnabled, cfg.coepMode)
+			if a.serveExternalCSS(w, r, strings.TrimPrefix(p, "/_fw/assets/")) {
+				return
+			}
 			serveAssetWithFallback(w, r, assetsFS, cfg.rolling.prevAssets, strings.TrimPrefix(p, "/_fw/assets/"))
 			return
 		}
 
-		if servePublicFile(w, r, cfg.publicFiles, p, cfg.coiEnabled, cfg.coepMode) {
+		if !cfg.compression.off && serveEncodedPublicFile(w, r, cfg.publicFiles, p, cfg.coiEnabled, cfg.coepMode, publicCache) {
+			return
+		}
+		if servePublicFile(w, r, cfg.publicFiles, p, cfg.coiEnabled, cfg.coepMode, publicCache) {
+			return
+		}
+		// Browsers ask for /favicon.ico on every page whether or not it is linked.
+		// Without a favicon file (checked above) the answer is 204, not a 404 that
+		// the router logs as a missing route. An application route registered at
+		// this exact path still renders.
+		if p == "/favicon.ico" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !slices.Contains(a.mux.Patterns(), p) {
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 
+		if exporter.serve(w, r) {
+			return
+		}
+
+		if len(earlyLinks) > 0 && r.Method == http.MethodGet {
+			w = newEarlyHintWriter(w, r, earlyLinks)
+		}
 		cw := &cacheControlWriter{ResponseWriter: w}
 		w = cw
 		reqID := resolveRequestID(r)
@@ -267,11 +297,13 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		r = r.WithContext(ctx)
 		w.Header().Set(HeaderFWRequestID, reqID)
 
-		nonce := cfg.nonceFn(r)
-		applySecurityHeaders(w.Header(), nonce, cfg.coiEnabled, cfg.coepMode)
-		if cfg.imagePreviews {
-			allowBlobImages(w.Header())
+		if prerendered.serve(w, r) {
+			return
 		}
+
+		nonce := cfg.nonceFn(r)
+		applyContentPolicyHeaders(w.Header(), compiledCSP.forPath(p), nonce)
+		cfg.security.applyPageHeaders(w.Header(), r, a.contentLanguage(r, cfg.security), cfg.coiEnabled, cfg.coepMode)
 		w.Header().Set("Cache-Control", "no-cache")
 
 		start := time.Now()
@@ -369,6 +401,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			handler = cfg.middlewares[i](handler)
 		}
 	}
+	if !cfg.compression.off {
+		handler = compressResponses(cfg.compression.level)(handler)
+	}
 	return handler
 }
 
@@ -392,33 +427,23 @@ func (a *App) renderCSRShell(ctx context.Context, r *http.Request, nonce string,
 	}()
 }
 
+// applySecurityHeaders writes the default security header set for a page: the
+// content policy and the page headers from defaultSecurityHeaders. Handlers
+// that have an app configuration call applyContentPolicyHeaders and then
+// securityHeaders.applyPageHeaders instead, so the configured values are not
+// overwritten by these defaults.
 func applySecurityHeaders(h http.Header, nonce string, coi bool, coep COEPMode) {
-	var scriptSrc, styleSrc string
-	if nonce != "" {
-		scriptSrc = "script-src 'self' 'nonce-" + nonce + "' 'wasm-unsafe-eval'; "
-		styleSrc = "style-src 'self' 'nonce-" + nonce + "'; "
-	} else {
-		scriptSrc = "script-src 'self' 'wasm-unsafe-eval'; "
-		styleSrc = "style-src 'self'; "
-	}
-	csp := "default-src 'self'; " +
-		scriptSrc +
-		styleSrc +
-		"worker-src 'self'; " +
-		"object-src 'none'; " +
-		"base-uri 'none'; " +
-		"frame-ancestors 'none'"
-	h.Set("Content-Security-Policy", csp)
+	applyContentPolicyHeaders(h, defaultCSPPolicy(), nonce)
+	defaultSecurityHeaders().applyPageHeaders(h, nil, "", coi, coep)
+}
+
+// applyContentPolicyHeaders writes the Content-Security-Policy, nosniff and
+// Referrer-Policy headers for a page. The policy is rendered with the request
+// nonce, so the SSR cache can swap the nonce for a placeholder and back.
+func applyContentPolicyHeaders(h http.Header, policy cspPolicy, nonce string) {
+	h.Set("Content-Security-Policy", policy.render(nonce))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-	if coi {
-		h.Set("Cross-Origin-Opener-Policy", "same-origin")
-		if coep == COEPRequireCorp {
-			h.Set("Cross-Origin-Embedder-Policy", "require-corp")
-		} else {
-			h.Set("Cross-Origin-Embedder-Policy", "credentialless")
-		}
-	}
 }
 
 // writeSSROverload answers an SSR admission rejection with a bounded 503 and
@@ -433,11 +458,4 @@ func writeSSROverload(w http.ResponseWriter, err error) bool {
 	w.Header().Set("Retry-After", "1")
 	http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 	return true
-}
-
-// allowBlobImages adds img-src 'self' blob: to the Content-Security-Policy.
-func allowBlobImages(h http.Header) {
-	if csp := h.Get("Content-Security-Policy"); csp != "" && !hasCSPDirective(csp, "img-src") {
-		h.Set("Content-Security-Policy", csp+"; img-src 'self' blob:")
-	}
 }

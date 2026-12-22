@@ -329,6 +329,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			h.Submit(addTask),
 			h.Input(
 				h.Type("text"),
+				h.Attr("name", "task"),
 				h.Attr("data-testid", "task-input"),
 				h.Placeholder("Add a task..."),
 				tw.Class("flex-1 px-3 py-2 border rounded"),

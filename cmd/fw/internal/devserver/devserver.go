@@ -123,7 +123,9 @@ func New(opts Options) (*Server, error) {
 
 	if opts.UpstreamAddr == "" && hasGoPackageFiles(opts.ProjectDir, opts.Config.App.ServerPkg) {
 		s.upstream = newUpstreamManager(opts.ProjectDir, opts.Config.App.ServerPkg)
+		s.upstream.distDir = opts.Config.App.OutDir
 	}
+	hub.upstream = s.upstream
 
 	s.watcher = newWatchCoordinator(opts.ProjectDir, opts.Config.Dev.DebounceMs, func(buildCtx context.Context) {
 		s.runBuild(buildCtx)
@@ -202,12 +204,9 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("/", s.appProxy(s.browserToken, s.addr, s.opts.Config.Dev.StateSnapshot))
 }
 
-// serveAssets serves files from the build output directory under /_fw/assets/.
+// serveAssets serves files from the dev build output directory under /_fw/assets/.
 func (s *Server) serveAssets(w http.ResponseWriter, r *http.Request) {
-	outDir := s.opts.Config.App.OutDir
-	if outDir == "" {
-		outDir = "./dist"
-	}
+	outDir := builder.DevOutDir(s.opts.ProjectDir)
 	serveDistAsset(w, r, s.opts.ProjectDir, outDir, strings.TrimPrefix(r.URL.Path, "/_fw/assets/"), s.opts.Config.Security.CrossOriginIsolation)
 }
 
@@ -230,18 +229,38 @@ func (s *Server) upstreamStarting() bool {
 // appProxy returns the handler for application pages. devHost and browserToken
 // feed the dev CSP and the dev meta tags; an empty browserToken emits no dev markers.
 func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http.Handler {
-	return newAppProxyHandler(
+	return s.startupFailureHandler(newAppProxyHandler(
 		s.upstreamURL,
 		s.upstreamStarting,
 		s.opts.ProjectDir,
 		s.opts.Config.App.PublicDir,
-		s.opts.Config.App.OutDir,
+		builder.DevOutDir(s.opts.ProjectDir),
 		browserToken,
 		devHost,
 		s.opts.Config.Security.StrictCSP,
 		stateSnapshot,
 		s.opts.Config.Security.CrossOriginIsolation,
-	)
+		s.hub.BuildStatus,
+	))
+}
+
+// startupFailureHandler answers a page request with 500 and the failure text
+// when the app server has no build up and its last start failed. Without this
+// the request would get the fallback shell, which hides the panic. Other
+// requests, such as public files and assets, still reach next.
+func (s *Server) startupFailureHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.upstream != nil && s.upstreamURL() == "" && isDevDocumentRequest(r) {
+			if msg := s.upstream.StartupFailure(); msg != "" {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("fw dev: the app server failed to start. Fix the error and save again.\n\n" + msg + "\n"))
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // devOnlyRoutes lists the roots the dev mux registers that the preview
@@ -385,6 +404,7 @@ func (s *Server) runBuild(ctx context.Context) {
 		} else {
 			res, err = builder.BuildWasm(ctx, builder.BuildOptions{
 				ProjectDir:  s.opts.ProjectDir,
+				OutDir:      builder.DevOutDir(s.opts.ProjectDir),
 				Config:      s.opts.Config,
 				Profile:     builder.ProfileDev,
 				FastNoDwarf: s.opts.FastNoDwarf,
@@ -399,7 +419,7 @@ func (s *Server) runBuild(ctx context.Context) {
 	dur := time.Since(start).Milliseconds()
 	if err != nil {
 		s.hub.SetBuildState("error", "", dur, res.Diagnostics)
-		s.hub.BroadcastSSE("build-error", map[string]any{
+		s.hub.BroadcastBuildError(map[string]any{
 			"ok":          false,
 			"diagnostics": res.Diagnostics,
 			"message":     err.Error(),
@@ -416,7 +436,7 @@ func (s *Server) runBuild(ctx context.Context) {
 				return
 			}
 			s.hub.SetBuildState("error", "", time.Since(start).Milliseconds(), nil)
-			s.hub.BroadcastSSE("build-error", map[string]any{
+			s.hub.BroadcastBuildError(map[string]any{
 				"ok":      false,
 				"message": upErr.Error(),
 			})
@@ -536,7 +556,9 @@ func (s *Server) Start(ctx context.Context) error {
 		watchDone <- s.watcher.Run(watchCtx)
 	}()
 
-	if s.opts.BuildFunc != nil || hasGoPackageFiles(s.opts.ProjectDir, s.clientPkg()) || s.upstream != nil {
+	willBuild := s.opts.BuildFunc != nil || hasGoPackageFiles(s.opts.ProjectDir, s.clientPkg()) || s.upstream != nil
+	s.hub.markBuildExpected(willBuild)
+	if willBuild {
 		s.watcher.startBuild(watchCtx)
 	}
 
@@ -554,6 +576,13 @@ func (s *Server) Start(ctx context.Context) error {
 		openWG.Add(1)
 		go func() {
 			defer openWG.Done()
+			// The browser opens once the first build has succeeded, so its first
+			// load gets a bundle (#180). A failed build keeps it closed until one succeeds.
+			select {
+			case <-s.hub.builtSignal():
+			case <-ctx.Done():
+				return
+			}
 			info, err := s.browsers.Open(ctx, mcpserver.BrowserOpenRequest{})
 			if err != nil {
 				s.emitEvent(Event{Type: "browser-error", Message: err.Error()})

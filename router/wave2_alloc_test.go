@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
@@ -285,6 +286,9 @@ func TestWave2RouterMatchScalingRatios(t *testing.T) {
 func TestWave2AllocResolve(t *testing.T) {
 	if racedetect.Enabled {
 		t.Skip("allocation counts are not meaningful under the race detector")
+	}
+	if devhook.Enabled {
+		t.Skip("a fwdev build also names each signal Resolve creates from its source line")
 	}
 	m, _, staticLast, paramLast, wildPath, missPath := buildWave2Mux(100)
 	ctx := context.Background()

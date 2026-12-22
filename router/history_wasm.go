@@ -376,36 +376,60 @@ func (hc *historyController) replaceBrowserState(loc Location, idx int) {
 	}
 }
 
+// recordQueryOnly records a same-route navigation whose path did not change.
+// A hash-only navigation scrolls to its fragment as commit does, so a click on
+// a link to the current hash scrolls again. History (popstate) navigation does
+// not scroll, because the browser restores the position itself.
 func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
+	if !hc.recordQueryOnlyState(loc, cfg) {
+		return
+	}
+	if cfg.fromHistory || loc.Hash == "" || (cfg.hasScroll && !cfg.scroll) {
+		return
+	}
+	hc.mu.Lock()
+	win := hc.window
+	hc.mu.Unlock()
+	// A partial host may lack window; calling a method on undefined panics.
+	if win.IsUndefined() || win.IsNull() {
+		return
+	}
+	scrollToFragment(win, loc.Hash)
+}
+
+// recordQueryOnlyState writes the new location to history. It reports false
+// when the controller is disposed and nothing was recorded.
+func (hc *historyController) recordQueryOnlyState(loc Location, cfg navConfig) bool {
 	hc.mu.Lock()
 	if hc.disposed {
 		hc.mu.Unlock()
-		return
+		return false
 	}
 	hc.hasLastPopURL = false
 	hc.lastPopURL = ""
 	if cfg.fromHistory {
 		hc.idx = cfg.historyIdx
 		hc.mu.Unlock()
-		return
+		return true
 	}
 	if cfg.replace {
 		idx := hc.idx
 		hc.mu.Unlock()
 		hc.replaceBrowserState(loc, idx)
-		return
+		return true
 	}
 	hc.saveCurrentScrollLocked()
 	if hc.historyObj.IsUndefined() || hc.historyObj.IsNull() {
 		hc.pushMemoryEntryLocked(loc)
 		hc.mu.Unlock()
-		return
+		return true
 	}
 	hc.idx = hc.nextIdx
 	hc.nextIdx++
 	idx := hc.idx
 	hc.mu.Unlock()
 	hc.pushBrowserState(loc, idx)
+	return true
 }
 
 func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node, cfg navConfig) {

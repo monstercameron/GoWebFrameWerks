@@ -75,6 +75,9 @@ type ConsoleEntry struct {
 	URL   string  `json:"url,omitempty"`
 	Line  int     `json:"line,omitempty"`
 	Stack []Frame `json:"stack,omitempty"`
+	// Build is the file name of the Wasm module the entry's Wasm positions are
+	// in, when it has any.
+	Build string `json:"build,omitempty"`
 	// Target labels the worker or frame that produced the entry; empty means the page.
 	Target string `json:"target,omitempty"`
 }
@@ -184,6 +187,10 @@ const (
 	WaitSignalEquals = "signalEquals"
 	// WaitNetworkIdle waits until no request has been in flight for QuietMs.
 	WaitNetworkIdle = "networkIdle"
+	// WaitNoPendingResources waits until no request is in flight at this moment.
+	// Unlike networkIdle it does not wait for a quiet window, so a request that
+	// starts a moment later still counts as pending for the next call.
+	WaitNoPendingResources = "noPendingResources"
 	// WaitConsoleMatch waits for a console entry at Level or worse whose text contains Contains.
 	WaitConsoleMatch = "consoleMatch"
 )

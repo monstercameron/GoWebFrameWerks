@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -28,6 +29,11 @@ type ExportOptions struct {
 	// BasePath is the URL path the export is served under, such as "/repo/"
 	// for a GitHub Pages project site. Empty or "/" means the domain root.
 	BasePath string
+	// SSR prerenders the application's server-rendered pages. It needs Target
+	// "static" and ProjectDir, and takes the client files from the server.
+	SSR bool
+	// ProjectDir is the project whose ServerPkg an SSR export builds and runs.
+	ProjectDir string
 
 	// publicFiles lists the public files copied into the export, set by Export
 	// so host config files can carry per-file cache rules.
@@ -49,6 +55,12 @@ func Export(opts ExportOptions) (ExportResult, error) {
 	res.Target = opts.Target
 	res.OutDir = opts.OutDir
 
+	if opts.SSR {
+		return exportSSR(context.Background(), opts)
+	}
+	if opts.Target == "static" {
+		return res, fmt.Errorf("--target static prerenders server-rendered pages: add --ssr")
+	}
 	if opts.Config.Features.SSRMode != "csr" && !opts.AllowCSRFallback {
 		return res, fmt.Errorf("fw export requires features.ssrMode=\"csr\" or --allow-csr-fallback (current ssrMode=%q)", opts.Config.Features.SSRMode)
 	}
@@ -253,24 +265,41 @@ func Export(opts ExportOptions) (ExportResult, error) {
 // A missing directory exports nothing, because app.publicDir defaults to
 // "./public" whether or not a project has one.
 func copyPublicAssets(root *os.Root, publicDir string) ([]string, []string, error) {
+	var files []string
+	warnings, err := walkPublicAssets(publicDir, func(name string, data []byte) error {
+		if err := writeRootFile(root, name, data); err != nil {
+			return err
+		}
+		files = append(files, name)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return files, warnings, nil
+}
+
+// walkPublicAssets calls visit with every exportable file of publicDir and
+// returns the warnings.
+func walkPublicAssets(publicDir string, visit func(name string, data []byte) error) ([]string, error) {
 	if publicDir == "" {
-		return nil, nil, nil
+		return nil, nil
 	}
 	info, err := os.Stat(publicDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil, nil
+			return nil, nil
 		}
-		return nil, nil, fmt.Errorf("stat public directory: %w", err)
+		return nil, fmt.Errorf("stat public directory: %w", err)
 	}
 	if !info.IsDir() {
-		return nil, nil, fmt.Errorf("public directory %q is not a directory", publicDir)
+		return nil, fmt.Errorf("public directory %q is not a directory", publicDir)
 	}
 	publicRoot, err := os.OpenRoot(publicDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open public directory: %w", err)
+		return nil, fmt.Errorf("open public directory: %w", err)
 	}
-	var files, warnings []string
+	var warnings []string
 	walkErr := fs.WalkDir(publicRoot.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -307,20 +336,16 @@ func copyPublicAssets(root *os.Root, publicDir string) ([]string, []string, erro
 		if readErr != nil {
 			return readErr
 		}
-		if writeErr := writeRootFile(root, name, data); writeErr != nil {
-			return writeErr
-		}
-		files = append(files, name)
-		return nil
+		return visit(name, data)
 	})
 	closeErr := publicRoot.Close()
 	if walkErr != nil {
-		return nil, nil, walkErr
+		return nil, walkErr
 	}
 	if closeErr != nil {
-		return nil, nil, closeErr
+		return nil, closeErr
 	}
-	return files, warnings, nil
+	return warnings, nil
 }
 
 func readExportManifest(distRoot *os.Root) (config.Manifest, error) {
@@ -408,6 +433,9 @@ func buildExportIndexHTMLAt(m config.Manifest, assetPrefix, basePath string) []b
 		if sri := m.SRI[m.Assets.Wasm]; sri != "" {
 			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-sri" content="%s">`+"\n", html.EscapeString(sri))
 		}
+		if size := m.Sizes[m.Assets.Wasm]; size > 0 {
+			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-size" content="%d">`+"\n", size)
+		}
 	}
 	if m.Assets.WasmSIMD != "" {
 		simdHref := assetPrefix + m.Assets.WasmSIMD
@@ -418,6 +446,9 @@ func buildExportIndexHTMLAt(m config.Manifest, assetPrefix, basePath string) []b
 		}
 		if simdSRI != "" {
 			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-simd-sri" content="%s">`+"\n", html.EscapeString(simdSRI))
+		}
+		if size := m.Sizes[m.Assets.WasmSIMD]; size > 0 {
+			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-simd-size" content="%d">`+"\n", size)
 		}
 	}
 

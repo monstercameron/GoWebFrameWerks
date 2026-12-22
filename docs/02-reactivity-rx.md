@@ -48,7 +48,8 @@ func signalBasics(ctx context.Context) {
 	count.Set(current + 1)
 	count.Update(func(n int) int { return n * 2 })
 
-	// Optional label for -tags fwdev devtools inspection:
+	// Optional name for -tags fwdev devtools inspection. Without it, the dev
+	// build lists the signal under its creation site, file.go:line.
 	count.DevKey("counter.value")
 	_ = ctx
 }
@@ -269,6 +270,7 @@ package example
 import (
 	"context"
 
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -284,6 +286,7 @@ func loadUser(ctx context.Context, userID *rx.Signal[string], fetch func(context
 		fetch,
 		rx.WithKeepPrevious[User](),
 		rx.WithKey[User]("active-user"),
+		rx.WithCodec[User](rpc.JSONCodec()), // WithKey needs a codec to reuse the server's value
 	)
 }
 ```

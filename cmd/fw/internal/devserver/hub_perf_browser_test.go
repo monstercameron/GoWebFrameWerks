@@ -2,7 +2,6 @@ package devserver
 
 import (
 	"context"
-	"runtime"
 	"sync"
 	"testing"
 
@@ -10,25 +9,40 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 )
 
-// busyLoopScript times a fixed amount of work, so it measures the CPU rate the
-// page really runs at.
-const busyLoopScript = `(() => {
-  let best = Infinity;
-  for (let run = 0; run < 3; run++) {
-    const start = performance.now();
-    let x = 0;
-    for (let i = 0; i < 3e8; i++) x = (x + i) | 0;
-    best = Math.min(best, performance.now() - start);
-  }
-  return best;
+// cpuProbeScript defines window.__cpuMs(n): the median time, in milliseconds, of
+// n runs of one fixed piece of work, so it measures the CPU rate the page really
+// runs at.
+//
+// The work is a native buffer fill, so its speed does not depend on what V8 has
+// compiled. A JavaScript loop ran about 12 times slower for the first seconds of
+// a page in a managed browser, until V8 optimized it, and one measurement then
+// differed from the next by that factor under the same emulated rate. The median
+// of many short runs is used because Chrome throttles by having a second thread
+// interrupt the page's thread: on a loaded machine that thread is not always
+// scheduled on time, and a single run can finish at full speed while the
+// emulated rate has not changed.
+const cpuProbeScript = `(() => {
+  const buf = new Uint8Array(1 << 20);
+  window.__cpuMs = (runs) => {
+    const ms = [];
+    for (let i = 0; i < runs; i++) {
+      const start = performance.now();
+      for (let j = 0; j < 600; j++) buf.fill(j);
+      ms.push(performance.now() - start);
+    }
+    ms.sort((a, b) => a - b);
+    return ms[runs >> 1];
+  };
+  const probe = document.createElement("button");
+  probe.id = "cpu-probe";
+  probe.textContent = "probe";
+  probe.style.cssText = "position:fixed;top:0;left:0;z-index:2147483647";
+  probe.addEventListener("click", () => { window.__duringMs = window.__cpuMs(9); });
+  document.body.appendChild(probe);
+  return true;
 })()`
 
 func TestThrottledTraceKeepsFwEmulateInARealBrowser(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		// TODO(devserver): Chrome on Linux keeps a slower rate after the trace;
-		// see github.com/monstercameron/GoWebFrameWerks/issues/157.
-		t.Skip("the restored CPU rate is not in force on Linux Chrome (issue 157)")
-	}
 	if cdp.FindBrowser() == "" {
 		t.Skip("no Chrome, Chromium or Edge found (set FW_CHROME to run this test)")
 	}
@@ -41,12 +55,24 @@ func TestThrottledTraceKeepsFwEmulateInARealBrowser(t *testing.T) {
 	if !ok {
 		t.Fatalf("got no managed browser for %q", sid)
 	}
-	loop := func() (ms float64) {
+	eval := func(script string, into any) {
 		t.Helper()
-		if err := evaluateInto(context.Background(), mb.CDP(), busyLoopScript, false, &ms); err != nil {
+		if err := evaluateInto(context.Background(), mb.CDP(), script, false, into); err != nil {
 			t.Fatal(err)
 		}
+	}
+	var ready bool
+	eval(cpuProbeScript, &ready)
+	loop := func() (ms float64) {
+		t.Helper()
+		eval(`window.__cpuMs(25)`, &ms)
 		return ms
+	}
+	setRate := func(rate float64) {
+		t.Helper()
+		if err := mb.CDP().Call(context.Background(), "Emulation.setCPUThrottlingRate", map[string]any{"rate": rate}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	full := loop()
 
@@ -54,28 +80,49 @@ func TestThrottledTraceKeepsFwEmulateInARealBrowser(t *testing.T) {
 	// windows/arm64 does, even through a bare DevTools connection), and nothing
 	// the framework sends can make a loop slower there. Probe the protocol
 	// directly, so only a browser that is itself unable to throttle skips this.
-	if err := mb.CDP().Call(context.Background(), "Emulation.setCPUThrottlingRate", map[string]any{"rate": 4}, nil); err != nil {
-		t.Fatal(err)
-	}
+	setRate(4)
 	probe := loop()
-	if err := mb.CDP().Call(context.Background(), "Emulation.setCPUThrottlingRate", map[string]any{"rate": 1}, nil); err != nil {
-		t.Fatal(err)
-	}
+	setRate(1)
 	if probe < 2*full {
 		t.Skipf("this browser ignores CPU throttling (%.0f ms at 4x against %.0f ms at full speed)", probe, full)
 	}
 
-	dataOf(t, ss.tool(t, "fw_emulate", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 4}))
-	dataOf(t, ss.tool(t, "fw_trace", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 12, "durationMs": 200}))
-	after := loop()
-	t.Logf("busy loop: %.0f ms at full speed, %.0f ms after a 12x trace over a 4x emulation", full, after)
-	t.Logf("a direct 4x rate took %.0f ms", probe)
-	// The browser's own 4x is the yardstick, because how closely a loop follows
-	// the rate varies with the platform. About full speed would mean the trace
-	// lifted the emulation; 3 times the yardstick, that it left its own 12x
-	// rate behind.
-	if after < 0.6*probe || after > 2*probe {
-		t.Errorf("got %.0f ms, want about the %.0f ms a direct 4x rate took (full speed %.0f ms)", after, probe, full)
+	// Other work on the machine can slow any one of the three loops, so a wrong
+	// result is measured again. A rate that is not applied, or not restored, is
+	// wrong every time.
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		dataOf(t, ss.tool(t, "fw_emulate", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 4}))
+		dataOf(t, ss.tool(t, "fw_trace", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 12,
+			"actions": []any{map[string]any{"type": "click", "selector": "#cpu-probe"}}}))
+		after := loop()
+		var during float64
+		eval(`window.__duringMs || 0`, &during)
+		// The yardstick is measured right after the loop that checks the trace's
+		// effect, so both see the same load. Setting 4 here changes nothing unless
+		// the restore failed, and then the loop above has already measured that state.
+		setRate(4)
+		yardstick := loop()
+		t.Logf("attempt %d: busy loop: %.0f ms at full speed, %.0f ms during the 12x trace, %.0f ms after it", attempt, full, during, after)
+		t.Logf("a direct 4x rate took %.0f ms (%.0f ms before the trace)", yardstick, probe)
+		// 12x is three times as slow as 4x, or more on a loaded machine.
+		applied := during >= 1.75*yardstick
+		// About full speed would mean the trace lifted the emulation; 2 times the
+		// yardstick or more, that it left its own 12x rate behind.
+		restored := after >= 0.5*yardstick && after <= 2*yardstick
+		if applied && restored {
+			break
+		}
+		if attempt < attempts {
+			continue
+		}
+		if !applied {
+			t.Errorf("got %.0f ms during the trace, want well over the %.0f ms of a 4x rate: the 12x rate was not applied", during, yardstick)
+		}
+		if !restored {
+			t.Errorf("got %.0f ms after the trace, want about the %.0f ms a direct 4x rate took (full speed %.0f ms)", after, yardstick, full)
+		}
+		break
 	}
 	state := dataOf(t, ss.tool(t, "fw_emulate", map[string]any{"leaseId": leaseID, "sessionId": sid}))["state"]
 	if got, _ := state.(map[string]any)["cpuThrottle"].(float64); got != 4 {

@@ -28,6 +28,10 @@ type LaneResult struct {
 type TestRunResult struct {
 	OK    bool         `json:"ok"`
 	Lanes []LaneResult `json:"lanes"`
+	// RunID and ArtifactDir are set by callers that keep failure artifacts
+	// (fw_test_run): the artifacts of a failing test land under ArtifactDir.
+	RunID       string `json:"runId,omitempty"`
+	ArtifactDir string `json:"artifactDir,omitempty"`
 }
 
 // CheckResult aggregates `fw check` CI gates.
@@ -46,7 +50,11 @@ type CheckResult struct {
 // statically registered typed RPC procedure names for project review.
 type FrameworkCheck struct {
 	Version    string   `json:"version,omitempty"`
+	Wire       string   `json:"wire,omitempty"`
 	Procedures []string `json:"procedures,omitempty"`
+	// Diagnostics lists module requirements the selected versions cannot
+	// satisfy together; any error stops `fw check` before the gates run.
+	Diagnostics []diag.Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // TestOptions configures `fw test` lane execution and optional browser/soak runner flags.
@@ -56,6 +64,28 @@ type TestOptions struct {
 	Browser      BrowserTestOptions
 	SoakDuration time.Duration
 	SoakSeed     int64
+	// Matrix runs the matrix lane; nil fails that lane with a diagnostic.
+	Matrix MatrixRunner
+	// ArtifactDir, when set, is passed to the go test lanes as FW_TEST_ARTIFACTS,
+	// where testkit replays write the artifacts of a failing test.
+	ArtifactDir string
+	// Managed runs the browser and perf lanes through managed browser sessions
+	// of the running dev server. Nil keeps the browser lane on the bundled
+	// harness and the perf lane skipped.
+	Managed ManagedLaneRunner
+}
+
+// artifactEnvName is the environment variable the replay package reads for the
+// directory of failure artifacts (replay.EnvArtifactDir).
+const artifactEnvName = "FW_TEST_ARTIFACTS"
+
+// laneEnv returns the extra environment for a go test lane.
+func laneEnv(opts TestOptions, extra ...string) []string {
+	env := append([]string{}, extra...)
+	if opts.ArtifactDir != "" {
+		env = append(env, artifactEnvName+"="+opts.ArtifactDir)
+	}
+	return env
 }
 
 // CheckOptions configures `fw check` CI gates.
@@ -96,7 +126,7 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 			args = append(args, "-tags=fwexp")
 		}
 		args = append(args, "./...")
-		return execGoTest(ctx, projectDir, lane, nil, args)
+		return execGoTest(ctx, projectDir, lane, laneEnv(opts), args)
 	case "race":
 		if !supportsRace() {
 			return LaneResult{
@@ -111,7 +141,7 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 			args = append(args, "-tags=fwexp")
 		}
 		args = append(args, "./...")
-		return execGoTest(ctx, projectDir, lane, []string{"CGO_ENABLED=1"}, args)
+		return execGoTest(ctx, projectDir, lane, laneEnv(opts, "CGO_ENABLED=1"), args)
 	case "wasm":
 		execBin := findGoWasmExec(projectDir)
 		args := []string{"test", "-json", "-count=1"}
@@ -122,7 +152,7 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 			args = append(args, "-exec="+execBin)
 		}
 		args = append(args, "./...")
-		return execGoTest(ctx, projectDir, lane, []string{"GOOS=js", "GOARCH=wasm"}, args)
+		return execGoTest(ctx, projectDir, lane, laneEnv(opts, "GOOS=js", "GOARCH=wasm"), args)
 	case "tinygo":
 		if _, err := exec.LookPath("tinygo"); err != nil {
 			return LaneResult{Lane: lane, OK: true, Skipped: true, Note: "tinygo not installed"}
@@ -168,12 +198,20 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 			args = append(args, "-tags=fwexp")
 		}
 		args = append(args, "-run", "Hydrat", "./...")
-		return execGoTest(ctx, projectDir, lane, nil, args)
+		return execGoTest(ctx, projectDir, lane, laneEnv(opts), args)
 	case "browser":
+		if opts.Managed != nil && opts.Browser.URL == "" && opts.Browser.Script == "" {
+			return opts.Managed(ctx, projectDir, cfg, lane, opts.ArtifactDir)
+		}
 		return RunBrowserTests(ctx, projectDir, cfg, opts.Browser)
+	case "matrix":
+		return matrixLane(ctx, projectDir, cfg, opts.Matrix)
 	case "soak":
 		return runSoakLane(ctx, opts)
 	case "perf":
+		if opts.Managed != nil {
+			return opts.Managed(ctx, projectDir, cfg, lane, opts.ArtifactDir)
+		}
 		return LaneResult{
 			Lane:    lane,
 			OK:      true,
@@ -278,6 +316,9 @@ func RunCheckWithOptions(ctx context.Context, projectDir string, cfg config.Conf
 	var out CheckResult
 	out.OK = true
 	out.Framework = inspectFramework(projectDir)
+	if hasErrorDiag(out.Framework.Diagnostics) {
+		out.OK = false
+	}
 	expEnabled := opts.Experimental || cfg.Build.Experimental
 
 	vetRes, err := RunVet(projectDir)

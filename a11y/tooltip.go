@@ -101,7 +101,7 @@ func (tp *Tooltip) triggerItems() []h.Item {
 
 // Trigger returns TriggerAttrs grouped into a single composable h.Item.
 func (tp *Tooltip) Trigger() h.Item {
-	return h.Items(tp.triggerItems()...)
+	return h.Group(tp.triggerItems()...)
 }
 
 // tooltipItems builds the attributes and handlers that Tooltip groups into one
@@ -118,5 +118,5 @@ func (tp *Tooltip) tooltipItems() []h.Item {
 
 // Tooltip returns TooltipAttrs grouped into a single composable h.Item.
 func (tp *Tooltip) Tooltip() h.Item {
-	return h.Items(tp.tooltipItems()...)
+	return h.Group(tp.tooltipItems()...)
 }
