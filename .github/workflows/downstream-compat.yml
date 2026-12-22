@@ -287,6 +287,18 @@ jobs:
           curl -s -o /dev/null -f "http://$ADDR/healthz" || { echo "feed server never became healthy" >&2; exit 1; }
           bash "$GITHUB_WORKSPACE/workspace/werks/scripts/downstream/feed-smoke.sh" "http://$ADDR" "$FEED_TOKEN"
 
+      - name: Native client call through the generated feedctl
+        working-directory: ${{ runner.temp }}/feed/app
+        env:
+          FEED_TOKEN: downstream-ci-token
+          FEED_URL: http://127.0.0.1:18080
+        run: |
+          # feedctl publishes its argument over the same HTTP procedures, then
+          # prints the feed. The step fails unless the new post is listed.
+          go run ./cmd/feedctl "downstream native client post" > "$RUNNER_TEMP/feed/feedctl.txt"
+          cat "$RUNNER_TEMP/feed/feedctl.txt"
+          grep -q "downstream native client post" "$RUNNER_TEMP/feed/feedctl.txt"
+
       - name: Browser form, hydration and SSR node test
         env:
           FEED_TOKEN: downstream-ci-token
@@ -342,12 +354,12 @@ jobs:
             echo "- Widgets commit: \`$(git -C "$GITHUB_WORKSPACE/workspace/widgets" rev-parse HEAD 2>/dev/null || echo unknown)\`"
             echo "- Wire commit: \`$(git -C "$GITHUB_WORKSPACE/workspace/wire" rev-parse HEAD 2>/dev/null || echo unknown)\`"
             echo "- fw: \`$("$RUNNER_TEMP/bin/fw" version 2>/dev/null || echo unknown)\`, Go: \`$(go version)\`"
-            echo "- Checks covered: native smoke (health, session gate, SSR, typed read and write), browser form with real key input and submit, hydration via \`__FW_WASM_READY__\`, SSR list nodes still in the document after readiness, no console warnings or errors, and cancelled server stream observed by the server."
+            echo "- Checks covered: native smoke (health, session gate, SSR, typed read and write), native client call through feedctl, browser form with real key input and submit, hydration via \`__FW_WASM_READY__\`, SSR list nodes still in the document after readiness, no console warnings or errors, and cancelled server stream observed by the server."
             echo "- Withheld until this workflow has run on GitHub: every result above is a local dry run until a run of this workflow records them. The released lane is the default Widgets ref (latest release). The development lane is a workflow_dispatch run with widgets_ref set to the development branch."
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          for f in browser.json cancel.json; do
+          for f in browser.json cancel.json feedctl.txt; do
             if [ -f "$RUNNER_TEMP/feed/$f" ]; then
-              { echo "### $f"; echo '```json'; cat "$RUNNER_TEMP/feed/$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              { echo "### $f"; echo '```'; cat "$RUNNER_TEMP/feed/$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             fi
           done
 

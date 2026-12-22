@@ -193,6 +193,10 @@ import (
 // registerFeed serves the shared procedures from PostgreSQL, or from process
 // memory when pool is nil.
 func registerFeed(a *app.App, pool *sql.DB) {
+	// A retry with the same Idempotency-Key returns the first result instead of
+	// publishing again. This store is per process; a shared deployment needs a
+	// store that every instance reads.
+	rpc.WithMiddleware(a.RPCRegistry(), rpc.IdempotencyMiddleware(rpc.NewMemoryIdempotencyStore(), time.Minute))
 	var mu sync.Mutex
 	posts := []shared.Post{{ID: "post-1", Body: "Welcome to the shared feed."}}
 	rpc.Handle(a, shared.List, func(ctx context.Context, _ struct{}) ([]shared.Post, error) {
@@ -460,6 +464,84 @@ func TestStatusNeedsTheOperatorToken(t *testing.T) {
 				t.Errorf("status body shown = %%t for status %%d", got, response.Code)
 			}
 		})
+	}
+}
+
+// TestFeedPagesAndRPCNeedTheSession checks that the page and both procedures
+// refuse a caller without the feed session, before any procedure runs.
+func TestFeedPagesAndRPCNeedTheSession(t *testing.T) {
+	a := ui.NewApp()
+	registerFeed(a, nil)
+	server, handler, err := newHandler(a, "session-secret", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Shutdown(context.Background())
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"page", http.MethodGet, "/", ""},
+		{"query", http.MethodPost, "/_fw/rpc/feed.list", "{}"},
+		{"action", http.MethodPost, "/_fw/rpc/feed.publish", "{\"body\":\"anonymous\"}"},
+	} {
+		request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusUnauthorized {
+			t.Errorf("%%s without the session got %%d, want 401", tc.name, response.Code)
+		}
+	}
+}
+
+// TestFeedPublishRetryCommitsOnce replays a publish with the same
+// Idempotency-Key, as a client does after a lost reply. The post must appear
+// once, and a different key must still publish.
+func TestFeedPublishRetryCommitsOnce(t *testing.T) {
+	a := ui.NewApp()
+	registerFeed(a, nil)
+	server, handler, err := newHandler(a, "session-secret", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Shutdown(context.Background())
+	session := httptest.NewRecorder()
+	form := httptest.NewRequest(http.MethodPost, "/_feed/session", strings.NewReader("token=session-secret"))
+	form.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	handler.ServeHTTP(session, form)
+	if session.Code != http.StatusNoContent {
+		t.Fatalf("session got %%d, want 204", session.Code)
+	}
+	cookies := session.Result().Cookies()
+	call := func(path, key, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			request.Header.Set("Idempotency-Key", key)
+		}
+		for _, c := range cookies {
+			request.AddCookie(c)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+	for _, key := range []string{"retry-1", "retry-1", "retry-2"} {
+		body := "lost reply"
+		if key == "retry-2" {
+			body = "second post"
+		}
+		if response := call("/_fw/rpc/feed.publish", key, "{\"body\":\""+body+"\"}"); response.Code != http.StatusOK {
+			t.Fatalf("publish %%s got %%d: %%s", key, response.Code, response.Body)
+		}
+	}
+	list := call("/_fw/rpc/feed.list", "", "{}")
+	if list.Code != http.StatusOK {
+		t.Fatalf("list got %%d: %%s", list.Code, list.Body)
+	}
+	if got := strings.Count(list.Body.String(), "lost reply"); got != 1 {
+		t.Errorf("retried post appears %%d times, want 1: %%s", got, list.Body)
+	}
+	if got := strings.Count(list.Body.String(), "second post"); got != 1 {
+		t.Errorf("post with a new key appears %%d times, want 1: %%s", got, list.Body)
 	}
 }
 

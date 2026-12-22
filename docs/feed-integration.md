@@ -99,21 +99,65 @@ floor. It does not change Werks' root module toolchain requirement.
     available native, Wasm, browser, and ingress checks. The tracking brief
     does not specify a new API name or output schema.
 
-## End-to-end acceptance
+## Status of the end-to-end acceptance (#97)
 
-The sequence is complete only after a clean consumer generates the feed,
-renders and hydrates it, signs in, reads through the browser tunnel, and calls
-the same service natively. A real Widgets form must handle a deterministic
-streamed suggestion while the user edits, reject stale output, support local
-undo, and allow final review. A delegated read-only caller must not publish.
-After one approved post, a second instance must resume and retry after a lost
-reply without creating duplicate posts, events, or jobs. SSR, RPC, and the
-explicitly selected agent tool must enforce the same resource checks. Both
-instances must drain and roll, a loaded tab must remain usable, workers must
-not leak, and a sanitized trace plus tested version tuple must be saved.
+The acceptance test in #97 has four steps. Each step is split into claims
+below. Each claim names the test or run that proves it. "Pass" means the test
+ran in this checkout, or the run was done here by hand (marked "local run").
+Nothing here has passed on GitHub Actions yet.
 
-A successful site build establishes documentation compatibility only. It does
-not close runtime acceptance.
+Commands assume the repository root. The `cmd/fw` module is a separate Go
+module, so its tests use `go test -C cmd/fw`.
+
+| # | Claim | Proof | How to run | Result |
+|---|-------|-------|------------|--------|
+| 1.1 | A clean consumer generates the feed | `TestScaffoldFeedTemplateBuildsNativeAndWasm` (generates, builds, runs the generated tests, builds the Wasm client, checks a contract edit) | `go test -C cmd/fw ./internal/tools -run TestScaffoldFeed` | Pass. It adds a test-only `replace` to this checkout. |
+| 1.2 | The page renders on the server and hydrates in a browser | `scripts/downstream/browser -scenario feed` | start a generated server, then `go run ./scripts/downstream/browser -scenario feed -chrome PATH -base URL -token TOKEN` | Pass, local run. Hydrated, two server-rendered nodes kept, no page problems. |
+| 1.3 | Sign in: the page and RPC need the session | `TestFeedPagesAndRPCNeedTheSession`, `scripts/downstream/feed-smoke.sh` | the scaffold test above; `bash scripts/downstream/feed-smoke.sh BASE TOKEN` | Pass. Test and local run: 401 without the session, 204 with it. |
+| 1.4 | The browser reads and publishes through the Wasm client | `scripts/downstream/browser -scenario feed` | as 1.2 | Pass, local run. The grpc-ws tunnel is checked by claim 4.3 and the cancel run, not here. |
+| 1.5 | The same service is called from a native client | generated `cmd/feedctl`, run by the feed job in `.github/workflows/downstream-compat.yml` | `FEED_URL=URL FEED_TOKEN=TOKEN go run ./cmd/feedctl "text"` in a generated app | Pass, local run. Not yet run on GitHub. No Go test runs the binary. |
+| 2.1 | A stale streamed result is rejected after an edit (Werks part) | `TestCancelInsideCallback`, `TestStreamFeedOutcomes` (messages after a cancel or end are not delivered) | `go test ./rpc -run 'TestCancelInsideCallback\|TestStreamFeedOutcomes'` | Pass. The decision to reject belongs to the form. |
+| 2.2 | A Widgets form streams, takes edits, rejects stale output, undoes and reviews | none here | none | Open. Widgets owns the form. |
+| 2.3 | A read-only delegated caller cannot publish | none | none | Open. The feed has one operator role for status only. Wire owns delegation. |
+| 3.1 | Approve a post, then resume on the other instance | `TestReconnectToSecondInstanceResumesAfterApplicationCursor` (two Werks servers) | `go test ./rpc/grpcws -run TestReconnectToSecondInstance` | Pass at the Werks level. The feed's store is in process memory, so the feed itself is not proven. |
+| 3.2 | A retry after a lost reply commits once | `TestFeedPublishRetryCommitsOnce` (same `Idempotency-Key` twice gives one post; a new key still publishes) | run the scaffold test above | Pass. Mutation check: without the idempotency middleware the test fails with the post listed twice. Per process only. |
+| 3.3 | One committed post, one event, one job | none | none | Open. The template has no event or job. Wire owns durable storage and jobs. |
+| 3.4 | SSR, RPC and the selected tool enforce the same checks | `TestFeedPagesAndRPCNeedTheSession` covers SSR and RPC. The tool example is disabled in `shared/fw_tools_gen.go`. | the scaffold test above | SSR and RPC pass. The tool is open: no tool runtime exists. Wire owns agent tools. |
+| 4.1 | Drain and roll both instances | `TestDrain` (`rpc/grpcws`, checks goroutines settle); `TestShutdownRefusesNewRequests` (feed: 503 after shutdown) | `go test ./rpc/grpcws -run 'TestDrain$'`; the scaffold test | Pass for drain in one process. Rolling two live instances is open. It needs a deployment. |
+| 4.2 | Recover from a cursor | `TestSubscribeResume`, `TestDuplicateWindow`, `TestReconnectToSecondInstanceResumesAfterApplicationCursor` | `go test ./rpc -run 'TestSubscribeResume\|TestDuplicateWindow'` | Pass at the Werks level. |
+| 4.3 | An old client keeps working with the new server | `TestWasmClientPreviousReleaseCompatibility` (Node.js, grpc-ws tunnel, v1.19.0 against the current tree: messages, cancel, drain) | `go test ./rpc/grpcws -run TestWasmClientPreviousReleaseCompatibility` (set `FW_REQUIRE_RELEASE_COMPAT=1` to fail instead of skip) | Pass, three pairs. Not a browser tab on a previous feed build. That stays open. |
+| 4.4 | No leaked workers | `TestDrain` (`assertSettled`) | as 4.1 | Pass for the Werks server. The feed has no streams, so no feed-level test was added. |
+| 4.5 | Save the trace and the tested version tuple, with sensitive content removed | the feed job writes `browser.json`, `cancel.json`, `feedctl.txt` and the tuple to the job summary | `Downstream Compatibility` workflow | Open. No run on GitHub yet. No redaction rule or test exists. The only credential is a fixed CI value (`downstream-ci-token`), and the local outputs do not contain it. |
+| #94 | Subprotocol agreement on the handshake | `TestSubprotocolServerSelection`, `TestNativeClientRequiresSelectedSubprotocol` | `go test ./rpc/grpcws -run 'TestSubprotocolServerSelection\|TestNativeClientRequiresSelectedSubprotocol'` | Pass. RFC 8441 (Extended CONNECT) is open, see below. |
+
+### Local runs in this pass
+
+These were run by hand, not in CI. The feed used the published Widgets and Wire
+versions that `fw new --template=feed` pins, with this Werks checkout through a
+`go.work` file. The server ran on a free local port.
+
+- `fw new app --template=feed`, `go mod tidy`, `fw build`, server and Wasm build: ok.
+- `feed-smoke.sh`: seven checks ok (health, 401, 204, SSR, list, publish, list after publish).
+- `browser -scenario feed`: passed.
+- `streamcancel` with `browser -scenario cancel`: passed. The page selected `grpc-ws.v1`. The lane does not record which HTTP version carried the socket.
+- `feedctl`: published a post and listed it.
+
+### Still open, and why
+
+- **Shared state across instances (3.1, 3.2, 3.3, 4.1).** The starter server keeps posts in memory, so two copies do not share data. The fix is Wire's SQL provider with a shared database, plus a shared idempotency store. Wire owns both, and Wire has no runtime yet.
+- **Delegated read-only callers and agent tools (2.3, 3.4).** The feed has no principal model beyond the status operator. Wire owns delegation and tool exposure.
+- **Widgets form behaviour (2.2).** Streaming, edit-while-streaming, undo and review are Widgets features. Widgets needs its own form test against a deterministic stream.
+- **Real browser on an old build (4.3).** The current compatibility test uses Node.js. A real tab needs a generated app built from a previous tag, driven in Chrome. It is not done here.
+- **Rolling deployment (4.1).** Needs a deployment with two live instances. Only one process was run here.
+- **Trace and redaction (4.5).** No rule defines what is sensitive, and no test checks the summary. The first GitHub run must be checked before any claim is made.
+- **RFC 8441 (#94).** The lane does not prove Extended CONNECT. That needs a browser and an ingress that support it.
+- **GitHub runs.** The `feed` job, including the new feedctl step, has not run on GitHub. Until it passes, no compatibility claim is made.
+
+### Changes in this pass
+
+- `fw new --template=feed` publishes through an idempotency middleware keyed by `Idempotency-Key`. The store is per process.
+- The generated server's tests cover the session gate for the page, a query and an action, and a retried publish.
+- The feed downstream job calls `cmd/feedctl` after the native smoke test, and it fails unless the new post is listed.
 
 ## Related Widgets work
 
