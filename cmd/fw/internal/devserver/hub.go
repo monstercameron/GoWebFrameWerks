@@ -71,7 +71,22 @@ type AgentHub struct {
 	// projectDir is the app's directory: fw_styles reports source paths relative
 	// to it, and traces and CPU profiles go under its .fw/.
 	projectDir string
+	// pingInterval is how often the hub pings a page socket. Browsers answer a
+	// ping with a pong on their own, and every frame refreshes the session.
+	pingInterval time.Duration
+	// heartbeatTimeout is how long a page socket may stay silent before the hub
+	// drops its session, so a tab that is gone or half-open is pruned.
+	heartbeatTimeout time.Duration
+	// now stamps LastSeenAt; tests replace it.
+	now func() time.Time
 }
+
+// Heartbeat timing for /_fw/agent-ws: the hub pings every agentPingInterval and
+// drops a page that sends nothing for agentHeartbeatTimeout (three intervals).
+const (
+	agentPingInterval     = 10 * time.Second
+	agentHeartbeatTimeout = 30 * time.Second
+)
 
 type sseEvent struct {
 	name string
@@ -81,15 +96,50 @@ type sseEvent struct {
 // NewAgentHub constructs an AgentHub authenticated by browserSessionToken.
 func NewAgentHub(browserToken, addr string, port, pid int) *AgentHub {
 	return &AgentHub{
-		browserToken: browserToken,
-		startedAt:    time.Now(),
-		addr:         addr,
-		port:         port,
-		pid:          pid,
-		buildStatus:  "idle",
-		sessions:     make(map[string]*sessionState),
-		sseClients:   make(map[chan sseEvent]struct{}),
+		browserToken:     browserToken,
+		startedAt:        time.Now(),
+		addr:             addr,
+		port:             port,
+		pid:              pid,
+		buildStatus:      "idle",
+		sessions:         make(map[string]*sessionState),
+		sseClients:       make(map[chan sseEvent]struct{}),
+		pingInterval:     agentPingInterval,
+		heartbeatTimeout: agentHeartbeatTimeout,
+		now:              time.Now,
 	}
+}
+
+// stamp returns the time LastSeenAt is recorded with.
+func (h *AgentHub) stamp() string {
+	if h.now == nil {
+		return time.Now().UTC().Format(time.RFC3339)
+	}
+	return h.now().UTC().Format(time.RFC3339)
+}
+
+// heartbeatLimit is the silence allowed on a page socket; a hub built without
+// NewAgentHub gets the defaults.
+func (h *AgentHub) heartbeatLimit() time.Duration {
+	if h.heartbeatTimeout <= 0 {
+		return agentHeartbeatTimeout
+	}
+	return h.heartbeatTimeout
+}
+
+// pingEvery is the interval between pings on a page socket.
+func (h *AgentHub) pingEvery() time.Duration {
+	if h.pingInterval <= 0 {
+		return agentPingInterval
+	}
+	return h.pingInterval
+}
+
+// touchSession records that the page of st sent a frame.
+func (h *AgentHub) touchSession(st *sessionState) {
+	h.mu.Lock()
+	st.info.LastSeenAt = h.stamp()
+	h.mu.Unlock()
 }
 
 // SetBuildState updates the latest build status, hash, duration, and diagnostics.
@@ -186,7 +236,7 @@ func (h *AgentHub) UpdateSessionSnapshot(sessionID string, signals []mcpserver.S
 		}
 		h.sessions[sessionID] = st
 	}
-	st.info.LastSeenAt = time.Now().UTC().Format(time.RFC3339)
+	st.info.LastSeenAt = h.stamp()
 	for _, s := range signals {
 		if s.UpdatedAt == "" {
 			s.UpdatedAt = st.info.LastSeenAt
@@ -515,7 +565,7 @@ func (h *AgentHub) Inspect(ctx context.Context, sessionID string) (mcpserver.Ins
 		h.mu.Lock()
 		if st, ok := h.sessions[sid]; ok {
 			st.info.URL = snap.Route
-			st.info.LastSeenAt = time.Now().UTC().Format(time.RFC3339)
+			st.info.LastSeenAt = h.stamp()
 		}
 		h.mu.Unlock()
 	}
@@ -902,10 +952,14 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(done)
 		for {
+			// Every frame, including the pong that answers a ping, must arrive within
+			// the timeout. A page that stops answering is dropped with its session.
+			_ = conn.SetReadDeadline(time.Now().Add(h.heartbeatLimit()))
 			op, data, err := readWSFrame(brw.Reader)
 			if err != nil || op == 0x8 {
 				return
 			}
+			h.touchSession(st)
 			if op == 0x9 {
 				_ = writeFrame(0xA, data)
 				continue
@@ -953,10 +1007,16 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	ping := time.NewTicker(h.pingEvery())
+	defer ping.Stop()
 	for {
 		select {
 		case <-done:
 			return
+		case <-ping.C:
+			if err := writeFrame(0x9, nil); err != nil {
+				return
+			}
 		case out := <-sendCh:
 			if err := writeFrame(0x1, out); err != nil {
 				return

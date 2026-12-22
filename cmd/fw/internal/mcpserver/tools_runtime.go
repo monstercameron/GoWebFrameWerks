@@ -39,7 +39,11 @@ func (s *Server) registerRuntimeTools() {
 			if signals == nil {
 				signals = []SignalSnapshot{}
 			}
-			return toolOK("", map[string]any{"signals": signals}), nil
+			data := map[string]any{"signals": signals}
+			if len(signals) == 0 {
+				data["hint"] = signalListEmptyHint
+			}
+			return toolOK("", data), nil
 		},
 	})
 
@@ -265,3 +269,7 @@ func (s *Server) forwardRuntimeTool(ctx context.Context, name string, args map[s
 	}
 	return *rpcResp.Result, nil
 }
+
+// signalListEmptyHint explains an empty fw_signal_list. It says what the list
+// holds, so it stays true when signals get names without a DevKey.
+const signalListEmptyHint = "fw_signal_list lists only keyed and registered signals (those with a DevKey). Unkeyed signals, such as a module-level rx.New(\"\") section tracker or router state, are not listed."
