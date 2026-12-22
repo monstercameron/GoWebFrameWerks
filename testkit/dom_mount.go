@@ -285,7 +285,11 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		if n.Child != nil {
 			stage := newAnchorNode()
 			d.mountNode(ctx, stage, n.Child(ctx))
-			d.appendStage(target, stage)
+			d.appendChild(target, stage)
+			// The content is not inside the part that drew it, so it has to leave on its own.
+			if owner, ok := rx.OwnerFromContext(ctx); ok {
+				owner.OnCleanup(func() { d.removeNode(stage) })
+			}
 		}
 
 	case *view.PortalSlotNode:

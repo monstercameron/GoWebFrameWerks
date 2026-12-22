@@ -211,10 +211,7 @@ func newMemo[T any](ctx context.Context, eq func(a, b T) bool, builtinEq bool, f
 					return rt.checkDepsLocked(c)
 				}()
 				if !changed {
-					if c.state == stateCheck {
-						c.state = stateClean
-					}
-					return core.ver.Load()
+					continue // clean, or marked again meanwhile
 				}
 				if c.state == stateDisposed {
 					return core.ver.Load()

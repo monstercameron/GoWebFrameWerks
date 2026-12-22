@@ -385,10 +385,25 @@ func (rt *Runtime) finishCheckDeps(c *compNode) {
 	}
 }
 
+// checkDepsLocked reports whether a dependency of c, which is in stateCheck, really changed.
+//
+// c is clean during the check, as it is while it runs: evaluating a Memo releases rt.mu, and
+// a write that arrives then has to mark and queue c again. In stateCheck it would be taken
+// for one that c already knows about, and c would miss it for good. When the result is false,
+// c.state therefore tells whether c is up to date. A panic leaves c in stateCheck.
 func (rt *Runtime) checkDepsLocked(c *compNode) bool {
 	c.executing = true
-	defer rt.finishCheckDeps(c)
-	return c.depsChangedLocked(rt)
+	c.state = stateClean
+	checked := false
+	defer func() {
+		if !checked && c.state == stateClean {
+			c.state = stateCheck
+		}
+		rt.finishCheckDeps(c)
+	}()
+	changed := c.depsChangedLocked(rt)
+	checked = true
+	return changed
 }
 
 func (rt *Runtime) finishRunComp(c *compNode, hadDeps bool) {
@@ -598,10 +613,7 @@ func (rt *Runtime) flushLocked() {
 		}
 		if c.state == stateCheck {
 			if !rt.checkDepsLocked(c) {
-				if c.state == stateCheck {
-					c.state = stateClean
-				}
-				continue
+				continue // clean, or marked and queued again meanwhile
 			}
 			if c.state == stateDisposed {
 				continue
