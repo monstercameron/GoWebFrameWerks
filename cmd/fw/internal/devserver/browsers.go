@@ -629,10 +629,6 @@ func (h *AgentHub) OpenBrowser(ctx context.Context, req mcpserver.BrowserOpenReq
 	if h.browsers == nil {
 		return mcpserver.BrowserInfo{}, errNoBrowsers
 	}
-	// A session is not reported ready until the first build has succeeded (#180).
-	if err := h.awaitFirstBuild(ctx); err != nil {
-		return mcpserver.BrowserInfo{}, err
-	}
 	return h.browsers.Open(ctx, req)
 }
 
