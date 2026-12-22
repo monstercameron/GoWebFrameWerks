@@ -37,6 +37,8 @@ type presetConfig struct {
 	distanceSet bool
 	exitDur     time.Duration
 	exitEasing  string
+	delay       time.Duration
+	exitDelay   time.Duration
 }
 
 // PresetOption configures Fade, Slide, Scale, and Collapse presets.
@@ -69,6 +71,26 @@ func WithExitEasing(e string) PresetOption {
 	return func(c *presetConfig) {
 		if c != nil && e != "" {
 			c.exitEasing = e
+		}
+	}
+}
+
+// WithDelay sets the wait before the enter animation of a transition preset, for
+// example to start list items one after the other. A non-positive d is ignored.
+func WithDelay(d time.Duration) PresetOption {
+	return func(c *presetConfig) {
+		if c != nil && d > 0 {
+			c.delay = d
+		}
+	}
+}
+
+// WithExitDelay sets the wait before the exit animation of a transition preset.
+// A non-positive d is ignored, and the exit then starts at once.
+func WithExitDelay(d time.Duration) PresetOption {
+	return func(c *presetConfig) {
+		if c != nil && d > 0 {
+			c.exitDelay = d
 		}
 	}
 }
@@ -123,6 +145,8 @@ func Fade(opts ...PresetOption) Transition {
 		Easing:       cfg.easing,
 		ExitDuration: cfg.exitDur,
 		ExitEasing:   cfg.exitEasing,
+		Delay:        cfg.delay,
+		ExitDelay:    cfg.exitDelay,
 	}
 }
 
@@ -163,6 +187,8 @@ func Slide(dir SlideDirection, opts ...PresetOption) Transition {
 		Easing:       cfg.easing,
 		ExitDuration: cfg.exitDur,
 		ExitEasing:   cfg.exitEasing,
+		Delay:        cfg.delay,
+		ExitDelay:    cfg.exitDelay,
 	}
 }
 
@@ -185,6 +211,8 @@ func Scale(opts ...PresetOption) Transition {
 		Easing:       cfg.easing,
 		ExitDuration: cfg.exitDur,
 		ExitEasing:   cfg.exitEasing,
+		Delay:        cfg.delay,
+		ExitDelay:    cfg.exitDelay,
 	}
 }
 
@@ -210,6 +238,8 @@ func Collapse(opts ...PresetOption) Transition {
 		Easing:       cfg.easing,
 		ExitDuration: cfg.exitDur,
 		ExitEasing:   cfg.exitEasing,
+		Delay:        cfg.delay,
+		ExitDelay:    cfg.exitDelay,
 	}
 }
 
@@ -236,6 +266,8 @@ func If(when rx.Getter[bool], tr Transition, render func(ctx context.Context) h.
 // Duration and Easing), falling back to enter's exit timing and then to
 // enter's enter timing when exit sets none. A transition that sets only one
 // timing therefore applies it to both directions, as before.
+// Delays do not fall back: the enter animation waits for enter's Delay, and the
+// exit animation for exit's ExitDelay, or its Delay when that is not set.
 func IfInOut(when rx.Getter[bool], enter Transition, exit Transition, render func(ctx context.Context) h.Node) h.Node {
 	if when == nil || render == nil {
 		return h.None()
@@ -256,6 +288,9 @@ func combineInOut(enter, exit Transition) Transition {
 		in.easing = exit.enterTiming().easing
 	}
 	out := exit.exitTiming()
+	if out.delay <= 0 {
+		out.delay = exit.Delay
+	}
 	if out.duration <= 0 {
 		out.duration = enter.exitTiming().duration
 	}
@@ -269,5 +304,7 @@ func combineInOut(enter, exit Transition) Transition {
 		Easing:       in.easing,
 		ExitDuration: out.duration,
 		ExitEasing:   out.easing,
+		Delay:        in.delay,
+		ExitDelay:    out.delay,
 	}
 }

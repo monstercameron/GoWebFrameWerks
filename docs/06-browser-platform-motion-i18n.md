@@ -160,6 +160,7 @@ Package `anim` builds GPU-composited, interruptible animations that automaticall
 - **`anim.NewSpringSignal(ctx, cfg, target)`:** Damped harmonic oscillator implementing `rx.Read[float64]`. Clamps frame deltas to `<= 50 ms`, idles at 0% CPU when settled, and snaps immediately under reduced motion. Drive strict-CSP transforms with `css.BindPx("--x", spring.Get)`.
 - **`anim.Presence(when, tr, render)`:** Keeps exiting nodes mounted during their WAAPI exit animation and reverses smoothly if toggled back before completion.
 - **`anim.ForFLIP(list, opts, render)`:** 4-phase batched FLIP list reordering (First, Last, Invert, Play) over `*rx.KeyedList[K, T]` using Web Animations API transforms.
+- **Delays:** `Transition.Delay`, or `anim.WithDelay(d)` on a preset, waits before the enter animation and shows its first keyframe meanwhile. `ExitDelay` and `anim.WithExitDelay(d)` wait before the exit. Give each item its own delay to start them one after the other. `graphics.AnimOptions.Delay` does the same for a single `graphics.Animate` call.
 
 ```go
 package example

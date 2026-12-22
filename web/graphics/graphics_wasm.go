@@ -237,6 +237,9 @@ func Animate(el any, keyframes []Keyframe, opts AnimOptions) *AnimationHandle {
 	} else {
 		optObj.Set("duration", 0)
 	}
+	if opts.Delay > 0 {
+		optObj.Set("delay", float64(opts.Delay.Microseconds())/1000.0)
+	}
 	if opts.Easing != "" {
 		optObj.Set("easing", opts.Easing)
 	}

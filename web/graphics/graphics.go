@@ -39,6 +39,10 @@ type AnimOptions struct {
 	Fill string
 	// Composite is the WAAPI composite operation ("replace", "add", "accumulate").
 	Composite string
+	// Delay is the wait before the animation starts. The element keeps its own
+	// style meanwhile, unless Fill is "backwards" or "both": then it shows the
+	// first keyframe. Zero or negative starts at once.
+	Delay time.Duration
 }
 
 type subscriber struct {
