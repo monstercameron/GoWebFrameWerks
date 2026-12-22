@@ -14,7 +14,7 @@ func TestStylesForcedPseudoStatesInManagedBrowser(t *testing.T) {
 	if cdp.FindBrowser() == "" {
 		t.Skip("no Chrome, Chromium or Edge found (set FW_CHROME to run this test)")
 	}
-	ss, lines := startCSSFixture(t, "pseudo_app")
+	ss, lines := startFwdevFixture(t, "pseudo_app")
 	lease := dataOf(t, ss.tool(t, "fw_lease_acquire", map[string]any{"holder": "pseudo-test", "reason": "test", "ttlSec": 300}))
 	open := dataOf(t, ss.tool(t, "fw_browser_open", map[string]any{"leaseId": lease["leaseId"]}))
 	sid, _ := open["sessionId"].(string)

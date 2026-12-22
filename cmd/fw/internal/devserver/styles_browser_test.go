@@ -25,13 +25,13 @@ const stylesHTML = `<!doctype html>
 // startStylesApp serves testdata/styles_app, the page the cascade tests inspect.
 func startStylesApp(t *testing.T) (*startedServer, map[string]string) {
 	t.Helper()
-	return startCSSFixture(t, "styles_app")
+	return startFwdevFixture(t, "styles_app")
 }
 
-// startCSSFixture builds testdata/<name> with -tags fwdev in a project of its
+// startFwdevFixture builds testdata/<name> with -tags fwdev in a project of its
 // own, serves it behind a dev server and returns the server and the source lines
 // by their marks.
-func startCSSFixture(t *testing.T, name string) (*startedServer, map[string]string) {
+func startFwdevFixture(t *testing.T, name string) (*startedServer, map[string]string) {
 	t.Helper()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
