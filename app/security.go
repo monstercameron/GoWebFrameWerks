@@ -33,6 +33,10 @@ type trustedTypesResponseWriter struct {
 }
 
 func (w *trustedTypesResponseWriter) WriteHeader(code int) {
+	if isInformational(code) {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !w.wroteHeader {
 		appendTrustedTypesCSP(w.Header())
 		w.wroteHeader = true

@@ -39,6 +39,10 @@ func (c *cacheControlWriter) Unwrap() http.ResponseWriter { return c.ResponseWri
 
 // WriteHeader normalizes Cache-Control, then commits the status.
 func (c *cacheControlWriter) WriteHeader(code int) {
+	if isInformational(code) {
+		c.ResponseWriter.WriteHeader(code)
+		return
+	}
 	if !c.wroteHeader {
 		c.wroteHeader = true
 		h := c.ResponseWriter.Header()

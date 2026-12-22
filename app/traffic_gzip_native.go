@@ -110,6 +110,10 @@ func (gw *gzipResponseWriter) Header() http.Header {
 }
 
 func (gw *gzipResponseWriter) WriteHeader(code int) {
+	if isInformational(code) {
+		gw.w.WriteHeader(code)
+		return
+	}
 	if gw.wroteHeader {
 		return
 	}

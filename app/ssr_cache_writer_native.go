@@ -21,6 +21,10 @@ func (cw *routeCacheCaptureWriter) Header() http.Header {
 }
 
 func (cw *routeCacheCaptureWriter) WriteHeader(code int) {
+	if isInformational(code) {
+		cw.w.WriteHeader(code)
+		return
+	}
 	if cw.wroteHeader {
 		return
 	}
@@ -77,6 +81,9 @@ func (bw *routeCacheBackgroundWriter) Header() http.Header {
 }
 
 func (bw *routeCacheBackgroundWriter) WriteHeader(code int) {
+	if isInformational(code) {
+		return
+	}
 	if bw.wroteHeader {
 		return
 	}

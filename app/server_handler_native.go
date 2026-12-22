@@ -173,6 +173,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		swBytes = pwa.ServiceWorkerJS(pwaCfg)
 	}
 
+	earlyLinks := earlyHintLinksFor(opts, assets, a.clientLoadMode())
 	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if cfg.resolvedPeer {
@@ -266,6 +267,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			return
 		}
 
+		if len(earlyLinks) > 0 && r.Method == http.MethodGet {
+			w = newEarlyHintWriter(w, r, earlyLinks)
+		}
 		cw := &cacheControlWriter{ResponseWriter: w}
 		w = cw
 		reqID := resolveRequestID(r)
