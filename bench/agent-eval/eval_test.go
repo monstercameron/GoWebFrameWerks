@@ -1300,9 +1300,13 @@ func TestEval_E09_OptimisticRPCMutation(t *testing.T) {
 		return btn.Text() == "[open] Deploy release" && strings.Contains(dom.ByTestID("opt-error").Text(), "timeout")
 	})
 
-	// 3. Retry succeeds -> optimistic state commits and clears error
-	btn.Click()
+	// 3. Retry succeeds -> optimistic state commits and clears error. OnError shows
+	// the error just before the first submit ends, and an action drops a submit
+	// while one is running, so click until the retry is accepted.
 	waitUntil(t, env, "E09 optimistic retry label", func() bool {
+		if len(def.Calls()) == 1 && btn.Text() == "[open] Deploy release" {
+			btn.Click()
+		}
 		return btn.Text() == "[done] Deploy release" && len(def.Calls()) == 2
 	})
 	def.Resolve(e09Task{ID: "t1", Title: "Deploy release", Done: true})
