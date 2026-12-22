@@ -5703,6 +5703,36 @@
           "symbol": "PasskeyPRF",
           "kind": "type",
           "summary": "Asks a passkey for WebAuthn PRF key material, so it can unlock data encrypted on the device."
+        },
+        {
+          "package": "router",
+          "symbol": "Context.Arrival",
+          "kind": "method",
+          "summary": "Says how the user reached the page: first load, link, Back or Forward, or reload."
+        },
+        {
+          "package": "web/graphics",
+          "symbol": "AnimOptions.Delay",
+          "kind": "field",
+          "summary": "The wait before an animation starts."
+        },
+        {
+          "package": "anim",
+          "symbol": "Transition.Delay",
+          "kind": "field",
+          "summary": "The wait before the enter animation; ExitDelay is the wait before the exit."
+        },
+        {
+          "package": "anim",
+          "symbol": "WithDelay",
+          "kind": "func",
+          "summary": "Sets the enter delay of a transition preset."
+        },
+        {
+          "package": "anim",
+          "symbol": "WithExitDelay",
+          "kind": "func",
+          "summary": "Sets the exit delay of a transition preset."
         }
       ],
       "deprecated": [],
