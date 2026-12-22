@@ -266,6 +266,29 @@ A value with a control character panics with `FW-APP-INVALID-CONFIG` when the op
 
 The maintenance page (`app.WithMaintenanceMode`) gets the default security headers. It is a fixed page, so it does not carry any per-app changes.
 
+### Load Shedding with `app.NewConcurrencyGate`
+
+`NewConcurrencyGate(app.ConcurrencyGateConfig{...}).Wrap(handler)` caps in-flight requests, queues a bounded burst for `QueueTimeout`, and sheds the rest with `503 Service Unavailable` and `Retry-After`.
+
+- **`Exempt func(*http.Request) bool`** lets a request skip the gate. It takes no slot, queues for none and is never shed. Use it for health and readiness probes and for `/_fw/` assets, so a probe that is shed does not take the instance out of the load balancer at the moment it is needed most. The hook runs before the gate, with no lock held.
+- **`OnShed http.Handler`** writes the response for a shed request in place of the plain-text 503, for example the app's own busy page. `Retry-After` and `Cache-Control: no-store` are set before it runs, and it may replace them. A shared cache must never keep a busy response.
+- **`OnShedFunc func(*http.Request)`** runs once for each rejected request, for logging or metrics. Use it in place of polling `ShedCount()`.
+
+The default 503 also carries `Cache-Control: no-store`. The hooks run after the gate has released its lock and any slot, so a slow hook does not hold up other requests. Calling `InFlight()` or `ShedCount()` from a hook is safe.
+
+```go
+gate := app.NewConcurrencyGate(app.ConcurrencyGateConfig{
+	MaxInFlight:  64,
+	MaxQueue:     128,
+	QueueTimeout: 2 * time.Second,
+	Exempt: func(r *http.Request) bool {
+		return r.URL.Path == "/readyz" || r.URL.Path == "/livez" || strings.HasPrefix(r.URL.Path, "/_fw/")
+	},
+	OnShedFunc: func(r *http.Request) { log.Printf("shed %s", r.URL.Path) },
+})
+handler := gate.Wrap(a.Handler(...))
+```
+
 ### Modern HTTP Features Built In
 
 - **Slowloris-safe defaults:** `app.NewServer` / `app.ListenAndServe` configure bounded `ReadHeaderTimeout`, `IdleTimeout`, and graceful shutdown via `app.WithShutdownTimeout`.

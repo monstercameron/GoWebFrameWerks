@@ -3,6 +3,7 @@
 package app
 
 import (
+	"net/http"
 	"sync"
 	"time"
 )
@@ -36,6 +37,19 @@ type ConcurrencyGateConfig struct {
 	// RetryAfterSec is the integer Retry-After header value emitted on 503 responses.
 	// Defaults to 1 when <= 0.
 	RetryAfterSec int
+	// Exempt reports requests that bypass the gate. An exempt request takes no
+	// execution slot, never queues and is never shed, so health probes and
+	// /_fw/ assets stay reachable under load. It runs before the gate, with no
+	// gate lock held.
+	Exempt func(*http.Request) bool
+	// OnShed serves the response for a request the gate rejects, in place of
+	// the default plain-text 503. Retry-After and Cache-Control: no-store are
+	// set first, and the handler may replace them. It runs with no gate lock or
+	// slot held.
+	OnShed http.Handler
+	// OnShedFunc is called once for each rejected request, before the response
+	// is written, for logging or metrics. It runs with no gate lock or slot held.
+	OnShedFunc func(*http.Request)
 }
 
 type gateWaiter struct {
@@ -51,6 +65,9 @@ type ConcurrencyGate struct {
 	maxQueue      int
 	queueTimeout  time.Duration
 	retryAfterSec int
+	exempt        func(*http.Request) bool
+	onShed        http.Handler
+	onShedFunc    func(*http.Request)
 
 	mu        sync.Mutex
 	inFlight  int
@@ -77,6 +94,9 @@ func NewConcurrencyGate(cfg ConcurrencyGateConfig) *ConcurrencyGate {
 		maxQueue:      cfg.MaxQueue,
 		queueTimeout:  cfg.QueueTimeout,
 		retryAfterSec: cfg.RetryAfterSec,
+		exempt:        cfg.Exempt,
+		onShed:        cfg.OnShed,
+		onShedFunc:    cfg.OnShedFunc,
 	}
 }
 
