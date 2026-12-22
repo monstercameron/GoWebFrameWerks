@@ -1369,14 +1369,39 @@ const clientCoreJS = `(() => {
     }
   }
 
-  // Subscribe to SSE live-reload & build diagnostic stream.
-  const es = new EventSource("/_fw/dev/events?token=" + encodeURIComponent(sessionToken));
-  es.addEventListener("build-error", (ev) => {
+  // Subscribe to SSE live-reload & build diagnostic stream. A page the browser
+  // keeps in its back/forward cache would hold the connection, and a browser
+  // opens only six to one host, so after six navigations the app's own requests
+  // would wait. The page closes the stream when it is hidden and opens it again
+  // when it is restored.
+  let es = null;
+  function closeDevEvents() {
+    if (es) es.close();
+    es = null;
+  }
+  function openDevEvents() {
+    closeDevEvents();
+    es = new EventSource("/_fw/dev/events?token=" + encodeURIComponent(sessionToken));
+    es.addEventListener("build-count", onBuildCount);
+    es.addEventListener("build-error", onBuildError);
+    es.addEventListener("build-ok", onBuildOK);
+  }
+  // seenBuilds is the build count this page is up to date with. A different count
+  // on a reopened stream means a build finished while the page was away.
+  let seenBuilds = null;
+  function onBuildCount(ev) {
+    let builds;
+    try { builds = JSON.parse(ev.data).builds; } catch (_) { return; }
+    if (seenBuilds !== null && builds !== seenBuilds) reloadWithState(true);
+    seenBuilds = builds;
+  }
+  function onBuildError(ev) {
     try {
       renderErrorOverlay(JSON.parse(ev.data));
     } catch (_) {}
-  });
-  es.addEventListener("build-ok", (ev) => {
+  }
+  function onBuildOK(ev) {
+    if (seenBuilds !== null) seenBuilds++;
     clearErrorOverlay();
     try {
       const data = JSON.parse(ev.data);
@@ -1388,7 +1413,14 @@ const clientCoreJS = `(() => {
     } catch (_) {
       reloadWithState(true);
     }
-  });
+  }
+  openDevEvents();
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", closeDevEvents);
+    window.addEventListener("pageshow", (ev) => {
+      if (ev && ev.persisted) openDevEvents();
+    });
+  }
 
   // One-shot restore of state captured before a devserver reload.
   const bootHMRState = consumeStoredHMRState();

@@ -149,7 +149,7 @@ func TestDevServerReloadCoordinatorSSEAndWS(t *testing.T) {
 			eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 		} else if strings.HasPrefix(line, "data:") {
 			dataLine = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		} else if line == "" && eventName != "" {
+		} else if line == "" && eventName != "" && eventName != "build-count" {
 			break
 		}
 	}

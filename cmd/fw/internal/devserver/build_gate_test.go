@@ -95,13 +95,14 @@ func TestSSEReplaysBuildErrorToANewPage(t *testing.T) {
 		if strings.HasPrefix(line, "event: ") {
 			event = strings.TrimPrefix(line, "event: ")
 		}
-		if strings.HasPrefix(line, "data: ") {
+		// Every stream opens with the build count; the replay comes right after it.
+		if strings.HasPrefix(line, "data: ") && event != "build-count" {
 			data = strings.TrimPrefix(line, "data: ")
 			break
 		}
 	}
 	if event != "build-error" || !strings.Contains(data, "undefined: Home") {
-		t.Fatalf("first SSE event = %q %q, want the build-error replay", event, data)
+		t.Fatalf("first SSE event after the build count = %q %q, want the build-error replay", event, data)
 	}
 	if !pollUntil(5*time.Second, 10*time.Millisecond, func() bool {
 		hub.mu.RLock()

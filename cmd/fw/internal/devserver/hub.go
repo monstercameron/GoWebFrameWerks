@@ -76,10 +76,13 @@ type AgentHub struct {
 	// buildErrorJSON is the last build-error payload, replayed to a page that
 	// connects while the build fails; buildErrorMsg is its message.
 	buildErrorJSON []byte
-	buildErrorMsg  string
-	sessions       map[string]*sessionState
-	sseClients     map[chan sseEvent]struct{}
-	rpcSeq         atomic.Uint64
+	// buildsOK counts the build-ok events sent, so a page that was away can tell
+	// that it missed one (see HandleSSE).
+	buildsOK      int
+	buildErrorMsg string
+	sessions      map[string]*sessionState
+	sseClients    map[chan sseEvent]struct{}
+	rpcSeq        atomic.Uint64
 	// wasmModules serves the Wasm positions of console entries (hub_wasmsymbols.go).
 	wasmModules wasmModules
 	// recordSeq numbers the trace and CPU profile files.
@@ -203,14 +206,19 @@ func (h *AgentHub) BroadcastSSE(name string, payload any) {
 		return
 	}
 	ev := sseEvent{name: name, data: b}
-	h.mu.RLock()
+	// The count and the sends share one lock, so a page that connects either sees
+	// the new count or gets the event, never both.
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if name == "build-ok" {
+		h.buildsOK++
+	}
 	for ch := range h.sseClients {
 		select {
 		case ch <- ev:
 		default:
 		}
 	}
-	h.mu.RUnlock()
 }
 
 // BroadcastWS sends a JSON message over WebSocket to all connected browser sessions.
@@ -450,43 +458,17 @@ func (h *AgentHub) OwnerTree(sessionID string) (mcpserver.OwnerNode, error) {
 func (h *AgentHub) Navigate(ctx context.Context, sessionID, url string) error {
 	h.awaitSessionGap(ctx, sessionID)
 	h.awaitManagedPage(ctx, sessionID)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	st, err := h.resolveSessionLocked(sessionID)
-	if err != nil {
-		return err
-	}
-	st.info.URL = url
-	msg, err := json.Marshal(map[string]any{"type": "navigate", "url": url})
-	if err != nil {
-		return err
-	}
-	select {
-	case st.sendCh <- msg:
-	default:
-	}
-	return nil
+	replaces := h.navigationReplacesPage(ctx, sessionID, url)
+	return h.sendPageChange(ctx, sessionID, replaces, map[string]any{"type": "navigate", "url": url}, func(st *sessionState) {
+		st.info.URL = url
+	})
 }
 
 // Reload implements mcpserver.RuntimeHub.
 func (h *AgentHub) Reload(ctx context.Context, sessionID string, hard bool) error {
 	h.awaitSessionGap(ctx, sessionID)
 	h.awaitManagedPage(ctx, sessionID)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	st, err := h.resolveSessionLocked(sessionID)
-	if err != nil {
-		return err
-	}
-	msg, err := json.Marshal(map[string]any{"type": "reload", "hard": hard, "preserveState": !hard})
-	if err != nil {
-		return err
-	}
-	select {
-	case st.sendCh <- msg:
-	default:
-	}
-	return nil
+	return h.sendPageChange(ctx, sessionID, true, map[string]any{"type": "reload", "hard": hard, "preserveState": !hard}, nil)
 }
 
 // CausalTrace implements mcpserver.RuntimeHub.
@@ -854,6 +836,9 @@ func (h *AgentHub) HandleSSE(w http.ResponseWriter, r *http.Request) {
 
 	ch := make(chan sseEvent, 16)
 	h.mu.Lock()
+	// The build count comes first: a page that reopens its stream compares it with
+	// the count it knew and reloads when it missed a build.
+	ch <- sseEvent{name: "build-count", data: fmt.Appendf(nil, `{"builds":%d}`, h.buildsOK)}
 	h.sseClients[ch] = struct{}{}
 	if h.buildErrorJSON != nil {
 		// A page that connects while the build fails sees the error at once (#180).
