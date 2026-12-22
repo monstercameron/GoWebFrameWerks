@@ -23,7 +23,7 @@ func allDeclaredCodes() []Code {
 		SecUnsafeURL, SecUnsafeAttr, SecCSPViolation, SecRawCSSEscape,
 		CSSClassCollision, CSSBadDecl,
 		DevtoolsUnavailable, DevtoolsBreakConfig, DevtoolsBreakCondition,
-		BuildType, BuildIslands, BuildTinyGoScheduler, ExportCollision, MCPAmbiguousTarget, MCPASTVerify, MCPA11y, MCPStyles, MCPScreenshotUnsupported, MCPEmulate, VetGlobalSignal, VetEffectSSR, VetCSPWildcard, VetDevtoolsTest,
+		BuildType, BuildIslands, BuildTinyGoScheduler, ExportCollision, MCPAmbiguousTarget, MCPASTVerify, MCPA11y, MCPStyles, MCPScreenshotUnsupported, MCPEmulate, VetGlobalSignal, VetEffectSSR, VetCSPWildcard, VetBranchContext, VetDevtoolsTest,
 		ConcPanic, ConcLeak, RuntimeExit,
 		ReplayDecode,
 		ContentFrontmatter,

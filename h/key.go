@@ -33,6 +33,9 @@ func keyEntryEq[K comparable](a, b keyEntry[K]) bool {
 // Implemented over a 1-element rx.KeyedListEqual + rx.WatchSync + h.For so it
 // works uniformly across SSR, hydration, Wasm CSR, and testkit without new
 // view.Node types.
+// The callback receives the renderer's context, not the context the page built
+// the node with. Wrap the node in h.WithContext to pass the page's values (see
+// WithContext).
 func Key[K comparable](key rx.Getter[K], render func(ctx context.Context, k K) Node) Node {
 	if key == nil || render == nil {
 		return None()

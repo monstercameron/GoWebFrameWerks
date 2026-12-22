@@ -110,6 +110,7 @@ func RunVet(rootDir string) (VetResult, error) {
 		res.Diagnostics = append(res.Diagnostics, checkUntrackedBinding(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkMenuTriggerID(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkCSPWildcardSources(fset, f, relSlash)...)
+		res.Diagnostics = append(res.Diagnostics, checkBranchContext(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkAuthLegacyLockout(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkIDBDestructiveMigration(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkA11Y(fset, f, relSlash)...)

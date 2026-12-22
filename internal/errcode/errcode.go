@@ -133,6 +133,10 @@ const (
 	VetEffectSSR Code = "FW-VET-EFFECT-SSR"
 	// VetCSPWildcard reports: a CSP source given to app.CSPSources is a bare scheme or a wildcard.
 	VetCSPWildcard Code = "FW-VET-CSP-WILDCARD"
+	// VetBranchContext reports: a branch callback of h.If, h.Key, h.For or a
+	// similar builder shadows a page context that was rebound with rx.Provide,
+	// context.WithValue or i18n.WithLocale, and the builder is not wrapped in h.WithContext.
+	VetBranchContext Code = "FW-VET-BRANCH-CTX"
 	// VetDevtoolsTest reports: devtools.Break or devtools.Probe is called from a _test.go file outside the devtools package.
 	VetDevtoolsTest Code = "FW-VET-DEVTOOLS-TEST"
 
@@ -338,6 +342,7 @@ var catalog = []Spec{
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
 	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true, "always-error"},
 	{VetCSPWildcard, "vet", "A Content-Security-Policy source is a bare scheme or a wildcard that allows every host of that scheme", "Name the hosts the page needs, such as https://cdn.example.com. Keep a wildcard only when it is intended, and say why in a //fw:ignore comment.", true, "always-error"},
+	{VetBranchContext, "vet", "A branch callback's ctx parameter shadows a page context that holds values added with rx.Provide, context.WithValue or i18n.WithLocale, and the builder is not wrapped in h.WithContext", "Wrap the builder call in h.WithContext(ctx, ...) with the context the values were added to, or name the callback parameter differently.", true, "always-error"},
 	{VetDevtoolsTest, "vet", "devtools.Break or devtools.Probe is called from a _test.go file outside the devtools package", "Remove the call from the test helper and keep it in the component or handler under test. The devtools package's own tests are exempt.", true, "always-error"},
 
 	{DevtoolsUnavailable, "devtools", "A devtools break point or probe was used in a build without -tags fwdev", "Build the app with -tags fwdev (fw dev does this); a default or production build compiles Break and Probe to nothing.", false, "always-error"},
