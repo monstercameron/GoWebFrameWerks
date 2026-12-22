@@ -287,6 +287,9 @@ func TestWave2AllocResolve(t *testing.T) {
 	if racedetect.Enabled {
 		t.Skip("allocation counts are not meaningful under the race detector")
 	}
+	if devhook.Enabled {
+		t.Skip("a fwdev build also names each signal Resolve creates from its source line")
+	}
 	m, _, staticLast, paramLast, wildPath, missPath := buildWave2Mux(100)
 	ctx := context.Background()
 	cases := []struct {
@@ -301,14 +304,7 @@ func TestWave2AllocResolve(t *testing.T) {
 		{name: "miss_404", rawURL: missPath, wantStat: 404, maxAllocs: 12},
 	}
 
-	// A fwdev build also names each signal Resolve creates from its source line,
-	// 12 allocations for the two signals here. No shipped build does that.
-	var devAllocs float64
-	if devhook.Enabled {
-		devAllocs = 12
-	}
 	for _, tc := range cases {
-		tc.maxAllocs += devAllocs
 		t.Run(tc.name, func(t *testing.T) {
 			var res *MatchResult
 			var err error
