@@ -1,7 +1,7 @@
 package devserver
 
 import (
-	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andybalholm/brotli"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
 
@@ -55,6 +56,11 @@ func newAppProxyHandler(upstreamURLFn func() string, upstreamStartingFn func() b
 			}
 		}
 		if upstreamURL != "" {
+			if isDevDocumentRequest(r) {
+				// Ask for identity so the app's HTML normally arrives decoded. An
+				// upstream that compresses anyway is still handled by rewrite.
+				r.Header.Set("Accept-Encoding", "identity")
+			}
 			if target, err := url.Parse(upstreamURL); err == nil {
 				proxy := httputil.NewSingleHostReverseProxy(target)
 				proxy.ModifyResponse = rewrite
@@ -449,25 +455,210 @@ func devAssetContentType(name string, data []byte) string {
 	return "application/octet-stream"
 }
 
+// rewriteDevHTMLResponse adds the dev meta tags to an upstream HTML document and
+// the dev CSP. It streams: the body is wrapped, not read whole, so a streamed
+// document keeps flowing. An upstream document that is compressed is decoded
+// first (gzip and br, the codings the dev proxy can read); a coding it cannot
+// read is passed through untouched rather than injected into. Responses that
+// have no whole document (204, 304, 206 and HEAD) are never given a body.
 func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) error {
 	// Isolation headers apply to every upstream response, not only HTML: a
 	// worker script must carry COEP itself to load under require-corp.
 	applyDevIsolationHeaders(resp.Header, isolation)
-	ct := resp.Header.Get("Content-Type")
-	if !strings.Contains(strings.ToLower(ct), "text/html") {
+	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
 		return nil
 	}
-	raw, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil {
-		return err
-	}
-	modified := injectDevMeta(raw, browserToken, stateSnapshot)
-	resp.Body = io.NopCloser(bytes.NewReader(modified))
-	resp.ContentLength = int64(len(modified))
-	resp.Header.Set("Content-Length", strconv.Itoa(len(modified)))
 	applyDevCSPHeaders(resp.Header, devHost, strictCSP)
+	if browserToken == "" || !devHTMLCanInject(resp) {
+		return nil
+	}
+	coding, ok := devHTMLCoding(resp.Header.Get("Content-Encoding"))
+	if !ok {
+		return nil
+	}
+	headOnly := resp.Request != nil && resp.Request.Method == http.MethodHead
+	var src io.Reader = resp.Body
+	if !headOnly {
+		switch coding {
+		case "gzip":
+			zr, err := gzip.NewReader(resp.Body)
+			if err != nil {
+				devHTMLBadGateway(resp, "dev proxy: upstream document has an invalid gzip header\n")
+				return nil
+			}
+			src = zr
+		case "br":
+			src = brotli.NewReader(resp.Body)
+		}
+	}
+	// The body is about to change, so the length and any strong validator no
+	// longer describe it. A Vary entry keeps shared caches from mixing encodings.
+	resp.Header.Del("Content-Length")
+	resp.Header.Del("ETag")
+	resp.ContentLength = -1
+	addVaryAcceptEncoding(resp.Header)
+	if coding != "" {
+		resp.Header.Del("Content-Encoding")
+	}
+	if !headOnly {
+		resp.Body = newDevHTMLInjector(src, resp.Body, devMetaTags(browserToken, stateSnapshot))
+	}
 	return nil
+}
+
+// devHTMLBadGateway replaces resp with a 502 that carries msg. It answers the
+// client directly instead of returning an error, because an error from
+// ModifyResponse sends the request down the retry path for a dropped upstream.
+func devHTMLBadGateway(resp *http.Response, msg string) {
+	_ = resp.Body.Close()
+	resp.StatusCode = http.StatusBadGateway
+	resp.Status = "502 Bad Gateway"
+	resp.Header = http.Header{}
+	resp.Header.Set("Content-Type", "text/plain; charset=utf-8")
+	resp.Header.Set("X-Content-Type-Options", "nosniff")
+	resp.Header.Set("Content-Length", strconv.Itoa(len(msg)))
+	resp.ContentLength = int64(len(msg))
+	resp.Body = io.NopCloser(strings.NewReader(msg))
+}
+
+// isDevDocumentRequest reports whether r asks for an HTML page, the requests the
+// dev proxy rewrites.
+func isDevDocumentRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	return r.Header.Get("Sec-Fetch-Dest") == "document" || strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// devHTMLCanInject reports whether resp can carry an injected body. A 1xx,
+// 204 or 304 response has none, and a 206 is a byte range of the document that
+// an inserted tag would shift.
+func devHTMLCanInject(resp *http.Response) bool {
+	switch {
+	case resp.StatusCode < 200, resp.StatusCode == http.StatusNoContent,
+		resp.StatusCode == http.StatusNotModified, resp.StatusCode == http.StatusPartialContent:
+		return false
+	}
+	return true
+}
+
+// devHTMLCoding maps a Content-Encoding value to the coding the dev proxy can
+// decode: "" for identity, "gzip" or "br". Any other value, including a stacked
+// list, reports false.
+func devHTMLCoding(v string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "identity":
+		return "", true
+	case "gzip", "x-gzip":
+		return "gzip", true
+	case "br":
+		return "br", true
+	}
+	return "", false
+}
+
+// addVaryAcceptEncoding appends Accept-Encoding to Vary unless it is already there.
+func addVaryAcceptEncoding(h http.Header) {
+	vary := strings.Join(h.Values("Vary"), ",")
+	for _, tok := range strings.Split(vary, ",") {
+		tok = strings.TrimSpace(tok)
+		if tok == "*" || strings.EqualFold(tok, "Accept-Encoding") {
+			return
+		}
+	}
+	if strings.TrimSpace(vary) == "" {
+		h.Set("Vary", "Accept-Encoding")
+		return
+	}
+	h.Set("Vary", strings.TrimSpace(vary)+", Accept-Encoding")
+}
+
+// devHTMLHoldLimit bounds how much of a document is held while looking for the
+// insertion point. Past it the tags go after <head> (or at the start) and the
+// rest streams.
+const devHTMLHoldLimit = 256 << 10
+
+// devHTMLChunkSize is the read size used while holding a document's head.
+const devHTMLChunkSize = 32 << 10
+
+// devHTMLInjector streams an HTML body with the dev meta tags inserted before
+// the first </head>. Bytes before that point are held, since they cannot be
+// emitted until the insertion point is known; the rest is passed through as it
+// arrives, so streamed HTML keeps streaming. The insertion point matches
+// insertIntoHead, including its fallbacks.
+type devHTMLInjector struct {
+	src   io.Reader
+	close io.Closer
+	tags  string
+	tmp   []byte
+	held  []byte // read but not yet ready to send
+	ready []byte // rewritten bytes waiting to be returned
+	done  bool   // the insertion point is known and tags are placed
+	err   error  // the error from src, returned once ready is drained
+}
+
+func newDevHTMLInjector(src io.Reader, closer io.Closer, tags string) *devHTMLInjector {
+	return &devHTMLInjector{src: src, close: closer, tags: tags, tmp: make([]byte, devHTMLChunkSize)}
+}
+
+// Read implements io.Reader.
+func (in *devHTMLInjector) Read(p []byte) (int, error) {
+	if !in.done {
+		in.fill()
+	}
+	if len(in.ready) > 0 {
+		n := copy(p, in.ready)
+		in.ready = in.ready[n:]
+		return n, nil
+	}
+	if in.err != nil {
+		return 0, in.err
+	}
+	return in.src.Read(p)
+}
+
+// fill reads until the insertion point is known, the hold limit is reached, or
+// src fails.
+func (in *devHTMLInjector) fill() {
+	for !in.done {
+		n, err := in.src.Read(in.tmp)
+		// Only the bytes that could start a match not yet seen need rescanning.
+		from := max(0, len(in.held)-len("</head>")+1)
+		in.held = append(in.held, in.tmp[:n]...)
+		if idx := indexFoldASCIIFrom(in.held, "</head>", from); idx >= 0 {
+			in.ready = spliceAt(in.held, idx, in.tags)
+			in.finish()
+		} else if err != nil || len(in.held) > devHTMLHoldLimit {
+			in.ready = insertIntoHead(in.held, in.tags)
+			in.finish()
+		}
+		if err != nil {
+			in.err = err
+		}
+	}
+}
+
+func (in *devHTMLInjector) finish() {
+	in.held = nil
+	in.done = true
+}
+
+// Close closes the upstream body.
+func (in *devHTMLInjector) Close() error {
+	return in.close.Close()
+}
+
+// devMetaTags returns the dev meta tags for a session, or "" when there is none.
+func devMetaTags(browserToken string, stateSnapshot bool) string {
+	snapVal := "0"
+	if stateSnapshot {
+		snapVal = "1"
+	}
+	return fmt.Sprintf(
+		`<meta name="fw-dev" content="1"><meta name="fw-dev-session" content="%s"><meta name="fw-dev-state-snapshot" content="%s">`,
+		browserToken,
+		snapVal,
+	)
 }
 
 // injectDevMeta injects ONLY <meta name="fw-dev" content="1">,
@@ -479,28 +670,47 @@ func injectDevMeta(htmlBytes []byte, browserToken string, stateSnapshot bool) []
 	if browserToken == "" {
 		return htmlBytes
 	}
-	snapVal := "0"
-	if stateSnapshot {
-		snapVal = "1"
-	}
-	metaTags := fmt.Sprintf(
-		`<meta name="fw-dev" content="1"><meta name="fw-dev-session" content="%s"><meta name="fw-dev-state-snapshot" content="%s">`,
-		browserToken,
-		snapVal,
-	)
-	return insertIntoHead(htmlBytes, metaTags)
+	return insertIntoHead(htmlBytes, devMetaTags(browserToken, stateSnapshot))
 }
 
 // insertIntoHead places tags just before </head>, else just after <head>, else at the start.
 func insertIntoHead(htmlBytes []byte, tags string) []byte {
-	lower := bytes.ToLower(htmlBytes)
-	if idx := bytes.Index(lower, []byte("</head>")); idx >= 0 {
+	if idx := indexFoldASCII(htmlBytes, "</head>"); idx >= 0 {
 		return spliceAt(htmlBytes, idx, tags)
 	}
-	if idx := bytes.Index(lower, []byte("<head>")); idx >= 0 {
+	if idx := indexFoldASCII(htmlBytes, "<head>"); idx >= 0 {
 		return spliceAt(htmlBytes, idx+len("<head>"), tags)
 	}
 	return append([]byte(tags), htmlBytes...)
+}
+
+// indexFoldASCII returns the index of the first occurrence of pat in b, with
+// ASCII letters compared case-insensitively, or -1. pat must be lowercase.
+func indexFoldASCII(b []byte, pat string) int {
+	return indexFoldASCIIFrom(b, pat, 0)
+}
+
+// indexFoldASCIIFrom is indexFoldASCII for matches starting at or after from.
+// bytes.ToLower is not used because it can change the byte length of some
+// non-ASCII text, which would move the index.
+func indexFoldASCIIFrom(b []byte, pat string, from int) int {
+	for i := from; i+len(pat) <= len(b); i++ {
+		j := 0
+		for j < len(pat) {
+			c := b[i+j]
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != pat[j] {
+				break
+			}
+			j++
+		}
+		if j == len(pat) {
+			return i
+		}
+	}
+	return -1
 }
 
 func spliceAt(htmlBytes []byte, pos int, tags string) []byte {
