@@ -311,7 +311,10 @@ func fulfillParams(id string, rule Rule) cdp.FetchFulfill {
 	}
 	if !hasType && len(body) > 0 {
 		contentType := "text/plain; charset=utf-8"
-		if json.Valid(body) {
+		switch {
+		case rule.BodyBase64 != "":
+			contentType = "application/octet-stream"
+		case json.Valid(body):
 			contentType = "application/json"
 		}
 		headers = append(headers, cdp.FetchHeader{Name: "Content-Type", Value: contentType})

@@ -1,8 +1,10 @@
 package netfault
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +28,14 @@ func TestValidate(t *testing.T) {
 		{"body without status", Request{Rules: []Rule{{RPC: "a", Abort: true, Body: json.RawMessage(`1`)}}}, false},
 		{"reserved close code", Request{CloseSockets: &SocketClose{Code: 1006}}, false},
 		{"too many", Request{Rules: make([]Rule, maxRules+1)}, false},
+		{"binary body", Request{Rules: []Rule{{RPC: "a", Status: 200, BodyBase64: "AAEC"}}}, true},
+		{"binary body without status", Request{Rules: []Rule{{RPC: "a", BodyBase64: "AAEC"}}}, false},
+		{"binary body not base64", Request{Rules: []Rule{{RPC: "a", Status: 200, BodyBase64: "%%"}}}, false},
+		{"body and binary body", Request{Rules: []Rule{{RPC: "a", Status: 200, Body: json.RawMessage(`1`), BodyBase64: "AAEC"}}}, false},
+		{"binary body too large", Request{Rules: []Rule{{RPC: "a", Status: 200, BodyBase64: strings.Repeat("AAAA", maxBodyBytes)}}}, false},
+		{"socket close by method", Request{CloseSockets: &SocketClose{Method: "/chat.Echo/Say", Code: 4001}}, true},
+		{"socket method without slash", Request{CloseSockets: &SocketClose{Method: "chat.Echo/Say"}}, false},
+		{"socket method with url", Request{CloseSockets: &SocketClose{Method: "/chat.Echo/Say", URL: "/grpc"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := Validate(tc.req)
@@ -102,5 +112,22 @@ func TestResponseBody(t *testing.T) {
 		if got := string(Rule{Body: json.RawMessage(tc.body)}.responseBody()); got != tc.want {
 			t.Errorf("responseBody(%s) = %q, want %q", tc.body, got, tc.want)
 		}
+	}
+}
+
+func TestResponseBodyDecodesBinary(t *testing.T) {
+	want := []byte{0, 1, 2, 0xff}
+	r := Rule{RPC: "a", Status: 200, BodyBase64: base64.StdEncoding.EncodeToString(want)}
+	if got := r.responseBody(); string(got) != string(want) {
+		t.Errorf("got %v, want the exact bytes %v", got, want)
+	}
+	fill := fulfillParams("id", r)
+	for _, h := range fill.ResponseHeaders {
+		if h.Name == "Content-Type" && h.Value != "application/octet-stream" {
+			t.Errorf("got Content-Type %q, want application/octet-stream for a binary body", h.Value)
+		}
+	}
+	if fill.ResponseCode != 200 || string(fill.Body) != string(want) {
+		t.Errorf("got status %d and body %v, want 200 and %v", fill.ResponseCode, fill.Body, want)
 	}
 }

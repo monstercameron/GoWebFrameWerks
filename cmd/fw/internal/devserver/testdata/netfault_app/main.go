@@ -15,6 +15,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rpc/grpcws"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/realtime"
 )
 
 type message struct {
@@ -36,6 +37,18 @@ var (
 	ping     = rpc.Query[message, message](registry, "ping")
 	slow     = rpc.Query[message, message](registry, "slow")
 	ticks    = rpc.Stream[tickRequest, tick](registry, "ticks")
+	// cached is served stale-while-revalidate: a second call answers from
+	// the cache at once and refreshes it in the background.
+	cached = rpc.Query[message, message](registry, "cached", rpc.WithSWR(0, time.Minute))
+	// packed answers with the codec's binary form instead of JSON.
+	packed = rpc.Query[string, string](registry, "packed", rpc.WithCodec(textCodec))
+)
+
+// textCodec is a typed binary codec for strings, the kind of codec a fault
+// body must be encoded with.
+var textCodec = rpc.NewRecordWireCodec(
+	func(w *rpc.WireWriter, s string) { w.WriteString(s) },
+	func(r *rpc.WireReader) (string, error) { return r.ReadString() },
 )
 
 func log(s string) { println("APP " + s) }
@@ -77,6 +90,8 @@ func on(event string, fn func()) {
 
 func main() {
 	ctx := context.Background()
+	// The query cache makes the cached procedure stale-while-revalidate.
+	cacheCtx := rpc.WithQueryCache(ctx)
 	wsURL := "ws://" + js.Global().Get("location").Get("host").String()
 
 	button("flaky", func() {
@@ -136,10 +151,46 @@ func main() {
 		log("owner disposed")
 	})
 
+	button("cached", func() {
+		reply, err := cached.Call(cacheCtx, message{Message: "c"})
+		report("cached", reply, err)
+	})
+	button("packed", func() {
+		reply, err := packed.Call(ctx, "ask")
+		if err != nil {
+			log("packed failed " + describe(err))
+			return
+		}
+		log("packed ok " + reply)
+	})
+
+	var live *realtime.WebSocketClient
+	button("live", func() {
+		if live != nil {
+			return
+		}
+		c, err := realtime.DialWebSocket(ctx, wsURL+"/realtime", realtime.WebSocketOptions{
+			InitialBackoff: 10 * time.Millisecond,
+			MaxBackoff:     50 * time.Millisecond,
+		})
+		if err != nil {
+			log("live dial failed")
+			return
+		}
+		live = c
+		c.OnStateChange(func(st realtime.ConnState) { log("live state " + st.String()) })
+		c.OnMessage(func(b []byte) { log("live echo " + string(b)) })
+	})
+	button("livesend", func() {
+		if live != nil {
+			_ = live.SendText(ctx, "ping")
+		}
+	})
+
 	var client *grpcws.Client
 	button("grpc", func() {
 		if client == nil {
-			c, err := grpcws.Dial(ctx, wsURL+"/grpc")
+			c, err := grpcws.Dial(ctx, wsURL+"/grpc", grpcws.WithReconnect(10*time.Millisecond, 50*time.Millisecond, 0))
 			if err != nil {
 				log("grpc dial failed")
 				return

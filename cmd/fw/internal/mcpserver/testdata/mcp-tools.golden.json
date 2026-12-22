@@ -1518,6 +1518,10 @@
               "description": "Close code: 1000 (default) or 3000-4999",
               "type": "integer"
             },
+            "method": {
+              "description": "Close the socket that carried a gRPC-WS call of this method, e.g. /pkg.Service/Call (instead of url)",
+              "type": "string"
+            },
             "reason": {
               "description": "Close reason",
               "type": "string"
@@ -1543,6 +1547,10 @@
               },
               "body": {
                 "description": "Response body: a string as is, anything else as JSON"
+              },
+              "bodyBase64": {
+                "description": "Response body as exact bytes, base64: encode the value with the app's codec for a binary procedure (instead of body)",
+                "type": "string"
               },
               "delayMs": {
                 "description": "Hold the request this long (at most 60000)",

@@ -37,7 +37,7 @@ func (s *Server) registerNetFaultTools() {
 	s.registerTool(toolDef{
 		Name: "fw_net_fault",
 		Description: "Make a managed browser's requests misbehave. rules replace the rules in force; each matches url (substring, or glob with *) and/or rpc (procedure name of /_fw/rpc/<name>) and does one of status (with optional body and headers, answered without reaching the server), abort (network error), hang (until the page cancels it or clear) or only delayMs; once or times limit how often. " +
-			"Give an RPC a typed error with a body like {\"code\":\"FW-RPC-CSRF\",\"message\":\"...\"}. clear removes all rules and releases held requests. closeSockets closes open WebSockets with a code. " +
+			"Give an RPC a typed error with a body like {\"code\":\"FW-RPC-CSRF\",\"message\":\"...\"}, or a binary codec's output with bodyBase64. clear removes all rules and releases held requests. closeSockets closes open WebSockets with a code, the socket of a gRPC-WS method, or the ones matching url. " +
 			"With no argument it reports the rules, their hit counts and whether the page is offline. Faults end with the browser session. Batched RPC calls (/_rpc/batch) and WebSocket frames cannot be faulted. " +
 			"Tabs a person opened fail with FW-BROWSER-NOT-MANAGED",
 		InputSchema: objSchema(map[string]any{
@@ -47,21 +47,23 @@ func (s *Server) registerNetFaultTools() {
 				"type":        "array",
 				"description": "Fault rules, first match wins",
 				"items": objSchema(map[string]any{
-					"url":     strProp("Substring of the request URL, or a glob with *"),
-					"rpc":     strProp("RPC procedure name"),
-					"status":  intProp("Answer with this HTTP status (200-599)"),
-					"body":    map[string]any{"description": "Response body: a string as is, anything else as JSON"},
-					"headers": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Response headers"},
-					"delayMs": intProp("Hold the request this long (at most 60000)"),
-					"abort":   boolProp("Fail with a network error"),
-					"hang":    boolProp("Never answer"),
-					"once":    boolProp("Apply to one request"),
-					"times":   intProp("Apply to this many requests"),
+					"url":        strProp("Substring of the request URL, or a glob with *"),
+					"rpc":        strProp("RPC procedure name"),
+					"status":     intProp("Answer with this HTTP status (200-599)"),
+					"body":       map[string]any{"description": "Response body: a string as is, anything else as JSON"},
+					"bodyBase64": strProp("Response body as exact bytes, base64: encode the value with the app's codec for a binary procedure (instead of body)"),
+					"headers":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Response headers"},
+					"delayMs":    intProp("Hold the request this long (at most 60000)"),
+					"abort":      boolProp("Fail with a network error"),
+					"hang":       boolProp("Never answer"),
+					"once":       boolProp("Apply to one request"),
+					"times":      intProp("Apply to this many requests"),
 				}),
 			},
 			"clear": boolProp("Remove every rule first and release held requests"),
 			"closeSockets": objSchema(map[string]any{
 				"url":    strProp("Close sockets whose URL matches (default all the app's sockets)"),
+				"method": strProp("Close the socket that carried a gRPC-WS call of this method, e.g. /pkg.Service/Call (instead of url)"),
 				"code":   intProp("Close code: 1000 (default) or 3000-4999"),
 				"reason": strProp("Close reason"),
 			}),

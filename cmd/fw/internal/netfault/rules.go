@@ -7,6 +7,7 @@
 package netfault
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -55,6 +56,9 @@ type Rule struct {
 	// Body is the response body: a JSON string is sent as its text, any other
 	// JSON value as JSON.
 	Body json.RawMessage `json:"body,omitempty"`
+	// BodyBase64 is the response body as exact bytes, for a typed codec's
+	// binary output: encode the value with the app's codec, then base64 it.
+	BodyBase64 string `json:"bodyBase64,omitempty"`
 	// Headers are response headers sent with Status.
 	Headers map[string]string `json:"headers,omitempty"`
 	// DelayMs holds the request this long before it goes on.
@@ -83,6 +87,10 @@ type RuleState struct {
 type SocketClose struct {
 	// URL matches like Rule.URL; empty matches every application socket.
 	URL string `json:"url,omitempty"`
+	// Method closes the sockets that carried a gRPC-WS call of this method,
+	// as the dev server finds them in the frames it recorded. It is resolved
+	// to URL before the close and cannot be combined with URL.
+	Method string `json:"method,omitempty"`
 	// Code is the close code: 1000 (default) or 3000 to 4999, the codes script may send.
 	Code   int    `json:"code,omitempty"`
 	Reason string `json:"reason,omitempty"`
@@ -130,6 +138,9 @@ func Validate(req Request) error {
 		if len(c.Reason) > 123 {
 			return invalid("closeSockets.reason must be at most 123 bytes")
 		}
+		if c.Method != "" && (c.URL != "" || !strings.HasPrefix(c.Method, "/") || strings.ContainsAny(c.Method, " \t\n")) {
+			return invalid("closeSockets.method must be a gRPC method such as /pkg.Service/Call, and cannot be combined with url")
+		}
 	}
 	return nil
 }
@@ -150,9 +161,21 @@ func checkRule(r Rule) string {
 		return "choose one of status, abort and hang"
 	case r.Status == 0 && !r.Abort && !r.Hang && r.DelayMs == 0:
 		return "does nothing: set status, abort, hang or delayMs"
-	case r.Status == 0 && (len(r.Body) > 0 || len(r.Headers) > 0):
-		return "body and headers need status"
-	case len(r.Body) > maxBodyBytes:
+	case r.Status == 0 && (len(r.Body) > 0 || r.BodyBase64 != "" || len(r.Headers) > 0):
+		return "body, bodyBase64 and headers need status"
+	case len(r.Body) > 0 && r.BodyBase64 != "":
+		return "choose one of body and bodyBase64"
+	}
+	if r.BodyBase64 != "" {
+		raw, err := base64.StdEncoding.DecodeString(r.BodyBase64)
+		if err != nil {
+			return "bodyBase64 is not base64"
+		}
+		if len(raw) > maxBodyBytes {
+			return "body is over " + strconv.Itoa(maxBodyBytes) + " bytes"
+		}
+	}
+	if len(r.Body) > maxBodyBytes {
 		return "body is over " + strconv.Itoa(maxBodyBytes) + " bytes"
 	}
 	return ""
@@ -197,8 +220,13 @@ func MatchURL(pattern, url string) bool {
 	return strings.HasSuffix(url, last)
 }
 
-// responseBody returns the bytes a status rule sends.
+// responseBody returns the bytes a status rule sends. A bodyBase64 that does
+// not decode was refused by checkRule.
 func (r Rule) responseBody() []byte {
+	if r.BodyBase64 != "" {
+		raw, _ := base64.StdEncoding.DecodeString(r.BodyBase64)
+		return raw
+	}
 	if len(r.Body) == 0 || string(r.Body) == "null" {
 		return nil
 	}
