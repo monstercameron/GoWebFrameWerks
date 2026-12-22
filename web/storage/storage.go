@@ -440,6 +440,23 @@ func registryForContext(ctx context.Context, fallback *keyRegistry) *keyRegistry
 }
 
 func newStoredSignal[T any](ctx context.Context, area Area, key string, def T, opts ...Option[T]) *StoredSignal[T] {
+	reg, readFn, writeFn, removeFn := storageAdapter(ctx, area)
+	return bindStoredSignal(reg, area, key, def, readFn, writeFn, removeFn, opts)
+}
+
+// bindStoredSignal returns the signal for key in reg, creating it from the
+// stored value when the registry has none. The read, write and remove
+// functions are the backend the signal persists through.
+func bindStoredSignal[T any](
+	reg *keyRegistry,
+	area Area,
+	key string,
+	def T,
+	readFn func(key string) (string, bool, error),
+	writeFn func(key, val string) error,
+	removeFn func(key string) error,
+	opts []Option[T],
+) *StoredSignal[T] {
 	var cfg signalConfig[T]
 	for _, opt := range opts {
 		if opt != nil {
@@ -450,7 +467,6 @@ func newStoredSignal[T any](ctx context.Context, area Area, key string, def T, o
 		cfg.codec = defaultCodec(def)
 	}
 
-	reg, readFn, writeFn, removeFn := storageAdapter(ctx, area)
 	if key != "" && reg != nil {
 		if existing, ok := reg.get(area, key); ok {
 			if typed, ok := existing.sig.(*StoredSignal[T]); ok {
@@ -515,6 +531,36 @@ func newStoredSignal[T any](ctx context.Context, area Area, key string, def T, o
 	}
 	return s
 }
+
+// CookieSignal returns a reactive StoredSignal backed by the named cookie. Set
+// writes the encoded value with opts (Path, MaxAge, Secure, SameSite and the
+// rest); Remove expires the cookie and resets the signal to def. Cookies have
+// no cross-tab storage event, so a change made elsewhere shows up on Reload.
+//
+// On the server the cookie lives in the request's storage, so it reads the
+// visitor's cookies during SSR (see Cookie) and a Set does not reach the
+// browser. Use rpc.SetCookie to send a cookie with the SSR response.
+// Calls sharing the same *rx.Runtime and name return the same StoredSignal.
+func CookieSignal[T any](ctx context.Context, name string, def T, opts CookieOptions, sopts ...Option[T]) *StoredSignal[T] {
+	reg := registryForContext(ctx, newKeyRegistry())
+	readFn := func(key string) (string, bool, error) {
+		v, err := Cookie(ctx, key)
+		if errors.Is(err, ErrNotFound) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return v, true, nil
+	}
+	writeFn := func(key, val string) error { return SetCookie(ctx, key, val, opts) }
+	removeFn := func(key string) error { return DeleteCookie(ctx, key) }
+	return bindStoredSignal(reg, areaCookie, name, def, readFn, writeFn, removeFn, sopts)
+}
+
+// areaCookie namespaces cookie signals in a keyRegistry, so a cookie and a
+// Web Storage key with the same name stay separate signals.
+const areaCookie Area = AreaSession + 1
 
 func validateCookieName(name string) error {
 	if name == "" || strings.ContainsAny(name, ";=\r\n") {

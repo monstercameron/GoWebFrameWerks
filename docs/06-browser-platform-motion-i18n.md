@@ -10,7 +10,7 @@ All 18 `web/*` packages live under `github.com/monstercameron/GoWebFrameWerks/we
 
 | Package | Browser APIs Wrapped | Native / SSR & Test Parity |
 | --- | --- | --- |
-| `web/storage` | `localStorage` (`LocalSignal`), `sessionStorage` (`SessionSignal`), OPFS (`ReadFile`/`WriteFile`/`ListFiles`/`RemoveFile`), cookies (`Cookie`/`SetCookie`/`DeleteCookie`). Zero-reflect `StorageCodec[T]` (`StringCodec`, `IntCodec`, `Float64Codec`, `BoolCodec`) + schema `WithVersion` migration. | `storage.NewMemoryStorage()` + `storage.WithStorage(ctx, s)` |
+| `web/storage` | `localStorage` (`LocalSignal`), `sessionStorage` (`SessionSignal`), cookies (`CookieSignal`, and the functions `Cookie`/`SetCookie`/`DeleteCookie`), OPFS (`ReadFile`/`WriteFile`/`ListFiles`/`RemoveFile`). Zero-reflect `StorageCodec[T]` (`StringCodec`, `IntCodec`, `Float64Codec`, `BoolCodec`) + schema `WithVersion` migration. | `storage.NewMemoryStorage()` + `storage.WithStorage(ctx, s)` |
 | `web/storage/idb` | IndexedDB (`idb.Open`, versioned `Migration`s, stores/indexes, transactional `Fut[T]` + `Then` chains: `TxGet`, `TxPut`, `TxDelete`, `TxCount`, `TxByIndex`, `TxPutIndex`). | `idb.NewMemoryManager()` + `idb.WithManager(ctx, m)` |
 | `web/storage/idb/sync` (`package idbsync`) | Local-first sync engine (`idbsync.New`, `idbsync.NewCollection`), durable IndexedDB outbox + pull cursor, Hybrid Logical Clocks (`NewClock`, `LastWriteWinsHLC`, `FieldMerge`), single-leader tab sharing, and peer presence. Imports directly alongside stdlib `"sync"` without an alias. | Shared `idb.NewMemoryManager()` + `realtime.NewBroadcastHub()` |
 | `web/cache` | Cache Storage API (`window.caches`: `CacheNames`, `DeleteCache`, cache strategies). | Thread-safe in-memory cache store via `cache.WithStorage` |
@@ -70,6 +70,34 @@ func setupOfflineState(ctx context.Context) (*storage.StoredSignal[string], *idb
 ```
 
 See [examples/08-offline-pwa-idb/ui.go](../examples/08-offline-pwa-idb/ui.go) for a complete offline-first PWA using `storage.LocalSignal`, `idb`, and `pwa.MutationQueue`.
+
+### Cookies (`storage.Cookie`, `storage.SetCookie`, `storage.DeleteCookie`, `storage.CookieSignal`)
+
+`web/storage` exposes three cookie functions, all taking a context:
+
+- `storage.Cookie(ctx, name) (string, error)` returns the value, or `ErrNotFound`.
+- `storage.SetCookie(ctx, name, val, storage.CookieOptions{...})` writes it. Options cover `Path`, `Domain`, `MaxAge`, `Expires`, `Secure`, and `SameSite`.
+- `storage.DeleteCookie(ctx, name)` expires it.
+
+`storage.CookieSignal` is the reactive form. It is a `*storage.StoredSignal[T]` backed by one cookie, with the same codecs and `Err(t)` as `LocalSignal`:
+
+```go
+theme := storage.CookieSignal(ctx, "theme", "light", storage.CookieOptions{Path: "/", MaxAge: 60 * 60 * 24 * 365})
+theme.Set("dark")   // writes document.cookie in the browser
+theme.Remove()      // expires the cookie and resets the signal to "light"
+```
+
+On the server, cookies belong to the request. During SSR, a `CookieSignal` or `Cookie` call reads the visitor's cookies, and a `Set` stays in that render. To send a cookie to the browser with the SSR response, call `rpc.SetCookie` (see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md#reading-the-request-during-ssr-appcookie-appheader-rpccookie)).
+
+### Server-Side Storage Is Per Request (`web/storage`)
+
+On the server, `web/storage` never shares state between requests. Each SSR render gets its own store, seeded with the request's cookies. Local storage, session storage and cookies written during the render are discarded when it ends, and no other request can read them. A context with no store gets a new empty store on each call. A signal keeps its own writes, but no other signal, cookie call or request sees them. Tests and CLI code that need shared state should attach one store with `storage.WithStorage(ctx, storage.NewMemoryStorage())` and pass that context to every call.
+
+```go
+st := storage.NewMemoryStorage()
+ctx := storage.WithStorage(context.Background(), st)
+storage.LocalSignal(ctx, "mode", "").Set("dark")
+```
 
 ---
 
