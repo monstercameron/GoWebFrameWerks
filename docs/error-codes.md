@@ -5,6 +5,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | Code | Family | Recoverable | Headline | Remediation | Mode Behavior |
 | --- | --- | --- | --- | --- | --- |
 | `FW-APP-BLOCKING-HANDLER` | `app` | false | Blocking async or Promise call inside synchronous DOM event handler | Move async work or Promise awaits into app.Go(ctx, fn) or rx.Action instead of blocking inside a synchronous DOM event callback. | `dev-panic-prod-skip` |
+| `FW-APP-CSP-SOURCE` | `app` | false | A Content-Security-Policy source is empty or holds a separator, whitespace, control or non-ASCII byte | Pass each source as one token with no ';', ',' or whitespace, such as https://cdn.example.com or 'self'. Use CSPSources.Validate to check the value before app.CSP panics with this code. | `always-panic` |
 | `FW-APP-INVALID-CONFIG` | `app` | false | Invalid application configuration | Fix the invalid option or argument passed to app.New or runtime setup. | `always-panic` |
 | `FW-APP-MAINTENANCE` | `app` | true | Write rejected while the app is in read-only maintenance mode | Retry after the Retry-After interval; maintenance ends when the WithMaintenanceMode predicate returns false. | `always-error` |
 | `FW-BROWSER-CLEANUP` | `browser` | true | A stopped managed browser left a process or its profile directory behind | Close what still holds a file in the profile directory named in the message, then delete the directory. | `always-error` |
@@ -51,7 +52,6 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-HYDRATE-MISMATCH` | `hydrate` | true | SSR DOM did not match client hydration tree | Ensure SSR and initial client render produce identical markup and avoid browser-only branches during initial mount. | `always-error` |
 | `FW-HYDRATE-MISSING-ROOT` | `hydrate` | false | Mount target selector not found in DOM | Ensure the document contains the target mount element (e.g. #app). | `always-error` |
 | `FW-HYDRATE-VERSION-SKEW` | `hydrate` | true | SSR build hash differs from loaded Wasm binary | Falling back to clean CSR mount; reload page to sync client and server versions. | `always-error` |
-| `FW-IFRAME-INVALID` | `iframe` | true | h.IFrame option cannot be rendered: missing Title, an unknown Sandbox, Allow, ReferrerPolicy or Loading value, or an attribute set twice | Give h.IFrame a non-empty Title and use only the documented Sandbox, Allow, ReferrerPolicy and Loading values; set src and the other frame attributes through IFrameOpts. | `always-error` |
 | `FW-MCP-A11Y` | `mcp` | true | fw_a11y_audit could not finish | Check that the managed browser and its page are still open (fw_browser_list), then run the audit again. | `always-error` |
 | `FW-MCP-AMBIGUOUS-TARGET` | `mcp` | true | Ambiguous Go AST edit target | Specify explicit file paths in fw.json targets. | `always-error` |
 | `FW-MCP-AST-VERIFY` | `mcp` | true | Generated Go AST edit failed type verification | Review the dryRun diff and fix target types. | `always-error` |
@@ -107,6 +107,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-TELEMETRY-WAIT-TIMEOUT` | `telemetry` | true | A fw_wait_for condition did not hold before its timeout | Read the detail in the message for what the page showed last, check the condition, or raise timeoutMs (at most 100000). | `always-error` |
 | `FW-TW-INVALID-TOKEN` | `tw` | true | Unknown or malformed Tailwind-style utility token | Use a supported utility or variant, or fix the token syntax passed to tw.Parse. | `always-error` |
 | `FW-VALIDATE-PATTERN` | `validate` | true | Invalid regular expression pattern syntax | Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString. | `always-error` |
+| `FW-VET-CSP-WILDCARD` | `vet` | true | A Content-Security-Policy source is a bare scheme or a wildcard that allows every host of that scheme | Name the hosts the page needs, such as https://cdn.example.com. Keep a wildcard only when it is intended, and say why in a //fw:ignore comment. | `always-error` |
 | `FW-VET-EFFECT-SSR` | `vet` | true | rx.Effect writes component state skipped during SSR initial render | Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects. | `always-error` |
 | `FW-VET-GLOBAL-SIGNAL` | `vet` | true | Package-level mutable rx.Signal in shared/SSR package | Move signal into a component struct or request-scoped rx.Provide. | `always-error` |
 | `FW-WORKERS-CLOSED` | `workers` | false | Worker or MessagePort used after it was closed | Create a new worker or port; a terminated worker or closed port cannot be reused. | `always-error` |

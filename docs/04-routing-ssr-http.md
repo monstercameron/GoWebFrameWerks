@@ -198,6 +198,33 @@ func main() {
 }
 ```
 
+### Extending the Content-Security-Policy
+
+The default policy is strict: `default-src 'self'`, a nonce for script and style, `object-src 'none'`, and `frame-ancestors 'none'`. An app that embeds a video player, loads media from a CDN, or shows remote images adds sources with `app.CSP`. Sources merge into the defaults and do not replace them. The nonce stays.
+
+```go
+handler := a.Handler(
+	app.CSP(app.CSPSources{
+		Frame: []string{"https://www.youtube-nocookie.com", "https://player.vimeo.com"},
+		Media: []string{"'self'", "https:"},
+		Img:   []string{"https:", "data:"},
+	}),
+	// Only the blog and editor get the player sources.
+	app.CSPForPath("/blog", app.CSPSources{Frame: []string{"https://www.youtube-nocookie.com"}}),
+	app.CSPForPath("/editor/", app.CSPSources{Connect: []string{"https://api.example.com"}}),
+)
+```
+
+- **Fallback.** A directive that the defaults do not set (`img-src`, `media-src`, `font-src`, `connect-src`, `frame-src`) falls back to `default-src 'self'`. Adding `Img: []string{"https:"}` produces `img-src 'self' https:`, so same-origin images stay allowed.
+- **`'none'` defaults.** `object-src` defaults to `'none'`. Adding a source to `Object` replaces the `'none'` and does not sit beside it.
+- **Per path.** `app.CSPForPath(prefix, src)` applies to the path, or to every path under a prefix that ends in `/`. The router does not carry the policy, so this is how one route gets its own sources. Path options merge in the order given.
+- **Validation.** Each source is one token. A source with `;`, `,`, whitespace, a control character, a non-ASCII byte, or an empty value panics with `FW-APP-CSP-SOURCE` when the option is applied. `CSPSources.Validate` returns the same error without panicking, which suits sources read from configuration.
+- **Image previews.** `app.WithImagePreviews()` adds `blob:` to `img-src` as part of the same merge, so it combines with `Img` sources.
+- **Streamed, buffered, and cached pages.** The policy is rendered per request with the nonce, so streamed and buffered SSR and the SSR cache all send it. The cache replaces the nonce with a placeholder and renders a fresh one on each hit, and it finds the nonce in every directive.
+- **Error responses.** The policy is set before the render begins, so an `http.Error` page or an SSR overload response carries it too. The maintenance page (`app.WithMaintenanceMode`) keeps the default policy, since it is a fixed page.
+
+`fw vet` warns with `FW-VET-CSP-WILDCARD` about a bare scheme or `*` in a `CSPSources` literal. A wildcard is sometimes intended, but it allows any host of that scheme.
+
 ### Security Response Headers on SSR Pages
 
 `a.Handler` sends these headers on every SSR page. Each one can be changed or switched off with an option in `app` (`app/security_headers_native.go`). An empty string omits a header.

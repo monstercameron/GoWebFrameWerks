@@ -113,6 +113,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		cfg.nonceFn = defaultCSPNonce
 	}
 	readiness := &readinessState{}
+	compiledCSP := cfg.security.csp.compile(cfg.imagePreviews)
 
 	assetsFS, assets, mf := normalizeAssetsFS(cfg.assets)
 	if assets.buildHash == "" {
@@ -269,11 +270,8 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		w.Header().Set(HeaderFWRequestID, reqID)
 
 		nonce := cfg.nonceFn(r)
-		applyContentPolicyHeaders(w.Header(), nonce)
+		applyContentPolicyHeaders(w.Header(), compiledCSP.forPath(p), nonce)
 		cfg.security.applyPageHeaders(w.Header(), r, a.contentLanguage(r, cfg.security), cfg.coiEnabled, cfg.coepMode)
-		if cfg.imagePreviews {
-			allowBlobImages(w.Header())
-		}
 		w.Header().Set("Cache-Control", "no-cache")
 
 		start := time.Now()
@@ -400,29 +398,15 @@ func (a *App) renderCSRShell(ctx context.Context, r *http.Request, nonce string,
 // securityHeaders.applyPageHeaders instead, so the configured values are not
 // overwritten by these defaults.
 func applySecurityHeaders(h http.Header, nonce string, coi bool, coep COEPMode) {
-	applyContentPolicyHeaders(h, nonce)
+	applyContentPolicyHeaders(h, defaultCSPPolicy(), nonce)
 	defaultSecurityHeaders().applyPageHeaders(h, nil, "", coi, coep)
 }
 
 // applyContentPolicyHeaders writes the Content-Security-Policy, nosniff and
-// Referrer-Policy headers for a page.
-func applyContentPolicyHeaders(h http.Header, nonce string) {
-	var scriptSrc, styleSrc string
-	if nonce != "" {
-		scriptSrc = "script-src 'self' 'nonce-" + nonce + "' 'wasm-unsafe-eval'; "
-		styleSrc = "style-src 'self' 'nonce-" + nonce + "'; "
-	} else {
-		scriptSrc = "script-src 'self' 'wasm-unsafe-eval'; "
-		styleSrc = "style-src 'self'; "
-	}
-	csp := "default-src 'self'; " +
-		scriptSrc +
-		styleSrc +
-		"worker-src 'self'; " +
-		"object-src 'none'; " +
-		"base-uri 'none'; " +
-		"frame-ancestors 'none'"
-	h.Set("Content-Security-Policy", csp)
+// Referrer-Policy headers for a page. The policy is rendered with the request
+// nonce, so the SSR cache can swap the nonce for a placeholder and back.
+func applyContentPolicyHeaders(h http.Header, policy cspPolicy, nonce string) {
+	h.Set("Content-Security-Policy", policy.render(nonce))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 }
@@ -439,11 +423,4 @@ func writeSSROverload(w http.ResponseWriter, err error) bool {
 	w.Header().Set("Retry-After", "1")
 	http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 	return true
-}
-
-// allowBlobImages adds img-src 'self' blob: to the Content-Security-Policy.
-func allowBlobImages(h http.Header) {
-	if csp := h.Get("Content-Security-Policy"); csp != "" && !hasCSPDirective(csp, "img-src") {
-		h.Set("Content-Security-Policy", csp+"; img-src 'self' blob:")
-	}
 }

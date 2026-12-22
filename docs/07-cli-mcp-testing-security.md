@@ -239,6 +239,7 @@ Reported only: `session.Get()` and `session.Track(t)` in files that import `auth
 - `FW-VET-BANNED-WASM-IMPORT` — banned heavy imports (`reflect`, `fmt`, `regexp`, `net/http`, `encoding/json`, `html/template`, `log/slog`, `database/sql`) in core Wasm targets.
 - `FW-VET-PARALLEL-CLOSURE` — `parallel.Define` task closure capturing mutable external state that will not transfer to Web Workers.
 - `FW-VET-INIT-DOM` — DOM manipulation inside package `init()`.
+- `FW-VET-CSP-WILDCARD` — a `app.CSPSources` source that is a bare scheme (`https:`, `data:`, `blob:`) or `*`, which allows every host of that scheme. Name the hosts instead, or add `//fw:ignore FW-VET-CSP-WILDCARD <reason>` above the line.
 
 ### `fw doclint` 5-Pillar Checks
 

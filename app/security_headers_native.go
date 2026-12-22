@@ -41,6 +41,7 @@ type securityHeaders struct {
 	corp              string
 	hsts              hstsPolicy
 	contentLanguage   bool
+	csp               cspSettings
 }
 
 func defaultSecurityHeaders() securityHeaders {

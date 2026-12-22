@@ -62,8 +62,6 @@ const (
 
 	// UI Builders & Control Flow (h)
 	ForUnstringableKey Code = "FW-FOR-UNSTRINGABLE-KEY"
-	// IFrameInvalid reports: h.IFrame got an option it cannot render, such as an empty Title or an unknown Sandbox, Allow, ReferrerPolicy or Loading value.
-	IFrameInvalid Code = "FW-IFRAME-INVALID"
 
 	// Router (router)
 	RouterConflict Code = "FW-ROUTER-CONFLICT"
@@ -131,6 +129,8 @@ const (
 	VetGlobalSignal Code = "FW-VET-GLOBAL-SIGNAL"
 	// VetEffectSSR reports: rx.Effect writes component state skipped during SSR initial render.
 	VetEffectSSR Code = "FW-VET-EFFECT-SSR"
+	// VetCSPWildcard reports: a CSP source given to app.CSPSources is a bare scheme or a wildcard.
+	VetCSPWildcard Code = "FW-VET-CSP-WILDCARD"
 
 	// Dev tools (devtools)
 	// DevtoolsUnavailable reports: a devtools break point or probe was used in a build without -tags fwdev.
@@ -149,6 +149,8 @@ const (
 
 	// App Config & Router/Parallel extensions
 	AppInvalidConfig Code = "FW-APP-INVALID-CONFIG"
+	// AppCSPSource reports: a Content-Security-Policy source from app.CSP or app.CSPForPath is empty or holds a separator, whitespace, control or non-ASCII byte.
+	AppCSPSource Code = "FW-APP-CSP-SOURCE"
 	// RouterLoaderEncode reports: Loader result could not be encoded for SSR hydration.
 	RouterLoaderEncode Code = "FW-ROUTER-LOADER-ENCODE"
 	// RouterNotFound reports: No route matched request path.
@@ -288,11 +290,11 @@ var catalog = []Spec{
 	{HydrateMissingRoot, "hydrate", "Mount target selector not found in DOM", "Ensure the document contains the target mount element (e.g. #app).", false, "always-error"},
 	{AppBlockingHandler, "app", "Blocking async or Promise call inside synchronous DOM event handler", "Move async work or Promise awaits into app.Go(ctx, fn) or rx.Action instead of blocking inside a synchronous DOM event callback.", false, "dev-panic-prod-skip"},
 	{AppInvalidConfig, "app", "Invalid application configuration", "Fix the invalid option or argument passed to app.New or runtime setup.", false, "always-panic"},
+	{AppCSPSource, "app", "A Content-Security-Policy source is empty or holds a separator, whitespace, control or non-ASCII byte", "Pass each source as one token with no ';', ',' or whitespace, such as https://cdn.example.com or 'self'. Use CSPSources.Validate to check the value before app.CSP panics with this code.", false, "always-panic"},
 	{SSRHeadersFlushed, "ssr", "Attempted to write cookies or headers after streaming flush", "Move rpc.SetCookie / rpc.ResponseHeader into a blocking router.Loaded loader or guard.", true, "always-error"},
 	{SSRHeadFlushed, "ssr", "head.* invoked inside a deferred Suspense branch after flush", "Place SEO head.* tags outside deferred h.Suspense boundaries.", true, "always-error"},
 	{SSRStreamErr, "ssr", "Streaming SSR Suspense chunk failed on the server", "Inspect server error handler logs (app.WithErrorHandler) for full cause.", false, "always-error"},
 	{ForUnstringableKey, "for", "No longer raised by h.For/h.ForSlice: keys of any comparable type are interned", "No action needed; any comparable key works. Implement KeyString() string or String() string only to control the SSR hydration marker text.", false, "always-panic"},
-	{IFrameInvalid, "iframe", "h.IFrame option cannot be rendered: missing Title, an unknown Sandbox, Allow, ReferrerPolicy or Loading value, or an attribute set twice", "Give h.IFrame a non-empty Title and use only the documented Sandbox, Allow, ReferrerPolicy and Loading values; set src and the other frame attributes through IFrameOpts.", true, "always-error"},
 
 	{RouterConflict, "router", "Conflicting route patterns in router.Mux", "Disambiguate overlapping route patterns following Go net/http.ServeMux precedence.", false, "always-panic"},
 	{RouterRedirectLoop, "router", "Router exceeded maximum redirect depth (8)", "Check guard redirect conditions to prevent cyclic redirects.", true, "always-error"},
@@ -330,6 +332,7 @@ var catalog = []Spec{
 	{MCPEmulate, "mcp", "fw_emulate or fw_matrix could not apply or measure a browser environment", "Check the message; if the browser stopped answering, close the session with fw_browser_close and open a new one.", true, "always-error"},
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
 	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true, "always-error"},
+	{VetCSPWildcard, "vet", "A Content-Security-Policy source is a bare scheme or a wildcard that allows every host of that scheme", "Name the hosts the page needs, such as https://cdn.example.com. Keep a wildcard only when it is intended, and say why in a //fw:ignore comment.", true, "always-error"},
 
 	{DevtoolsUnavailable, "devtools", "A devtools break point or probe was used in a build without -tags fwdev", "Build the app with -tags fwdev (fw dev does this); a default or production build compiles Break and Probe to nothing.", false, "always-error"},
 	{DevtoolsBreakConfig, "devtools", "devtools.ConfigureBreak got a bad label, mode or hit limit, or the break table is full", "Pass a non-empty label, a mode of off, record or pause, a hit limit of zero or more, and call devtools.ResetBreaks when too many break points exist.", true, "always-error"},
