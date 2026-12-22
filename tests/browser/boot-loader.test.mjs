@@ -352,6 +352,8 @@ describe("boot state, progress and load modes in real Chromium", () => {
     const loadingAt = r.boot.states.find((s) => s[1] === "loading")[0];
     const readyAt = r.boot.states.find((s) => s[1] === "ready")[0];
     const early = r.boot.frames.filter((f) => f[0] - loadingAt < 300);
+    // The sampler must have seen the indicator, or the check below is empty.
+    expect(r.boot.frames.length > 0).toBe(true);
     expect(early.every((f) => f[1] === "0")).toBe(true);
     if (readyAt - loadingAt < 300) {
       expect(r.boot.frames.every((f) => f[1] === "0")).toBe(true);
