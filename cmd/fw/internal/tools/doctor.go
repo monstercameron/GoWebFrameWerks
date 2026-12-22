@@ -34,7 +34,7 @@ type DoctorReport struct {
 // smaller of the two after brotli.
 func wasmOptStatus(st DepStatus) DepStatus {
 	if !st.Found {
-		st.Note = "optional; not found in PATH. The release build ships the raw Wasm without it, and with it keeps whichever build is smaller after brotli"
+		st.Note = "optional; not found in PATH. The release build ships the raw Wasm without it, and with it keeps whichever build is smaller after brotli. Install Binaryen to get wasm-opt (apt install binaryen, pacman -S binaryen, or brew install binaryen)"
 	}
 	return st
 }

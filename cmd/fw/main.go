@@ -527,6 +527,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if err != nil {
 			return emit(exitFailure, rep, []diag.Diagnostic{{Code: "FW-SIZE", Severity: "error", Message: err.Error()}}, rep.Warnings)
 		}
+		if !jsonOut {
+			_, _ = io.WriteString(stdout, tools.SizeTable(rep))
+		}
 		if !rep.BudgetPassed {
 			return emit(exitPolicyGate, rep, rep.Diagnostics, rep.Warnings)
 		}

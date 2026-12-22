@@ -30,11 +30,11 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw debug test\|replay` | Step through a test or a `.fwreplay.json` session with Delve (`-run`, `--break`, `--app-factory`, `--import`, `--pkg`, `--vscode`, `--dry-run`). |
 | `fw build` | Build client `.wasm` bundle (`--profile` `dev` / `release` / `tinygo`, `--fast-no-dwarf`, `--simd`, `--out`). |
 | `fw release` | Build production `.wasm` (with 2-pass `wasm-opt` + Brotli q11 / Gzip L9 / Zstd precompression) + static native server binary (`--docker`, `--force`, `--out`). |
-| `fw export` | Export static/CDN bundle (`--out`, `--target`, `--precompressed-edge`, `--allow-csr-fallback`, `--api-origin`). |
+| `fw export` | Export static/CDN bundle (`--out`, `--target`, `--precompressed-edge`, `--allow-csr-fallback`, `--api-origin`). `--target static --ssr` prerenders the server-rendered pages: see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md#build-time-prerender-fw-export---target-static---ssr). |
 | `fw test` | Execute test lanes (`--lane` `unit,race,wasm,tinygo,hydration,browser,perf`, `--watch`). |
 | `fw vet` | Run GoWebFrameWerks static AST checks (8 rules below). |
 | `fw doclint` | Run the 5-pillar documentation linter across repository Markdown files. |
-| `fw size` | Analyze `.wasm` raw/compressed size, heavy imports, and configured budgets. |
+| `fw size` | Analyze `.wasm` raw/compressed size, heavy imports, and configured budgets. Prints a per-package table whose rows add up to the module size: packages from function names, a `data section` row, and an `other` row for headers, tables, and unnamed code. A stripped binary has no names, so only `data section` and `other` are filled. Each heavy import is reported once, naming the framework package that links it in. |
 | `fw buildreport` | Inspect Go compiler actiongraph timings for slow build bottlenecks. |
 | `fw reprobuild` | Verify reproducible SHA-256 `.wasm` builds across repeated invocations. |
 | `fw symbolicate` | Symbolicate a Wasm stack trace (`--wasm`, `--sym`, `--stack`). |

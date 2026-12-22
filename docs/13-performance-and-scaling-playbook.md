@@ -395,6 +395,23 @@ BREACH guard. A page that reflects request input next to a secret held in the bo
 served with `WithoutCompression`. HEAD, Range, 204, 205, 206 and 304 responses are sent
 as identity.
 
+## Registries and `init` (dead-code elimination)
+
+A package that fills a registry in `init` (glyph sets, widget catalogs, chart
+kinds) links every entry into the Wasm binary, even when an app uses one of
+them. Prefer exported variables or explicit constructors that the app calls:
+
+```go
+// Linked only when the app refers to it.
+var Arrow = glyph.New("arrow", arrowPath)
+
+// Instead of: func init() { registry["arrow"] = ... }
+```
+
+`fw size` reports the package that owns the code, so a large `init` shows up
+as one package row. Check it before and after a change to the registry shape.
+
 ---
 
 **Previous:** [&larr; 12 — Security Threat Model](12-security-threat-model.md) &middot; **Next:** [14 — Chrome DevTools, Replay &amp; Debugging Guide &rarr;](14-devtools-and-debugging.md) &middot; **Up:** [Documentation Index](README.md)
+

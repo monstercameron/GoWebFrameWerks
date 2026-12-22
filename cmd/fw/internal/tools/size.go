@@ -1,16 +1,12 @@
 package tools
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
@@ -45,16 +41,21 @@ type PackageSize struct {
 
 // SizeReport is the output of `fw size`.
 type SizeReport struct {
-	RawBytes     int64             `json:"rawBytes"`
-	BrotliBytes  int64             `json:"brotliBytes,omitempty"`
-	BudgetRaw    int64             `json:"budgetRawBytes"`
-	BudgetBrotli int64             `json:"budgetBrotliBytes"`
-	BudgetPassed bool              `json:"budgetPassed"`
-	HeavyImports []string          `json:"heavyImports,omitempty"`
-	Packages     []PackageSize     `json:"packages,omitempty"`
-	Routes       []RouteSizeReport `json:"routes,omitempty"`
-	Diagnostics  []diag.Diagnostic `json:"diagnostics,omitempty"`
-	Warnings     []string          `json:"warnings,omitempty"`
+	RawBytes     int64         `json:"rawBytes"`
+	BrotliBytes  int64         `json:"brotliBytes,omitempty"`
+	BudgetRaw    int64         `json:"budgetRawBytes"`
+	BudgetBrotli int64         `json:"budgetBrotliBytes"`
+	BudgetPassed bool          `json:"budgetPassed"`
+	HeavyImports []string      `json:"heavyImports,omitempty"`
+	Packages     []PackageSize `json:"packages,omitempty"`
+	// NamesPresent reports whether Packages came from function names. A stripped
+	// Wasm has none, so its rows are only the data and other rows.
+	NamesPresent bool `json:"namesPresent"`
+	// Notes explain what the breakdown could not attribute.
+	Notes       []string          `json:"notes,omitempty"`
+	Routes      []RouteSizeReport `json:"routes,omitempty"`
+	Diagnostics []diag.Diagnostic `json:"diagnostics,omitempty"`
+	Warnings    []string          `json:"warnings,omitempty"`
 }
 
 var heavyWasmImports = []string{
@@ -103,38 +104,19 @@ func AnalyzeSizeWithOptions(ctx context.Context, projectDir string, cfg config.C
 		if brFi, err := os.Stat(resolvedWasm + ".br"); err == nil {
 			rep.BrotliBytes = brFi.Size()
 		}
-		if pkgs, err := nmAttribution(ctx, resolvedWasm); err == nil {
-			rep.Packages = pkgs
-		}
+		rep.Packages, rep.NamesPresent, rep.Notes = wasmAttribution(ctx, projectDir, cfg.App.ClientPkg, resolvedWasm, rep.RawBytes)
 	}
 
-	// Check both graphs because development-only imports can disappear from the
-	// production Wasm binary while still mattering to developers.
+	// Both graphs are checked, because a development-only import can disappear
+	// from the production Wasm while still mattering to developers. Each heavy
+	// import is reported once, naming the framework package that brings it in.
 	if cfg.App.ClientPkg != "" && projectDir != "" {
 		if err := config.ValidatePackagePath(cfg.App.ClientPkg); err != nil {
 			return rep, fmt.Errorf("invalid clientPkg: %w", err)
 		}
-		for _, graph := range []struct {
-			name string
-			args []string
-		}{{name: "untagged"}, {name: "production", args: []string{"-tags", "production"}}} {
-			args := append([]string{"list", "-deps"}, graph.args...)
-			args = append(args, cfg.App.ClientPkg)
-			cmd := exec.CommandContext(ctx, "go", args...)
-			cmd.Dir = projectDir
-			cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
-			if out, err := cmd.Output(); err == nil {
-				deps := string(out)
-				for _, h := range heavyWasmImports {
-					for _, line := range strings.Split(deps, "\n") {
-						if strings.TrimSpace(line) == h {
-							rep.HeavyImports = append(rep.HeavyImports, h)
-							rep.Warnings = append(rep.Warnings, fmt.Sprintf("heavy import %q present in %s Wasm dependency graph (%s)", h, cfg.App.ClientPkg, graph.name))
-							break
-						}
-					}
-				}
-			}
+		for _, hi := range heavyImportChecks(ctx, projectDir, cfg.App.ClientPkg) {
+			rep.HeavyImports = append(rep.HeavyImports, hi.Import)
+			rep.Warnings = append(rep.Warnings, heavyImportWarningText(cfg.App.ClientPkg, hi))
 		}
 	}
 
@@ -481,40 +463,6 @@ func resolveSizePathInProject(projectDir, p string) (string, error) {
 		}
 	}
 	return targetReal, nil
-}
-
-func nmAttribution(ctx context.Context, binPath string) ([]PackageSize, error) {
-	if strings.HasPrefix(strings.TrimSpace(binPath), "-") {
-		return nil, fmt.Errorf("invalid binary path %q", binPath)
-	}
-	out, err := exec.CommandContext(ctx, "go", "tool", "nm", "-size", binPath).Output()
-	if err != nil {
-		return nil, err
-	}
-	totals := make(map[string]int64)
-	scanner := bufio.NewScanner(bytes.NewReader(out))
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 4 {
-			continue
-		}
-		sz, err := strconv.ParseInt(fields[1], 10, 64)
-		if err != nil {
-			continue
-		}
-		sym := fields[3]
-		pkg := extractPkgFromSymbol(sym)
-		totals[pkg] += sz
-	}
-	res := make([]PackageSize, 0, len(totals))
-	for pkg, sz := range totals {
-		res = append(res, PackageSize{Package: pkg, Bytes: sz})
-	}
-	sort.Slice(res, func(i, j int) bool { return res[i].Bytes > res[j].Bytes })
-	if len(res) > 25 {
-		res = res[:25]
-	}
-	return res, nil
 }
 
 func extractPkgFromSymbol(sym string) string {

@@ -79,7 +79,17 @@ type ReleaseOptions struct {
 	BinaryOut    string
 }
 
+// largeWasmWarningBytes is the release warning limit when fw.json sets no
+// budgets.maxWasmRawBytes. With a budget, the warning uses the budget, so
+// `fw release` and `fw size` never disagree about the same binary.
 const largeWasmWarningBytes int64 = 6 << 20 // 6 MiB
+
+func wasmWarnLimit(budget int64) int64 {
+	if budget > 0 {
+		return budget
+	}
+	return largeWasmWarningBytes
+}
 
 // ReleaseResult summarizes a production release build.
 type ReleaseResult struct {
@@ -168,10 +178,10 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	res.BuildHash = buildHash
 	res.RawBytes = int64(len(finalWasmBytes))
 
-	if opts.Profile == ProfileRelease && res.RawBytes > largeWasmWarningBytes {
+	if limit := wasmWarnLimit(opts.Config.Budgets.MaxWasmRawBytes); opts.Profile == ProfileRelease && res.RawBytes > limit {
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
-			"production Wasm binary is %.2f MiB raw (> 6 MiB); consider splitting secondary routes with router.LazyBinary + router.PrefetchBinary and enabling --dual-simd",
-			float64(res.RawBytes)/(1024*1024),
+			"production Wasm binary is %.2f MiB raw (> %.2f MiB, the budgets.maxWasmRawBytes that fw size enforces); consider splitting secondary routes with router.LazyBinary + router.PrefetchBinary and enabling --dual-simd",
+			float64(res.RawBytes)/(1024*1024), float64(limit)/(1024*1024),
 		))
 	}
 
