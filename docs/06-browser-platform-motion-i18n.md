@@ -94,6 +94,9 @@ On the server, cookies belong to the request. During SSR, a `CookieSignal` or `C
 `device.Print(ctx)` opens the browser's print window and returns when it has closed. Updates made before the call are in the DOM first, so a page can show a version meant for paper, print it, and go back:
 
 ```go
+paper := rx.New(false) // the page shows its paper version while true
+notice := rx.New("")
+
 h.Button(h.T("Print or save as PDF"), h.Click(func() {
 	paper.Set(true)
 	app.Go(ctx, func(ctx context.Context) {
@@ -122,6 +125,9 @@ _, err := device.ShowNotificationWithOptions(ctx, device.NotificationOptions{
 	Body:  "Your order is ready",
 	URL:   "/notifications?open=7",
 })
+if err != nil {
+	log.Print(err) // no permission, or an address of another origin
+}
 ```
 
 - It works through the `Notification` constructor and through the service worker that `pwa.ServiceWorkerJS` makes (served by `app.WithPWA`). The service worker also opens the address when the page has been closed since. A press on a push notification does the same with the `url` of its payload (`push.PushMessage.URL`).
