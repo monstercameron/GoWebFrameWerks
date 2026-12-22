@@ -115,3 +115,20 @@ func TestBadFlagErrorPointsAtHelp(t *testing.T) {
 		t.Errorf("stderr %q does not point at fw size --help", stderr.String())
 	}
 }
+
+// TestSingleDashHelpExitsZero guards #180: -h is help for a command, not an
+// unknown flag, so new -h and import -h print their usage and exit 0.
+func TestSingleDashHelpExitsZero(t *testing.T) {
+	for _, name := range []string{"new", "import"} {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := runWithIO(context.Background(), []string{"--json", name, "-h"}, strings.NewReader(""), &stdout, &stderr)
+			if code != exitOK {
+				t.Fatalf("exit code %d, want %d; stderr %q", code, exitOK, stderr.String())
+			}
+			if want := "fw " + name + " —"; !strings.Contains(stdout.String(), want) {
+				t.Errorf("stdout %q does not carry the %q help", stdout.String(), want)
+			}
+		})
+	}
+}

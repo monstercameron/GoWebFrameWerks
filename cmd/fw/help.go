@@ -111,6 +111,20 @@ var commandHelps = map[string]commandHelp{
 		},
 		Example: "fw release --docker",
 	},
+	"replay": {
+		Summary: "Replay a recorded session as a generated test, or into a managed browser",
+		Usage:   "fw replay run <file.fwreplay.json> [--testkit | --session <id>] [--app-factory <go expr>] [--import <path>]... [--stop-at <n>] [--stamp <out.fwreplay.json>] [--with-html]",
+		Flags: []helpFlag{
+			{"--testkit", "false", "run the recording as a generated testkit test (the default target)"},
+			{"--session", "", "replay into the managed browser session with this ID"},
+			{"--app-factory", "", "Go expression that builds the app for the testkit target"},
+			{"--import", "", "extra Go import path for the testkit target; repeat for more"},
+			{"--stop-at", "", "stop after this step number"},
+			{"--stamp", "", "write the replay with its results to this file"},
+			{"--with-html", "false", "include the page HTML in the stamped replay"},
+		},
+		Example: "fw replay run recordings/checkout.fwreplay.json --testkit",
+	},
 	"export": {
 		Summary: "Export a static or CDN bundle",
 		Usage:   "fw export --out <dir> --target <host> [--ppr]",

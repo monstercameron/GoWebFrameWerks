@@ -171,9 +171,8 @@ func TestCLINewAndImportRejectSingleDashFlags(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "new single-dash flag", args: []string{"--json", "new", "-h"}},
+		// -h is help, not an unknown flag (#180); TestSingleDashHelpExitsZero covers it.
 		{name: "new single-dash unknown flag", args: []string{"--json", "new", "-foo"}},
-		{name: "import single-dash flag", args: []string{"--json", "import", "-h"}},
 		{name: "import single-dash unknown flag", args: []string{"--json", "import", "-foo"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

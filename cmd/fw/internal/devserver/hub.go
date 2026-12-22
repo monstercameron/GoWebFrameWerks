@@ -472,7 +472,7 @@ func (h *AgentHub) CrashReport(sessionID string) (*mcpserver.CrashReport, error)
 	return h.consoleCrash(sid)
 }
 
-func (h *AgentHub) callSessionRPC(ctx context.Context, sessionID, method string, params any, defaultTimeout time.Duration, out any) (string, error) {
+func (h *AgentHub) callSessionRPCOnce(ctx context.Context, sessionID, method string, params any, defaultTimeout time.Duration, out any) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1030,7 +1030,7 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 func failPendingLocked(st *sessionState) {
 	for id, ch := range st.pending {
 		select {
-		case ch <- rpcReply{OK: false, Error: "browser session disconnected"}:
+		case ch <- rpcReply{OK: false, Error: errPageDisconnected}:
 		default:
 		}
 		delete(st.pending, id)
