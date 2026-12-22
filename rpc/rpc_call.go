@@ -217,6 +217,9 @@ func (q *QueryDef[In, Out]) Resource(ctx context.Context, in rx.Getter[In], opts
 			}
 		}
 	}
+	// The procedure's codec lets rx.WithKey alone record the server-rendered
+	// value and replay it at hydration. A caller's codec option still wins.
+	finalOpts = append(finalOpts, rx.WithCodec[Out](q.m.codec))
 	finalOpts = append(finalOpts, opts...)
 
 	res := rx.NewResourceSource[string, Out](ctx, keyGetter, func(fctx context.Context, key string) (Out, error) {
