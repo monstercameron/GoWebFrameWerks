@@ -83,3 +83,16 @@ func (h *AgentHub) pageAnswers(sid string) bool {
 	st, ok := h.sessions[sid]
 	return ok && st.conn != nil && st.answersState
 }
+
+// awaitManagedPage waits for the page of a managed browser to reconnect under
+// its session ID after a navigation or reload. A session that is not a managed
+// browser is not waited for, so an unknown ID still fails at once.
+func (h *AgentHub) awaitManagedPage(ctx context.Context, sid string) {
+	if sid == "" || h.browsers == nil {
+		return
+	}
+	if _, ok := h.browsers.BySession(sid); !ok {
+		return
+	}
+	h.awaitPage(ctx, sid)
+}

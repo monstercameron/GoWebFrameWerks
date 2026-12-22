@@ -143,7 +143,15 @@ func (s *Server) registerReplayRunTools() {
 				if rpcErr := s.requireWriteLease(args); rpcErr != nil {
 					return mcpToolCallResult{}, rpcErr
 				}
-				// A RemoteHub (fw mcp) has no DOM hook of its own; the dev server runs the replay.
+				// A RemoteHub (fw mcp) has no DOM hook of its own; the dev server runs the replay
+				// under its own write lease, as the other mutating tools do.
+				if rh, ok := s.opts.Runtime.(*RemoteHub); ok {
+					var data map[string]any
+					if err := rh.callMutatingToolWith(ctx, rh.slow, "fw_replay_run", args, &data); err != nil {
+						return toolErr("FW-MCP-REPLAY-RUN", err.Error(), "Start a managed browser with fw_browser_open and pass its sessionId.", false, nil), nil
+					}
+					return toolOK("", data), nil
+				}
 				if _, ok := s.opts.Runtime.(replayRunHub); !ok {
 					return s.forwardRuntimeTool(ctx, "fw_replay_run", args)
 				}
@@ -304,6 +312,11 @@ func (s *Server) replayRunBrowser(ctx context.Context, sess replaySession, args 
 	stamped := sess
 	stamped.Steps = make([]replayStep, len(sess.Steps))
 	lastHash := ""
+	if err := replayRunAwaitBoot(ctx, hub, sid); err != nil {
+		out.OK = false
+		out.Error = err.Error()
+		return toolOK("", out), nil
+	}
 	for i, st := range sess.Steps {
 		seq := st.Seq
 		if seq == 0 {
@@ -325,6 +338,17 @@ func (s *Server) replayRunBrowser(ctx context.Context, sess replaySession, args 
 			out.Steps = append(out.Steps, row)
 			out.OK = false
 			continue
+		}
+		if st.Kind == "navigate" {
+			// The page reloads under the same session; wait for it to boot again
+			// before its DOM is read.
+			if err := replayRunAwaitBoot(ctx, hub, sid); err != nil {
+				row.Status, row.Error = "error", err.Error()
+				row.DurationMs = time.Since(started).Milliseconds()
+				out.Steps = append(out.Steps, row)
+				out.OK = false
+				continue
+			}
 		}
 		for _, ds := range dr.Steps {
 			row.ConsoleErrors = append(row.ConsoleErrors, ds.ConsoleErrors...)
@@ -550,3 +574,32 @@ func tailText(s string, n int) string {
 	}
 	return s[len(s)-n:]
 }
+
+// replayRunAwaitBoot waits until the page's loader has finished booting, so the
+// first step runs against the mounted app and not the loading shell. A page
+// with no boot marker is ready at once.
+func replayRunAwaitBoot(ctx context.Context, hub replayRunHub, sid string) error {
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.Now().Add(replayBootTimeout)
+	for {
+		html, err := hub.DOMHTML(ctx, sid)
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(html, `data-fw-boot="loading"`) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the page did not finish booting within %s", replayBootTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+// replayBootTimeout bounds the wait for a page to finish booting before a replay.
+const replayBootTimeout = 15 * time.Second

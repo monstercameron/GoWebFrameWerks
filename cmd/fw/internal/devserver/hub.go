@@ -401,7 +401,8 @@ func (h *AgentHub) OwnerTree(sessionID string) (mcpserver.OwnerNode, error) {
 }
 
 // Navigate implements mcpserver.RuntimeHub.
-func (h *AgentHub) Navigate(_ context.Context, sessionID, url string) error {
+func (h *AgentHub) Navigate(ctx context.Context, sessionID, url string) error {
+	h.awaitManagedPage(ctx, sessionID)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st, err := h.resolveSessionLocked(sessionID)
@@ -421,7 +422,8 @@ func (h *AgentHub) Navigate(_ context.Context, sessionID, url string) error {
 }
 
 // Reload implements mcpserver.RuntimeHub.
-func (h *AgentHub) Reload(_ context.Context, sessionID string, hard bool) error {
+func (h *AgentHub) Reload(ctx context.Context, sessionID string, hard bool) error {
+	h.awaitManagedPage(ctx, sessionID)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st, err := h.resolveSessionLocked(sessionID)
