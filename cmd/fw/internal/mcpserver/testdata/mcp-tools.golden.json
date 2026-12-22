@@ -2810,6 +2810,45 @@
     }
   },
   {
+    "name": "fw_wasm_debug",
+    "inputSchema": {
+      "properties": {
+        "actions": {
+          "description": "fw_drive actions to run while the breakpoints are set",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "file": {
+          "description": "Go source file, matched from the end of its path, such as ui/app.go",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed with actions)",
+          "type": "string"
+        },
+        "line": {
+          "description": "Go source line to break at",
+          "type": "integer"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        },
+        "timeoutMs": {
+          "description": "How long to wait for the pause, at most 30000 (default 5000)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "line"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_webauthn",
     "inputSchema": {
       "properties": {

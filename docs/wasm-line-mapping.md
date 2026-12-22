@@ -99,6 +99,63 @@ Notes on the table:
 - **The mapping is stable across the two toolchains tested.** The shares move
   by under two points between go1.25.5 and go1.27.5.
 
+## What the browser reports
+
+Chrome gives a Wasm position as the function's name and a byte offset in the
+module. Two kinds of position reach the tools:
+
+- **A CPU sample** (`fw_cpu_profile`). In the browser runs checked, Chrome
+  reports each Wasm sample at the function's start, which is before its first
+  instruction. The line is therefore the function's entry line, not the line
+  that burnt the time. `fw_cpu_profile` returns the Go `file` and `line` of that
+  entry, and `go tool pprof` shows the function with the same position.
+- **A paused stack** (`fw_wasm_debug`). A pause is at an instruction. The
+  innermost frame is block-granular, and the other frames are at calls, which
+  are exact.
+
+## fw_wasm_debug (part 3)
+
+`fw_wasm_debug {file, line, actions?, timeoutMs?}` sets breakpoints at the
+line, runs the optional actions, waits up to `timeoutMs` (default 5000, at most
+30000) for a pause, reads the stack, removes the breakpoints and resumes the
+page. The page is therefore never left paused, and the call returns whether or
+not it paused.
+
+Each breakpoint is at the first instruction of a block of the line, or at a
+call that resumes at the line. The breakpoint offsets come from `wasmsym`
+(`Breakpoints`), so they follow the same map as the stacks. The page must be
+running the module the dev build wrote: the tool compares the page's Wasm
+bytecode, from `Debugger.getWasmBytecode`, with that module, and fails with a
+reload hint when they differ.
+
+| Requirement from #145 | Status | Evidence |
+| --- | --- | --- |
+| `break {file, line}` to Wasm breakpoints | built, block-granular | `TestBreakpointsReachTheLine` (go1.25.5 and go1.27.5): every offset reports the line. `TestAgentBridgeContract` breaks at `ui/app.go:109` in a click handler and pauses in `burnCPU` |
+| `continue` | built (the call resumes the page) | the contract test's click finishes after the resume (`drive.passed`) |
+| `stack` as Go frames with `file:line` | built | the paused stack in the contract test: `app/ui.burnCPU` at `ui/app.go:109`, then the click handler `app/ui.HomePage.func8` at line 70, then the framework's handler frames, all with Go file and line |
+| timeout and self-resume | built | the contract test's `timeoutMs: 300` case: no pause, breakpoints removed, `resumed: false` |
+| `step` by Go line | **not built** | The line table is block-granular (see Results), so a step would stop at block boundaries and needs per-instruction stepping in Chrome, which is not tested here |
+| `memory {addr, len}` | **not built** | Not attempted. Reading linear memory needs a handle on the instance's memory from the page, which the browser does not expose for a Go module |
+| locals | **not possible from this data** | The Go line table holds code positions only. `funcdata` holds pointer maps, stack objects and the inline tree, with no variable names or locations. This was read from the format; no test shows a variable |
+
+A line with no code is refused, not silently skipped. For example line 110
+of the fixture's `burnCPU`, the statement inside the loop, has no entry in the
+line table, because the table has no position for that line: the code
+is reported as line 109, the loop's line.
+
+## Results of #142 (fw_cpu_profile)
+
+`fw_cpu_profile` maps each Wasm frame with `Lookup` and reports the Go
+`file` and `line` of the function in `top` and `appTop`. A function whose
+samples fall on several lines is one entry, with the line of its heaviest
+sample. A module that cannot be read gives `warnings` with the reason, and the
+profile keeps the Wasm names. Go releases the line table does not read
+(go1.28rc1) take the same path.
+
+`TestAgentBridgeContract` checks the fixture's `burnCPU`: its file ends in
+`ui/app.go` and its line is inside the function (`line 106` in the run that
+recorded this page).
+
 ## Not verified
 
 - Precision of the block-granular line against ground truth. The golden tests

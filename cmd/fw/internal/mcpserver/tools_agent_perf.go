@@ -64,6 +64,8 @@ func (s *Server) perfHandler(name string, run func(context.Context, AgentPerfHub
 }
 
 func (s *Server) registerPerfTools() {
+	s.registerWasmDebugTool()
+
 	s.registerTool(toolDef{
 		Name: "fw_trace",
 		Description: "Record a Chrome performance trace in a managed browser while running optional fw_drive actions. Writes the full trace to .fw/traces/ (opens in Chrome's Performance panel) and returns long animation frames and long tasks with the reactive flush or event handler inside them, layout, style recalculation, paint, layout shifts, GC and the GoWebFrameWerks track spans. " +

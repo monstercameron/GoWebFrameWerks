@@ -42,6 +42,7 @@ var liveToolCalls = map[string]struct{ args, forwards string }{
 	"fw_cpu_profile":     {`{}`, "fw_cpu_profile"},
 	"fw_metrics":         {`{}`, "fw_metrics"},
 	"fw_trace":           {`{}`, "fw_trace"},
+	"fw_wasm_debug":      {`{"file":"ui/app.go","line":109}`, "fw_wasm_debug"},
 	"fw_net_fault":       {`{"rules":[{"rpc":"hello","status":500}]}`, "fw_net_fault"},
 	"fw_network":         {`{}`, "fw_network"},
 	"fw_offline":         {`{"offline":true}`, "fw_offline"},

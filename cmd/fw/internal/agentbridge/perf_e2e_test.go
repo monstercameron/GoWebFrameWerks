@@ -118,6 +118,7 @@ func checkPerformanceTools(t *testing.T, s *session) {
 		t.Errorf("fw_metrics: got vitals %s, want LCP, an INP of at least 300 ms and heap and node counts", data)
 	}
 	t.Logf("fw_metrics: %.900s", raw)
+	checkWasmDebug(t, s)
 }
 
 // funcLines returns the first and last line of the top-level function name in
@@ -140,4 +141,59 @@ func funcLines(t *testing.T, path, name string) (int, int) {
 	}
 	t.Fatalf("%s: no top-level function %s", path, name)
 	return 0, 0
+}
+
+// checkWasmDebug breaks in the hot loop of burnCPU, clicks the slow button,
+// and checks the Go stack at the pause. The page must resume and finish the
+// click, and a line without code or a line never reached must fail or time
+// out without leaving the page paused.
+func checkWasmDebug(t *testing.T, s *session) {
+	t.Helper()
+	type frame struct {
+		Function string `json:"function"`
+		File     string `json:"file"`
+		Line     int    `json:"line"`
+		Wasm     bool   `json:"wasm"`
+	}
+	var dbg struct {
+		Paused      bool         `json:"paused"`
+		Breakpoints int          `json:"breakpoints"`
+		Resumed     bool         `json:"resumed"`
+		Stack       []frame      `json:"stack"`
+		Drive       *driveResult `json:"drive"`
+	}
+	// Line 110 has no entry in the line table (Go reports the loop body as
+	// line 109), so the break is at 109, the loop's line.
+	const loopLine = 109
+	s.ok(t, "fw_wasm_debug", map[string]any{"file": "ui/app.go", "line": loopLine, "actions": []map[string]any{{"type": "click", "selector": "#slow"}}, "timeoutMs": 8000}, &dbg)
+	t.Logf("fw_wasm_debug: breakpoints=%d paused=%v resumed=%v stack=%+v", dbg.Breakpoints, dbg.Paused, dbg.Resumed, dbg.Stack)
+	if !dbg.Paused || !dbg.Resumed || dbg.Breakpoints == 0 {
+		t.Fatalf("fw_wasm_debug: got paused=%v resumed=%v breakpoints=%d, want a pause at line %d that resumed", dbg.Paused, dbg.Resumed, dbg.Breakpoints, loopLine)
+	}
+	if dbg.Drive == nil || !dbg.Drive.Passed {
+		t.Errorf("fw_wasm_debug: got drive %+v, want the click to finish after the resume", dbg.Drive)
+	}
+	if len(dbg.Stack) == 0 {
+		t.Fatalf("fw_wasm_debug: got an empty stack at the pause")
+	}
+	if top := dbg.Stack[0]; top.Function != "app/ui.burnCPU" || !top.Wasm || !strings.HasSuffix(top.File, "ui/app.go") || top.Line != loopLine {
+		t.Errorf("fw_wasm_debug: got innermost frame %+v, want app/ui.burnCPU at ui/app.go:%d", top, loopLine)
+	}
+	if !slices.ContainsFunc(dbg.Stack, func(f frame) bool { return strings.Contains(f.Function, "HomePage") }) {
+		t.Errorf("fw_wasm_debug: got stack %+v, want the click handler below burnCPU", dbg.Stack)
+	}
+
+	// A line with no code is refused.
+	s.fails(t, "fw_wasm_debug", map[string]any{"file": "ui/app.go", "line": 1}, perf.CodeRecord)
+
+	// A line that the page never reaches times out without a pause.
+	var none struct {
+		Paused      bool `json:"paused"`
+		Breakpoints int  `json:"breakpoints"`
+		Resumed     bool `json:"resumed"`
+	}
+	s.ok(t, "fw_wasm_debug", map[string]any{"file": "ui/app.go", "line": loopLine, "timeoutMs": 300}, &none)
+	if none.Paused || none.Resumed || none.Breakpoints == 0 {
+		t.Errorf("fw_wasm_debug timeout: got %+v, want no pause and breakpoints set", none)
+	}
 }
