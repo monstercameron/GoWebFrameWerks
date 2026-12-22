@@ -62,6 +62,7 @@ type handlerConfig struct {
 	middlewares       []func(http.Handler) http.Handler
 	rolling           rollingDeployConfig
 	maintenance       maintenanceConfig
+	security          securityHeaders
 }
 
 // ReadinessCheck describes a dependency probe. Optional failures are reported

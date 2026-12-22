@@ -97,6 +97,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		nonceFn:       defaultCSPNonce,
 		streamTimeout: defaultStreamTimeout,
 		preWasmSwap:   true,
+		security:      defaultSecurityHeaders(),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -268,7 +269,8 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		w.Header().Set(HeaderFWRequestID, reqID)
 
 		nonce := cfg.nonceFn(r)
-		applySecurityHeaders(w.Header(), nonce, cfg.coiEnabled, cfg.coepMode)
+		applyContentPolicyHeaders(w.Header(), nonce)
+		cfg.security.applyPageHeaders(w.Header(), r, a.contentLanguage(r, cfg.security), cfg.coiEnabled, cfg.coepMode)
 		if cfg.imagePreviews {
 			allowBlobImages(w.Header())
 		}
@@ -392,7 +394,19 @@ func (a *App) renderCSRShell(ctx context.Context, r *http.Request, nonce string,
 	}()
 }
 
+// applySecurityHeaders writes the default security header set for a page: the
+// content policy and the page headers from defaultSecurityHeaders. Handlers
+// that have an app configuration call applyContentPolicyHeaders and then
+// securityHeaders.applyPageHeaders instead, so the configured values are not
+// overwritten by these defaults.
 func applySecurityHeaders(h http.Header, nonce string, coi bool, coep COEPMode) {
+	applyContentPolicyHeaders(h, nonce)
+	defaultSecurityHeaders().applyPageHeaders(h, nil, "", coi, coep)
+}
+
+// applyContentPolicyHeaders writes the Content-Security-Policy, nosniff and
+// Referrer-Policy headers for a page.
+func applyContentPolicyHeaders(h http.Header, nonce string) {
 	var scriptSrc, styleSrc string
 	if nonce != "" {
 		scriptSrc = "script-src 'self' 'nonce-" + nonce + "' 'wasm-unsafe-eval'; "
@@ -411,14 +425,6 @@ func applySecurityHeaders(h http.Header, nonce string, coi bool, coep COEPMode) 
 	h.Set("Content-Security-Policy", csp)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-	if coi {
-		h.Set("Cross-Origin-Opener-Policy", "same-origin")
-		if coep == COEPRequireCorp {
-			h.Set("Cross-Origin-Embedder-Policy", "require-corp")
-		} else {
-			h.Set("Cross-Origin-Embedder-Policy", "credentialless")
-		}
-	}
 }
 
 // writeSSROverload answers an SSR admission rejection with a bounded 503 and
