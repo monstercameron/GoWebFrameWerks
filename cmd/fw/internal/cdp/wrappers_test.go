@@ -48,6 +48,10 @@ func TestTypedWrappersSendTheirProtocolCommands(t *testing.T) {
 		{"Target.setAutoAttach", `"type":"service_worker"`, func() error {
 			return c.SetBrowserAutoAttach(ctx, false, "service_worker")
 		}},
+		{"Overlay.highlightRect", `"outlineColor":{"r":249,"g":115,"b":22}`, func() error {
+			return s.OverlayHighlightRect(ctx, 1, 2, 3, 4, Color{R: 249, G: 115, B: 22, A: 0.14}, Color{R: 249, G: 115, B: 22})
+		}},
+		{"Overlay.hideHighlight", "", func() error { return s.OverlayHideHighlight(ctx) }},
 		{"Target.createTarget", `"url":"https://example.test/"`, func() error {
 			id, err := c.CreateTarget(ctx, "https://example.test/", true)
 			if err == nil && id != "T9" {

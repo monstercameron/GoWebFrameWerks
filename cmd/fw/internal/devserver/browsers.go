@@ -337,7 +337,7 @@ func (m *BrowserManager) attach(ctx context.Context, b *cdp.Browser, parent *Man
 	}
 	// devtools.Break reads this flag: a managed page only records, so an agent never
 	// freezes it. The script runs before any page script and is not subject to CSP.
-	if err := page.Call(setupCtx, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": "window.__FW_AGENT_SESSION__ = true;"}, nil); err != nil {
+	if err := page.AddScriptOnNewDocument(setupCtx, "window.__FW_AGENT_SESSION__ = true;"); err != nil {
 		collector.Stop()
 		return nil, err
 	}
@@ -628,6 +628,10 @@ func sortBrowserInfos(list []mcpserver.BrowserInfo) {
 func (h *AgentHub) OpenBrowser(ctx context.Context, req mcpserver.BrowserOpenRequest) (mcpserver.BrowserInfo, error) {
 	if h.browsers == nil {
 		return mcpserver.BrowserInfo{}, errNoBrowsers
+	}
+	// A session is not reported ready until the first build has succeeded (#180).
+	if err := h.awaitFirstBuild(ctx); err != nil {
+		return mcpserver.BrowserInfo{}, err
 	}
 	return h.browsers.Open(ctx, req)
 }
