@@ -188,13 +188,27 @@ so every navigation costs a revalidation. Pass `app.PublicCache` to choose the h
 per path:
 
 ```go
-app.WithPublicFiles(assets),
-app.PublicCache(func(path string) string {
-	if strings.HasPrefix(path, "/fonts/") || strings.HasPrefix(path, "/img/") {
-		return "public, max-age=604800, stale-while-revalidate=86400"
-	}
-	return "" // keep the default
-}),
+package example
+
+import (
+	"io/fs"
+	"net/http"
+	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+)
+
+func newPublicHandler(a *app.App, assets fs.FS) http.Handler {
+	return a.Handler(
+		app.WithPublicFiles(assets),
+		app.PublicCache(func(path string) string {
+			if strings.HasPrefix(path, "/fonts/") || strings.HasPrefix(path, "/img/") {
+				return "public, max-age=604800, stale-while-revalidate=86400"
+			}
+			return "" // keep the default
+		}),
+	)
+}
 ```
 
 Use a long `max-age` only for files whose URL changes when their content does, or
