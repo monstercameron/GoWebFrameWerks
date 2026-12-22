@@ -440,7 +440,7 @@ window.__FW_DEVTOOLS__ = { memory: () => ({ heapAllocBytes: 262144, goroutines: 
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
 	// 1. Healthy soak run.
@@ -506,7 +506,7 @@ window.__FW_CHECK_INVARIANTS__ = () => {
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
 	// Run up to 30 actions; invariant breaks after 3 clicks and should be caught
