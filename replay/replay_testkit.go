@@ -239,6 +239,8 @@ func (p *Player) Run(t testing.TB, s Session) ReplayResult {
 	res.FinalHTML = dom.HTML()
 	res.FinalDOMHash = HashDOM(res.FinalHTML)
 
+	registerFailureArtifacts(t, s, res)
+
 	if s.ExpectedDOMHash != "" && res.Error == nil && res.FinalDOMHash != s.ExpectedDOMHash {
 		res.Error = fmt.Errorf("replay: final DOM hash %s does not match expected %s", res.FinalDOMHash, s.ExpectedDOMHash)
 	}
