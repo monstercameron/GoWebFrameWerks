@@ -331,6 +331,48 @@ func MemoryBanner(ctx context.Context) h.Node {
 
 For one-shot telemetry snapshots (for example before launching a large client-side export), call `app.SampleMemoryPressure(app.MemoryPressureOptions{})`. During development (`-tags fwdev`), pair this with `devtools.MonitorHeapBudget` to log heap high-water doublings in the console.
 
+## Rule 9: When the Wasm Download Starts (`app.WithClientLoad`)
+
+On an SSR page the server document is readable before any Wasm runs, so the
+Wasm download is a choice between two costs: interactivity sooner, or first paint
+and LCP sooner. `app.WithClientLoad` picks the start point:
+
+| Mode | Preload in `<head>` | When the download starts | Use it when |
+|---|---|---|---|
+| `app.LoadEager` (default) | yes, `fetchpriority="low"` | with the document; the loader's fetch is low priority too | controls need Wasm soon and interaction must not wait for a schedule |
+| `app.LoadAfterPaint` | no | after the load event and two animation frames | the SSR page is fully usable without JavaScript and you want fonts and images first |
+| `app.LoadIdle` | no | when the browser is idle after load, or after 2 s at most | the same as after-paint, and you can accept a later start for Wasm-only controls |
+
+The deferred modes start early anyway: a pointer, key or touch before the start
+point starts the download at once, so a visitor who acts first never waits for the
+schedule. A deferred mode sends no preload, so the loader's single fetch is the only
+Wasm request.
+
+**The trade-off.** A Wasm bundle of several megabytes competes with the fonts and
+hero image for bandwidth on a slow connection. Starting it early can make the
+largest text or image paint later: the reporter of issue #168 measured a Lighthouse
+mobile LCP of 9.9 s and a Performance score of 72 with an eager, high-priority
+preload, and an LCP of 0.9 s with the same build under DevTools throttling. The
+default now lowers the preload's priority under SSR, so the browser serves the page's
+own resources first when they compete. Deferred modes remove the competition
+entirely, at the cost of a later start for anything that needs Wasm and has
+received no input yet. Pick the mode by what your page does before the first click:
+
+- A page of links, text and forms that post without Wasm: `LoadAfterPaint` or `LoadIdle`.
+- A page with menus, toggles or popovers that must work at once: keep `LoadEager`.
+- A CSR-only page: `WithClientLoad` does not apply, because there is no server document to show first.
+
+Measure both settings on your own page under the throttling you care about. Lighthouse
+simulation and DevTools throttling can rank them differently, and the real device is the
+authority.
+
+**Boot state.** Whichever mode you pick, the loader sets `data-fw-boot` on `<html>` to
+`loading`, then `ready` once the app reports `fw:ready`, or `error` when the download or
+the program fails. It dispatches `fw:boot-progress` with `{loaded, total}`, where `total`
+is the decoded Wasm size, and `fw:boot-error` with `{code, error}`. `app.WithBootIndicator()`
+draws a progress bar from these signals. It appears only after 300 ms of loading, so a
+cached load never flashes it. Under `prefers-reduced-motion` the bar does not animate. Style the bar with the `--fw-boot-fill` and `--fw-boot-track` custom properties.
+
 ---
 
 **Previous:** [&larr; 12 — Security Threat Model](12-security-threat-model.md) &middot; **Next:** [14 — Chrome DevTools, Replay &amp; Debugging Guide &rarr;](14-devtools-and-debugging.md) &middot; **Up:** [Documentation Index](README.md)
