@@ -418,7 +418,7 @@ func (s *Server) runBuild(ctx context.Context) {
 	dur := time.Since(start).Milliseconds()
 	if err != nil {
 		s.hub.SetBuildState("error", "", dur, res.Diagnostics)
-		s.hub.BroadcastSSE("build-error", map[string]any{
+		s.hub.BroadcastBuildError(map[string]any{
 			"ok":          false,
 			"diagnostics": res.Diagnostics,
 			"message":     err.Error(),
@@ -435,7 +435,7 @@ func (s *Server) runBuild(ctx context.Context) {
 				return
 			}
 			s.hub.SetBuildState("error", "", time.Since(start).Milliseconds(), nil)
-			s.hub.BroadcastSSE("build-error", map[string]any{
+			s.hub.BroadcastBuildError(map[string]any{
 				"ok":      false,
 				"message": upErr.Error(),
 			})
@@ -555,7 +555,9 @@ func (s *Server) Start(ctx context.Context) error {
 		watchDone <- s.watcher.Run(watchCtx)
 	}()
 
-	if s.opts.BuildFunc != nil || hasGoPackageFiles(s.opts.ProjectDir, s.clientPkg()) || s.upstream != nil {
+	willBuild := s.opts.BuildFunc != nil || hasGoPackageFiles(s.opts.ProjectDir, s.clientPkg()) || s.upstream != nil
+	s.hub.markBuildExpected(willBuild)
+	if willBuild {
 		s.watcher.startBuild(watchCtx)
 	}
 
@@ -573,6 +575,13 @@ func (s *Server) Start(ctx context.Context) error {
 		openWG.Add(1)
 		go func() {
 			defer openWG.Done()
+			// The browser opens once the first build has succeeded, so its first
+			// load gets a bundle (#180). A failed build keeps it closed until one succeeds.
+			select {
+			case <-s.hub.builtSignal():
+			case <-ctx.Done():
+				return
+			}
 			info, err := s.browsers.Open(ctx, mcpserver.BrowserOpenRequest{})
 			if err != nil {
 				s.emitEvent(Event{Type: "browser-error", Message: err.Error()})

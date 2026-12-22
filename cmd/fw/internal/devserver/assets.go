@@ -1217,10 +1217,24 @@ const clientCoreJS = `(() => {
     }
   }
 
+  // agentRetryMs is the wait before the next try after the agent socket drops:
+  // none at first, then doubling up to 2s while the server is away (#180).
+  let agentRetryMs = 0;
   function connectAgentWS(predecessor) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(proto + "//" + location.host + "/_fw/agent-ws");
+    ws.addEventListener("close", () => {
+      // A socket closed on purpose (a hot swap, a page hide) is not retried here:
+      // its closer connects again. Any other close, such as a reload or a dropped
+      // connection, reconnects at once under the same session ID.
+      if (agentWS !== ws || ws.fwStopped) return;
+      agentWS = null;
+      const wait = agentRetryMs;
+      agentRetryMs = Math.min(Math.max(agentRetryMs * 2, 100), 2000);
+      setTimeout(() => { if (!agentWS) connectAgentWS(tabSessionID); }, wait);
+    });
     ws.addEventListener("open", () => {
+      agentRetryMs = 0;
       ws.send(JSON.stringify({
         type: "auth",
         token: sessionToken,
@@ -1302,6 +1316,7 @@ const clientCoreJS = `(() => {
       // A teardown that returns no promise (the boot instance) falls back to the loader's run promise.
       const oldRunPromise = hs.teardown() || currentRunPromise();
       if (agentWS && agentWS.readyState === WebSocket.OPEN) {
+        agentWS.fwStopped = true;
         agentWS.close(4000, "hot-swap");
       }
       // Step 2: Await oldRunPromise with 500ms timeout fallback to location.reload().
@@ -1391,7 +1406,10 @@ const clientCoreJS = `(() => {
   // frozen, so anything sent to it is lost. Reconnect if the page is restored.
   if (typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", () => {
-      if (agentWS) agentWS.close(1000, "pagehide");
+      if (agentWS) {
+        agentWS.fwStopped = true;
+        agentWS.close(1000, "pagehide");
+      }
     });
     window.addEventListener("pageshow", (ev) => {
       if (ev && ev.persisted) connectAgentWS(tabSessionID);

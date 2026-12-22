@@ -65,9 +65,18 @@ type AgentHub struct {
 	buildHash    string
 	lastBuildMs  int64
 	diagnostics  []diag.Diagnostic
-	sessions     map[string]*sessionState
-	sseClients   map[chan sseEvent]struct{}
-	rpcSeq       atomic.Uint64
+	// built is closed once the first build succeeds; builtOnce guards it. buildExpected
+	// is set when this dev server runs builds (see build_gate.go).
+	built         chan struct{}
+	builtOnce     sync.Once
+	buildExpected bool
+	// buildErrorJSON is the last build-error payload, replayed to a page that
+	// connects while the build fails; buildErrorMsg is its message.
+	buildErrorJSON []byte
+	buildErrorMsg  string
+	sessions       map[string]*sessionState
+	sseClients     map[chan sseEvent]struct{}
+	rpcSeq         atomic.Uint64
 	// wasmModules serves the Wasm positions of console entries (hub_wasmsymbols.go).
 	wasmModules wasmModules
 	// recordSeq numbers the trace and CPU profile files.
@@ -108,6 +117,7 @@ func NewAgentHub(browserToken, addr string, port, pid int) *AgentHub {
 		port:             port,
 		pid:              pid,
 		buildStatus:      "idle",
+		built:            make(chan struct{}),
 		sessions:         make(map[string]*sessionState),
 		sseClients:       make(map[chan sseEvent]struct{}),
 		pingInterval:     agentPingInterval,
@@ -159,6 +169,12 @@ func (h *AgentHub) SetBuildState(status, buildHash string, durationMs int64, dia
 		h.lastBuildMs = durationMs
 	}
 	h.diagnostics = append([]diag.Diagnostic(nil), diags...)
+	if status == "ready" {
+		h.buildErrorJSON, h.buildErrorMsg = nil, ""
+		h.mu.Unlock()
+		h.markBuilt()
+		return
+	}
 	h.mu.Unlock()
 }
 
@@ -802,6 +818,10 @@ func (h *AgentHub) HandleSSE(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan sseEvent, 16)
 	h.mu.Lock()
 	h.sseClients[ch] = struct{}{}
+	if h.buildErrorJSON != nil {
+		// A page that connects while the build fails sees the error at once (#180).
+		ch <- sseEvent{name: "build-error", data: h.buildErrorJSON}
+	}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
