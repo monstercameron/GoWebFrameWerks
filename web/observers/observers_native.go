@@ -28,8 +28,6 @@ type Mocks struct {
 	windowFocusSigs []*rx.Signal[bool]
 }
 
-var defaultMocks = NewMocks()
-
 // NewMocks creates a new isolated Mocks controller defaulting to pageVisible=true and windowFocused=true.
 func NewMocks() *Mocks {
 	return &Mocks{
@@ -51,13 +49,16 @@ func WithMocks(ctx context.Context, m *Mocks) context.Context {
 	return context.WithValue(ctx, mocksCtxKey{}, m)
 }
 
+// mocksFromContext returns the Mocks attached to ctx. With none attached it
+// returns a new one for this call only: no caller can reach it to trigger an
+// update, so its signals keep their initial values and nothing retains them.
 func mocksFromContext(ctx context.Context) *Mocks {
 	if ctx != nil {
 		if m, ok := ctx.Value(mocksCtxKey{}).(*Mocks); ok && m != nil {
 			return m
 		}
 	}
-	return defaultMocks
+	return NewMocks()
 }
 
 // TriggerIntersection pushes an IntersectionEntry update to observers of el.
