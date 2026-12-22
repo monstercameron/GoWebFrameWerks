@@ -17,6 +17,9 @@ type LinkOptions struct {
 	// on the href itself, so a section link such as /settings stays current on
 	// /settings/profile. Without it only the exact path is current.
 	MatchPrefix bool
+	// NoStickyQuery leaves the href as written, without the query parameters
+	// that StickyQuery keeps across navigations.
+	NoStickyQuery bool
 }
 
 // Link renders an <a> element that automatically sets aria-current="page"
@@ -41,7 +44,15 @@ func LinkWith(href string, opts LinkOptions, items ...h.Item) h.Node {
 		Then: func(ctx context.Context) view.Node {
 			rc := From(ctx)
 			aItems := make([]h.Item, 0, len(items)+4)
-			aItems = append(aItems, h.Href(linkHref(rc, href, external)))
+			var sticky *stickyQuery
+			if rc != nil && !external && !opts.NoStickyQuery {
+				sticky = rc.mux.sticky()
+			}
+			if sticky != nil {
+				aItems = append(aItems, h.BindAttr("href", stickyBound(rc, sticky, href)))
+			} else {
+				aItems = append(aItems, h.Href(linkHref(rc, href, external)))
+			}
 			if rc != nil && !external {
 				active := func(t *rx.Track) bool {
 					return isPathActive(rc.Path(t), targetPath, exact)

@@ -271,6 +271,7 @@ type navConfig struct {
 	hasScroll   bool
 	fromHistory bool
 	historyIdx  int
+	noSticky    bool
 }
 
 // WithReplace replaces the current history entry instead of pushing a new one.

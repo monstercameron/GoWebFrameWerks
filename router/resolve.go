@@ -322,7 +322,7 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			case GuardAllow:
 				continue
 			case GuardRedirectLocal:
-				nextTarget = res.Target
+				nextTarget = m.sticky().apply(loc.RawQuery, res.Target)
 			case GuardRedirectExternal:
 				stopResult = &MatchResult{
 					Location: loc,
@@ -482,6 +482,9 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	checkLeave := c.checkLeave
 	c.mu.Unlock()
 
+	if !cfg.fromHistory && !cfg.noSticky {
+		to = c.mux.sticky().apply(c.locSig.Peek().RawQuery, to)
+	}
 	targetPath, targetQuery, targetHash := parseRawURL(to)
 	cur := c.locSig.Peek()
 
