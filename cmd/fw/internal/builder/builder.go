@@ -1377,13 +1377,20 @@ func LoaderJS() string {
     if (meta("fw-load")) init.priority = "low";
     return extra ? Object.assign(init, extra) : init;
   }
+  // __fwFetchWasm fetches the module and fails with the HTTP status when the
+  // response is not ok, so an error page is not reported as an SRI failure.
+  async function __fwFetchWasm(url, init) {
+    const resp = await fetch(url, init);
+    if (!resp.ok) throw new Error("Failed to load the Wasm module: HTTP " + resp.status + " for '" + url + "'");
+    return resp;
+  }
   async function bootWasm(url, sri, total) {
     const go = new Go();
     let mod, inst;
     if (sri && typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
       // The digest needs the whole body, so the module is read in full, then
       // compiled. The integrity check runs before compilation.
-      const resp = await fetch(url, __fwWasmInit());
+      const resp = await __fwFetchWasm(url, __fwWasmInit());
       const buf = await __fwReadAll(resp, total);
       if (!(await __fwVerifySRI(buf, sri))) {
         throw new TypeError("Failed to find a valid digest in the 'integrity' attribute for resource '" + url + "' with computed SHA digest");
@@ -1391,17 +1398,17 @@ func LoaderJS() string {
       mod = await WebAssembly.compile(buf);
       inst = await WebAssembly.instantiate(mod, go.importObject);
     } else if (sri) {
-      const resp = await fetch(url, __fwWasmInit({ integrity: sri }));
+      const resp = await __fwFetchWasm(url, __fwWasmInit({ integrity: sri }));
       mod = await WebAssembly.compile(await __fwReadAll(resp, total));
       inst = await WebAssembly.instantiate(mod, go.importObject);
     } else if (WebAssembly.instantiateStreaming) {
-      const resp = await fetch(url, __fwWasmInit());
+      const resp = await __fwFetchWasm(url, __fwWasmInit());
       const src = resp.body && typeof resp.body.getReader === "function" ? __fwProgressResponse(resp, total) : resp;
       const res = await WebAssembly.instantiateStreaming(src, go.importObject);
       mod = res.module;
       inst = res.instance;
     } else {
-      const resp = await fetch(url, __fwWasmInit());
+      const resp = await __fwFetchWasm(url, __fwWasmInit());
       mod = await WebAssembly.compile(await __fwReadAll(resp, total));
       inst = await WebAssembly.instantiate(mod, go.importObject);
     }

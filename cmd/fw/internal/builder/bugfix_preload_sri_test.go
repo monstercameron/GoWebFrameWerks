@@ -90,7 +90,7 @@ async function run(sri, withCrypto) {
     WebAssembly: { validate: () => false, compile: async () => ({}), instantiate: async () => ({}) },
     fetch: async (url, init) => {
       fetches.push(init || {});
-      return { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) };
+      return { ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) };
     },
     Go: class Go { constructor() { this.importObject = {}; } exit() {} run() { return Promise.resolve(); } },
     btoa: (s) => Buffer.from(s, "latin1").toString("base64"),
