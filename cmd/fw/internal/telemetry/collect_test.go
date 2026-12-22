@@ -209,3 +209,23 @@ func TestCollectorDropsDevClientFramesAndBoundsText(t *testing.T) {
 		t.Errorf("len(Text) = %d, want at most %d", len(e.Text), maxTextBytes+8)
 	}
 }
+
+// TestBrowserGenericIssueNamesItsErrorType covers a generic audit issue. Chrome
+// reports these under one code, so the entry must say which form problem it is
+// or the page author cannot find the element.
+func TestBrowserGenericIssueNamesItsErrorType(t *testing.T) {
+	c, s := newTestCollector()
+	feed(t, c, "Audits.issueAdded", map[string]any{"issue": map[string]any{
+		"code": "GenericIssue",
+		"details": map[string]any{"genericIssueDetails": map[string]any{
+			"errorType": "FormEmptyIdAndNameAttributesForInputError",
+		}},
+	}})
+	got := s.Console(ConsoleQuery{}).Entries
+	if len(got) != 1 {
+		t.Fatalf("got %d entries, want 1: %+v", len(got), got)
+	}
+	if want := "audit issue GenericIssue: FormEmptyIdAndNameAttributesForInputError"; got[0].Text != want {
+		t.Errorf("text %q, want %q", got[0].Text, want)
+	}
+}

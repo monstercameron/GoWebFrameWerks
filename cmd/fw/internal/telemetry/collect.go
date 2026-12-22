@@ -391,6 +391,9 @@ func (c *Collector) onIssue(raw json.RawMessage) {
 						LineNumber int    `json:"lineNumber"`
 					} `json:"sourceCodeLocation"`
 				} `json:"contentSecurityPolicyIssueDetails"`
+				Generic *struct {
+					ErrorType string `json:"errorType"`
+				} `json:"genericIssueDetails"`
 			} `json:"details"`
 		} `json:"issue"`
 	}
@@ -399,6 +402,9 @@ func (c *Collector) onIssue(raw json.RawMessage) {
 	}
 	is := p.Issue
 	e := ConsoleEntry{Level: "warn", Kind: KindIssue, Source: SourceAudit, Code: is.Code, Text: "audit issue " + is.Code}
+	if g := is.Details.Generic; g != nil && g.ErrorType != "" {
+		e.Text = "audit issue " + is.Code + ": " + g.ErrorType
+	}
 	if csp := is.Details.CSP; csp != nil {
 		e.Text = "CSP issue: " + csp.ViolatedDirective + " blocked " + RedactURL(csp.BlockedURL)
 		if csp.BlockedURL == "" {
