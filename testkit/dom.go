@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -62,6 +63,7 @@ type TestDOM struct {
 	env                *Env
 	ctx                context.Context
 	owner              *rx.Owner
+	router             *router.Context
 	mu                 sync.RWMutex
 	root               *domNode
 	focused            *domNode

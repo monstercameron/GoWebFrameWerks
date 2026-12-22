@@ -16,10 +16,10 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/internal/clientmount"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 
-	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
 
@@ -152,6 +152,7 @@ func extractHTMLTitle(htmlStr string) string {
 
 type bootJSONPayload struct {
 	Locale    string                     `json:"locale"`
+	Flags     map[string]bool            `json:"flags"`
 	Resources map[string]json.RawMessage `json:"resources"`
 	Route     struct {
 		Loaders map[string]json.RawMessage `json:"loaders"`
@@ -184,6 +185,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 
 	// Seed boot data into runtime if present.
 	var routeLoaderBoot map[string][]byte
+	var bootFlags map[string]bool
 	bootLocale := ""
 	if bootEl := findNodeDFS(docRoot, func(n *domNode) bool {
 		return n.kind == kindElement && n.attrs["id"] == "__fw_boot"
@@ -193,6 +195,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 			var bp bootJSONPayload
 			if err := json.Unmarshal([]byte(rawBoot), &bp); err == nil {
 				bootLocale = bp.Locale
+				bootFlags = bp.Flags
 				for k, v := range bp.Resources {
 					rxinternal.SetBootData(e.rt, k, v)
 				}
@@ -227,40 +230,28 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 	}
 
 	// Resolve route and build client view tree.
-	reqCtx := e.ctx
-	switch {
-	case bootLocale != "":
-		reqCtx = i18n.WithLocale(reqCtx, bootLocale)
-	case e.locale != "":
-		reqCtx = i18n.WithLocale(reqCtx, e.locale)
+	locale := bootLocale
+	if locale == "" {
+		locale = e.locale
 	}
-	if bootLocale != "" {
-		reqCtx = e.app.BindI18n(reqCtx, bootLocale)
-	} else {
-		reqCtx = e.app.BindI18n(reqCtx, e.locale)
-	}
-	reqCtx = e.app.ApplySetup(reqCtx)
-	// Bind the router to the app context, as app.MountContext does, so that
-	// in-app navigation renders with the app's providers (WithProvide and
-	// WithProvideFactory keys). The mounted tree is left as rendered: testkit
-	// does not swap the DOM on navigation.
-	routerCtx := e.app.Mux().Bind(reqCtx, path, nil)
+	cfg := clientmount.ConfigOf(e.app)
+	reqCtx := cfg.BindContext(i18n.WithLocale(e.ctx, locale), locale, bootFlags)
+	pages := clientmount.NewPages(reqCtx, e.rootOwner)
+	// The hydrated tree is left as rendered: HydrateSSR does not swap the DOM on
+	// navigation, so the first page is kept under the root owner. MountApp swaps.
+	routerCtx := pages.BindRouter(cfg.Mux, path, nil)
+	dom.router = routerCtx
 	if len(routeLoaderBoot) > 0 {
 		routerCtx.SetCodec(jsonBootCodec{})
 		routerCtx.SetBootData(routeLoaderBoot)
 	}
-	reqCtx = router.WithContext(reqCtx, routerCtx)
-	matchRes, err := e.app.Mux().Resolve(reqCtx, path)
+	reqCtx = pages.Context()
+
+	rxinternal.BeginMount(e.rt)
+	_, clientNode, err := pages.Open(cfg.Mux, routerCtx, path, true, nil)
 	if err != nil {
 		e.t.Fatalf("testkit.HydrateSSR(%q) route resolve: %v", path, err)
 	}
-
-	rxinternal.BeginMount(e.rt)
-	clientNode, renderErr := matchRes.Render(reqCtx)
-	if renderErr != nil && clientNode == nil {
-		clientNode = h.None()
-	}
-	routerCtx.CommitMatch(matchRes)
 
 	idx := buildSSRIndex(dom.root)
 	hyd := &hydrator{

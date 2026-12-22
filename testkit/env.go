@@ -37,10 +37,12 @@ type envConfig struct {
 	app        *app.App
 	initialURL string
 	locale     string
+	localeSet  bool
 	headers    http.Header
 }
 
-// WithApp attaches an *app.App to the test environment for SSR and hydration tests.
+// WithApp attaches an *app.App to the test environment for MountApp, SSR and
+// hydration tests.
 func WithApp(a *app.App) Option {
 	return envOptionFn(func(c *envConfig) {
 		c.app = a
@@ -54,10 +56,13 @@ func InitialURL(url string) Option {
 	})
 }
 
-// WithLocale sets the initial BCP-47 locale for SSR and client context (default "en").
+// WithLocale sets the initial BCP-47 locale for SSR and client context (default
+// "en"). Without it, MountApp starts in the app's own default locale
+// (app.WithI18n), as a browser does.
 func WithLocale(tag string) Option {
 	return envOptionFn(func(c *envConfig) {
 		c.locale = tag
+		c.localeSet = tag != ""
 	})
 }
 
@@ -78,6 +83,7 @@ type Env struct {
 	app        *app.App
 	initialURL string
 	locale     string
+	localeSet  bool
 	headers    http.Header
 
 	ctx        context.Context
@@ -134,6 +140,7 @@ func New(t testing.TB, opts ...Option) *Env {
 		app:             cfg.app,
 		initialURL:      cfg.initialURL,
 		locale:          cfg.locale,
+		localeSet:       cfg.localeSet,
 		headers:         cfg.headers,
 		rootOwner:       rootOwner,
 		startGoroutines: snapshotGoroutineIDs(),

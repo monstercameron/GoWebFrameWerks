@@ -462,6 +462,51 @@ package example
 
 Without the constraint, `GOOS=js GOARCH=wasm go vet ./...` still passes, but `go test` under the Wasm runner fails at the first call. Shared test helpers that only build a view tree can stay untagged.
 
+### Testing an App That Starts in the Browser
+
+`HydrateSSR` renders on the server first. An app that is only served as static files, or a page that loads from a local store, has no server HTML to match. Start it with `MountApp` instead:
+
+```go
+package example_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/testkit"
+)
+
+func TestEventsPage(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/events", func(_ context.Context, rc *router.Context) h.Node {
+		return h.Main(h.T("edit " + rc.PeekQuery("edit")))
+	})
+	mux.Handle("/about", func(context.Context, *router.Context) h.Node {
+		return h.Main(h.T("about"))
+	})
+
+	env := testkit.New(t, testkit.WithApp(app.New(mux)), testkit.InitialURL("/events?edit=new"))
+	defer env.AssertNoLeaks()
+
+	dom := env.MountApp()
+	if got := dom.Text(); got != "edit new" {
+		t.Fatalf("got %q, want %q", got, "edit new")
+	}
+	dom.Router().Navigate("/about")
+	if got := dom.Text(); got != "about" {
+		t.Fatalf("got %q, want %q", got, "about")
+	}
+	dom.Router().Back()
+}
+```
+
+`MountApp` runs the same start code as `App.Mount` in a browser: it binds the locale, the flags and the setup values, follows guards and redirects, and mounts the page, the not-found page or the error page. A navigation that commits another route disposes the old page and replaces it in the `TestDOM`. Without `testkit.WithLocale`, the app starts in its own default locale. A guard that redirects the first load to another site mounts nothing. To check such a target, call `a.Mux().Resolve(env.Ctx(), url)` and read `Redirect`.
+
+`HydrateSSR` does not replace the page on navigation. Use `MountApp` to test one.
+
 ### Additional `testkit` Capabilities
 
 - **Accessible queries:** `ByRole(role, name...)`, `ByLabel`, `ByText`, `ByTestID`, `QueryAll`.

@@ -791,6 +791,8 @@ func MotionPreference(ctx context.Context) rx.Getter[bool] // true under prefers
 env := testkit.New(t, testkit.WithApp(myApp), testkit.InitialURL("/items/42"), testkit.WithLocale("en-US"))
 res := env.RenderSSR("/items/42")                           // Status, Headers, HTML, CSS, Structured Head, BootJSON
 dom := env.HydrateSSR("/items/42")                          // Real SSR -> HTML5 parse -> Hydrate (fails on mismatch)
+cl := env.MountApp()                                        // App.Mount without server HTML, at InitialURL; navigation swaps the page
+cl.Router().Navigate("/next"); cl.Router().Back()           // The app's router.Context
 dom.ByLabel("Email").Input("a@b.com")                       // Accessible queries: ByRole, ByTestID, ByLabel, ByText
 dom.ByRole("button", "Save").Click()
 env.Flush()                                                 // Synchronous microtask flush

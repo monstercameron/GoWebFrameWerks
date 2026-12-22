@@ -67,7 +67,7 @@ When SSR HTML diverges from the client's initial render (`FW-HYDRATE-MISMATCH`) 
 To find and eliminate mismatches:
 1. Run `fw vet` — catches missing `h.Tbody` inside `h.Table` (`FW-VET-TABLE-TBODY`, browsers inject an implicit `<tbody>` that breaks DOM walking).
 2. Avoid reading browser-only globals (`window.innerWidth`, `Date.now()`) during initial render; read them inside `h.OnMount` or `rx.Effect`.
-3. Add a headless round-trip test using `testkit.RoundTripHydrate` (and verify fallback with `testkit.RoundTripHydrateMismatch`).
+3. Add a headless round-trip test using `testkit.RoundTripHydrate` (and verify fallback with `testkit.RoundTripHydrateMismatch`). An app that has no server HTML cannot mismatch: test it with `env.MountApp()`.
 
 ---
 
