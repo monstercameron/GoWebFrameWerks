@@ -254,6 +254,14 @@ jobs:
           go test -C site -race -count=1 ./...
           go test -C examples/15-restaurant -race -count=1 ./...
 
+      - name: Enforce allocation-count tests without the race detector (Linux)
+        # testing.AllocsPerRun counts are skipped under -race (internal/racedetect),
+        # so the race lane above never checks them. These packages hold the
+        # allocation tests; the lane runs them with the race detector off.
+        if: runner.os == 'Linux'
+        run: |
+          go test -count=1 ./app ./column ./css ./css/tw ./devtools ./h ./router ./rx ./sanitize ./validate ./tests/integration/fuzzparsers
+
       - name: Exercise the installed Wire adapter with the existing CLI toolchain
         if: runner.os == 'Linux'
         env:
