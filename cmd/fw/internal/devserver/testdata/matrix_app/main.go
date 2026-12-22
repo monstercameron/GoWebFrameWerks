@@ -36,6 +36,28 @@ func tr(key string) string {
 	return i18n.T(ctx, key)
 }
 
+// shiftLater pushes the page down 240px in the Arabic locale only, 500ms after
+// load: after the DOM has settled, so a check that stops at the first quiet
+// moment would miss it.
+func shiftLater() {
+	if tag != "ar-EG" {
+		return
+	}
+	var fn js.Func
+	fn = js.FuncOf(func(js.Value, []js.Value) any {
+		fn.Release()
+		doc := js.Global().Get("document")
+		banner := doc.Call("createElement", "div")
+		banner.Set("id", "late-banner")
+		banner.Get("style").Set("height", "240px")
+		banner.Get("style").Set("background", "#eee")
+		body := doc.Get("body")
+		body.Call("insertBefore", banner, body.Get("firstChild"))
+		return nil
+	})
+	js.Global().Call("setTimeout", fn, 500)
+}
+
 type notice struct{ ID int }
 
 var notices = rx.NewKeyedList([]notice{{ID: 1}}, func(n notice) int { return n.ID })
@@ -51,6 +73,7 @@ func home(context.Context, *router.Context) h.Node {
 }
 
 func main() {
+	shiftLater()
 	mux := router.New()
 	mux.HandleIndex(home)
 	a := app.New(mux)

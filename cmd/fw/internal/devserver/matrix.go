@@ -95,16 +95,23 @@ const clippedTextExpr = `(function(){
   return found;
 })()`
 
-// layoutShiftExpr sums the layout shifts since the page loaded.
-const layoutShiftExpr = `new Promise(function(done){
+// layoutShiftSettleMs is how long the layout-shift check watches after the page
+// has gone quiet. Content that arrives on a timer or after a fetch moves things
+// after the DOM has settled, so a shorter window misses it.
+const layoutShiftSettleMs = 800
+
+// layoutShiftExpr sums the layout shifts since the page loaded, after settleMs.
+func layoutShiftExpr(settleMs int) string {
+	return `new Promise(function(done){
   var total = 0;
   function add(list){ list.forEach(function(e){ if (!e.hadRecentInput) total += e.value; }); }
   try {
     var observer = new PerformanceObserver(function(l){ add(l.getEntries()); });
     observer.observe({type: "layout-shift", buffered: true});
-    setTimeout(function(){ add(observer.takeRecords()); observer.disconnect(); done(total); }, 50);
+    setTimeout(function(){ add(observer.takeRecords()); observer.disconnect(); done(total); }, ` + strconv.Itoa(settleMs) + `);
   } catch (e) { done(0); }
 })`
+}
 
 // Matrix implements mcpserver.AgentEmulateHub. It runs every combination of the
 // request's axes on top of the page's current environment, one at a time, and
@@ -264,7 +271,7 @@ func (h *AgentHub) runCell(ctx context.Context, sid string, mb *ManagedBrowser, 
 
 	if slices.Contains(req.Checks, "layoutShift") && req.Reload {
 		var total float64
-		if err := evaluateInto(ctx, mb.page, layoutShiftExpr, true, &total); err != nil {
+		if err := evaluateInto(ctx, mb.page, layoutShiftExpr(layoutShiftSettleMs), true, &total); err != nil {
 			return err
 		}
 		if total > layoutShiftLimit {
