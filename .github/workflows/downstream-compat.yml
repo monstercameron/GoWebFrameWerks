@@ -62,13 +62,13 @@ jobs:
           echo "Werks expected commit: $SHA"
 
       - name: Checkout Werks under test
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: workspace/werks
           ref: ${{ steps.werks.outputs.sha }}
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: workspace/werks/go.mod
           check-latest: true
@@ -99,7 +99,7 @@ jobs:
           echo "Widgets requested ref: $REF"
 
       - name: Checkout Widgets into isolated workspace
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: monstercameron/GoWebFrameWidgets
           ref: ${{ steps.widgets.outputs.ref }}
