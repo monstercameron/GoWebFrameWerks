@@ -302,12 +302,77 @@ func IsBlockedAttr(attrName string) bool {
 }
 
 // Policy configures allowlist HTML sanitization.
+//
+// Naming an attribute in AllowedAttrs lets it through, and its value is
+// escaped. Two attributes have value rules that apply whenever they are
+// allowed: id values must match [A-Za-z0-9_:-]+ and anything else is dropped,
+// and when classPrefixes is set (ProsePolicy sets it) each class token must
+// start with one of the prefixes. A policy built as a literal has no
+// classPrefixes, so its class values are not restricted.
 type Policy struct {
 	AllowedTags  map[string]bool
 	AllowedAttrs map[string]bool
+
+	// classPrefixes is nil for an unrestricted class attribute. A non-nil,
+	// empty slice allows no class tokens at all.
+	classPrefixes []string
+}
+
+// Clone returns a deep copy of p. Changing the maps or rules of the copy never
+// changes p, and the reverse holds too. A nil map stays nil, so HTML still
+// falls back to DefaultPolicy for a zero Policy.
+func (p Policy) Clone() Policy {
+	return Policy{
+		AllowedTags:   cloneSet(p.AllowedTags),
+		AllowedAttrs:  cloneSet(p.AllowedAttrs),
+		classPrefixes: cloneStrings(p.classPrefixes),
+	}
+}
+
+// With returns a copy of p that also allows the given tags and attributes.
+// Names are lowercased, as the sanitizer matches them that way, and p is not
+// changed. Extend DefaultPolicy or ProsePolicy with With rather than copying
+// their maps by hand. On a zero Policy, With creates both maps, so only the
+// names given are allowed afterwards. Dangerous names stay blocked whatever
+// they are: on* and srcdoc are rejected, style is always dropped, and
+// script, iframe and the other forbidden tags are never emitted.
+func (p Policy) With(tags, attrs []string) Policy {
+	out := p.Clone()
+	if out.AllowedTags == nil {
+		out.AllowedTags = make(map[string]bool, len(tags))
+	}
+	if out.AllowedAttrs == nil {
+		out.AllowedAttrs = make(map[string]bool, len(attrs))
+	}
+	for _, tag := range tags {
+		out.AllowedTags[strings.ToLower(tag)] = true
+	}
+	for _, attr := range attrs {
+		out.AllowedAttrs[strings.ToLower(attr)] = true
+	}
+	return out
+}
+
+func cloneSet(m map[string]bool) map[string]bool {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func cloneStrings(s []string) []string {
+	if s == nil {
+		return nil
+	}
+	return append(make([]string, 0, len(s)), s...)
 }
 
 // DefaultPolicy returns a strict safe allowlist policy for prose/rich text.
+// Its tags and attributes are fixed; use ProsePolicy or With for more.
 func DefaultPolicy() Policy {
 	return Policy{
 		AllowedTags: map[string]bool{
@@ -323,6 +388,46 @@ func DefaultPolicy() Policy {
 			"colspan": true, "rowspan": true, "width": true, "height": true,
 		},
 	}
+}
+
+// ProsePolicy returns the allowlist for long-form rich text, such as HTML that a
+// Markdown renderer produced from author content. It is DefaultPolicy plus the
+// elements and attributes Markdown output needs, which DefaultPolicy drops:
+//
+//   - Tags: del, sup, sub, kbd, abbr, figure, figcaption, caption, dl, dt, dd,
+//     details, summary, picture, source.
+//   - Attributes: id, class, loading and decoding (lazy images), start and
+//     reversed (ordered lists), align (table cells), datetime, cite (a URL,
+//     sanitized like href), lang, sizes, media, type, and open (details).
+//   - id values must match [A-Za-z0-9_:-]+. Anything else drops the attribute.
+//     The colon is allowed because goldmark's footnote ids ("fn:1",
+//     "fnref:1") contain it, and dropping it would break footnote links.
+//   - class tokens must start with language-, lang- or footnote, and may
+//     contain only [A-Za-z0-9_+#-]. Other tokens are removed, and the
+//     attribute goes when none remain, so highlighters get language-go and
+//     language-c++ while arbitrary class names are stripped.
+//   - srcset on img and source is sanitized candidate by candidate: a
+//     candidate whose URL is unsafe is dropped and the rest are kept.
+//
+// DOM clobbering: an id also becomes a named property of window and document,
+// so an element with id "config" answers window.config when the page never
+// declared that global. The policy does not namespace ids, because
+// prefixing them would break heading anchors and footnote fragments. Do not
+// rely on undeclared globals in a page that renders untrusted HTML. name is
+// never allowed, so forms cannot be clobbered through their controls.
+func ProsePolicy() Policy {
+	p := DefaultPolicy().With(
+		[]string{
+			"del", "sup", "sub", "kbd", "abbr", "figure", "figcaption", "caption",
+			"dl", "dt", "dd", "details", "summary", "picture", "source",
+		},
+		[]string{
+			"id", "class", "loading", "decoding", "start", "reversed", "align",
+			"datetime", "cite", "lang", "sizes", "media", "type", "open",
+		},
+	)
+	p.classPrefixes = []string{"language-", "lang-", "footnote"}
+	return p
 }
 
 func isVoidTag(tag string) bool {
@@ -695,13 +800,24 @@ func writeSanitizedAttrs(out *strings.Builder, s string, policy Policy) {
 		}
 		if hasVal {
 			val = stdhtml.UnescapeString(val)
-			if name == "srcset" {
+			switch {
+			case name == "srcset":
 				safeSrcset := Srcset(val)
 				if safeSrcset == "" {
 					continue
 				}
 				val = safeSrcset
-			} else if IsURLAttr(name) {
+			case name == "id":
+				// Checked after unescaping, so &#x22; cannot smuggle a quote in.
+				if !isValidID(val) {
+					continue
+				}
+			case name == "class" && policy.classPrefixes != nil:
+				val = keepClassTokens(val, policy.classPrefixes)
+				if val == "" {
+					continue
+				}
+			case IsURLAttr(name):
 				safe, _ := URL(val)
 				val = safe
 			}
@@ -711,10 +827,71 @@ func writeSanitizedAttrs(out *strings.Builder, s string, policy Policy) {
 			out.WriteString(stdhtml.EscapeString(val))
 			out.WriteByte('"')
 		} else {
+			// A bare id names nothing and a bare restricted class has no
+			// tokens, so neither is written.
+			if name == "id" || (name == "class" && policy.classPrefixes != nil) {
+				continue
+			}
 			out.WriteByte(' ')
 			out.WriteString(name)
 		}
 	}
+}
+
+// isValidID reports whether s is a non-empty id made only of ASCII letters,
+// digits, '_', ':' and '-'. Those characters keep #fragment links working and
+// keep the value free of quotes, spaces and markup.
+func isValidID(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !isASCIIAlphaNum(c) && c != '_' && c != ':' {
+			return false
+		}
+	}
+	return true
+}
+
+// keepClassTokens returns the class tokens of s that start with one of prefixes
+// and contain only [A-Za-z0-9_+#-], joined by single spaces. Other tokens are
+// dropped, so the result is empty when none survive.
+func keepClassTokens(s string, prefixes []string) string {
+	var b strings.Builder
+	for _, tok := range strings.FieldsFunc(s, isClassSpace) {
+		if !hasAnyPrefix(tok, prefixes) || !isClassToken(tok) {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(tok)
+	}
+	return b.String()
+}
+
+func isClassSpace(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f'
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isClassToken(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !isASCIIAlphaNum(c) && c != '_' && c != '+' && c != '#' {
+			return false
+		}
+	}
+	return true
 }
 
 func findURLSpecialByte(s string) int {

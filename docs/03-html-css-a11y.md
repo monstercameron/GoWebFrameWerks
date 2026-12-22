@@ -49,6 +49,7 @@ func searchBox(_ context.Context) h.Node {
 ```
 
 > **Root Event Delegation:** The Wasm runtime registers at most **one** `js.FuncOf` per bubbling event type on `document` — never one closure per list row or button. Always wrap table rows in `h.Tbody` inside `h.Table` (`FW-VET-TABLE-TBODY`) so SSR HTML matches the browser HTML5 parser's implicit `<tbody>`.
+- **Image loading:** `h.Image` defaults to `loading="lazy"` and `decoding="async"`. `h.ImageEager()`, `h.ImageFetchPriority("high")` and `h.ImageDecoding("async")` set the three attributes one at a time. `h.ImagePriority()` is the shortcut for eager, `decoding="sync"` and `fetchpriority="high"`, and options given after it override its values. `h.ImageAboveFold(i)` suits a grid of same-size images: item 0 is `fetchpriority="high"`, items 1 to 3 are eager, and the rest are lazy. Unknown `fetchpriority` and `decoding` tokens are ignored.
 
 ---
 
@@ -118,6 +119,8 @@ Security is enforced at the builder boundary with zero reflection and zero `rege
 - **URL attributes (`href`, `src`, `action`, `formaction`, `xlink:href`):** Automatically pass through `sanitize.URL`, blocking `javascript:`, `vbscript:`, and unsafe `data:` URIs (`FW-SEC-UNSAFE-URL`). Only audited `h.UnsafeURL(attr, raw)` bypasses URL filtering (flagged by `fw vet` via `FW-VET-UNSAFE-URL`).
 - **Blocked attributes:** Inline event handlers (`on*`) and `srcdoc` are rejected by `sanitize.IsBlockedAttr` (`FW-SEC-UNSAFE-ATTR`). Use typed `h.On*` / `h.Click` / `h.Submit` instead.
 - **HTML injection guard:** `h.RawHTML` accepts **only** `sanitize.SafeHTML`, produced via `sanitize.HTML(raw, sanitize.DefaultPolicy())` (or audited `sanitize.TrustedHTML`). Passing a raw `string` fails at compile time.
+- **Long-form rich text (Markdown output):** `sanitize.ProsePolicy()` is `DefaultPolicy` plus what Markdown renderers emit and `DefaultPolicy` drops: `id`, `class`, `figure`, `del`, `sup`, `details`/`summary`, `dl`, `picture`/`source` and more. Its rules: `id` must match `[A-Za-z0-9_:-]+` (the colon keeps goldmark footnote ids), `class` tokens must start with `language-`, `lang-` or `footnote` and contain only `[A-Za-z0-9_+#-]`, and each `srcset` candidate is sanitized separately. `cite` is a URL. `DefaultPolicy` does not change. The godoc on `sanitize.ProsePolicy` covers the DOM-clobbering decision: ids are not namespaced, so a page must not rely on undeclared globals.
+- **Extending a policy:** `policy.With(tags, attrs)` returns a copy with extra names, and `policy.Clone()` returns a deep copy. Use them rather than copying the maps by hand. Dangerous names stay blocked however they are added.
 
 ---
 
@@ -180,6 +183,7 @@ func statusChip(active *rx.Signal[bool], pct *rx.Signal[float64]) h.Node {
 - **Tailwind-esque utilities (`css/tw`):** Prefer utility composition? Package `css/tw` layers compile-checked Go utility rules (`tw.Use`, `tw.When`, `tw.Flex`, `tw.Hover`, `tw.Md`) and a pure-Go utility class parser (`tw.Parse`, `tw.Class`, `tw.ClassWhen`) directly onto `css`'s Strict-CSP `@layer` stylesheet with zero `reflect` or inline `style` attributes.
 - **Declaration lists:** `css.Decls("display: grid; gap: var(--s3)")` turns a CSS declaration list into one `css.Rule`, so a whole sheet can be written as the CSS it produces: `css.Style(css.Decls("display: grid; gap: var(--s3)"), css.Hover(css.Decls("opacity: .8")))`. Each property must be a known CSS property or a `--custom` property, and each value passes the same injection checks as `RawDecl` (`;`, braces, comments, `</style`, `url(`, `image-set(`, `expression(` are rejected). A mistake panics with `FW-CSS-BAD-DECL` (unknown property, missing `:` or value) or `FW-SEC-RAW-CSS-ESCAPE` (unsafe value), so declare sheets at package level and a typo fails at init, never at render time. The output is identical to the equivalent `css.RawDecl` calls, and `fw vet` does not flag `Decls` because it is checked.
 - **Declaration lists:** `css.Decls("display: grid; gap: var(--s3)")` turns a CSS declaration list into one `css.Rule`, so a whole sheet can be written as the CSS it produces: `css.Style(css.Decls("display: grid; gap: var(--s3)"), css.Hover(css.Decls("opacity: .8")))`. Each property must be a known CSS property or a `--custom` property, and each value passes the same injection checks as `RawDecl` (`;`, braces, comments, `</style`, `url(`, `image-set(`, `expression(` are rejected). A mistake panics with `FW-CSS-BAD-DECL` (unknown property, missing `:` or value) or `FW-SEC-RAW-CSS-ESCAPE` (unsafe value), so declare sheets at package level and a typo fails at init, never at render time. The output is identical to the equivalent `css.RawDecl` calls, and `fw vet` does not flag `Decls` because it is checked.
+- **View transitions:** `css.ViewTransition(css.ViewTransitionNavigationAuto)` emits `@view-transition { navigation: auto; }` at the top level of the stylesheet, which animates same-origin full page loads (cross-document view transitions). Its only accepted values are the `ViewTransitionNavigationAuto` and `ViewTransitionNavigationNone` constants; anything else panics with `FW-CSS-BAD-DECL`. `router.WithViewTransition()` makes the SSR document emit the auto rule, so you do not need to add it yourself. Style the transition with `::view-transition-old(root)` and `::view-transition-new(root)` in `css.Global`.
 - **Auditable escape hatches:** `css.RawDecl(prop, val)` (still injection-validated) and `css.UnsafeExternalClass(name)` are explicitly flagged by `fw vet` (`FW-VET-RAW-CSS`).
 
 ---
@@ -198,6 +202,16 @@ func statusChip(active *rx.Signal[bool], pct *rx.Signal[float64]) h.Node {
 ### Document Head (`head`)
 
 Place `head.Title`, `head.TitleTemplate`, `head.BindTitle`, `head.Meta`, `head.Property`, `head.Canonical`, and `head.JSONLD` directly inside layout or page views. SSR merges directives **deepest-wins** during Pass 1. Always place SEO `head.*` tags outside deferred `h.Suspense` boundaries (`FW-SSR-HEAD-FLUSHED`).
+
+Icons, manifests and feed links use `head.Link(rel, href, opts...)`. Its `rel` must be one of `icon`, `apple-touch-icon`, `manifest`, `mask-icon`, `me`, `author`, `license` or `alternate`, and `href` goes through `sanitize.URL`. Options set `type`, `title`, `hreflang`, `media` and `sizes`, and tags are deduplicated on rel and href:
+
+```go
+head.Link("icon", "/favicon.svg", head.WithLinkType("image/svg+xml"))
+head.Link("alternate", "/feed.xml", head.WithLinkType("application/atom+xml"), head.WithLinkTitle("Blog"))
+head.Link("manifest", "/site.webmanifest")
+```
+
+A `rel` outside the list, or an unsafe `href`, produces no tag. `head.MetaMedia(name, content, media)` emits a `<meta>` keyed by name and media, so light and dark `theme-color` tags can coexist: `head.MetaMedia("theme-color", "#ffffff", "(prefers-color-scheme: light)")`. Both work in SSR and in the client head manager, which updates them on hydration without duplicating the server tags.
 
 ### Shared Client/Server Validation (`validate`)
 

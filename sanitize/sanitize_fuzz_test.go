@@ -91,50 +91,106 @@ func FuzzHTML(f *testing.F) {
 		`<p style="color:red;background:url(javascript:alert(1))">hi</p>`,
 		`<A href="0000000000000000&co on0">`,
 		`<a title='a style=1 srcdoc=2 on0=3' href="ok">x</a>`,
+		`<h2 id="a&quot; onclick=&quot;x">h</h2><sup id="fnref:1"><a href="#fn:1" class="footnote-ref">1</a></sup>`,
+		`<pre><code class="language-c++ evil onclick=x">x</code></pre><details open><summary>s</summary></details>`,
+		`<picture><source srcset="javascript:x 1x, /a.webp 2x" type="image/webp"><img src="/a.jpg" loading="lazy"></picture>`,
+		`<blockquote cite="javascript:alert(1)">q</blockquote><del datetime="x">d</del><figure><figcaption>c</figcaption></figure>`,
 	}
 	for _, s := range seeds {
 		f.Add(s)
 	}
 
 	f.Fuzz(func(t *testing.T, raw string) {
-		out := HTML(raw, DefaultPolicy()).String()
-		low := strings.ToLower(out)
-
-		// No disallowed dangerous tags may survive in output.
-		for _, badTag := range []string{
-			"<script", "<iframe", "<svg", "<style", "<object", "<embed",
-			"<applet", "<base", "<meta", "<frame", "<frameset", "<math",
-			"<template", "<textarea", "<title", "<noscript",
-		} {
-			if strings.Contains(low, badTag) {
-				t.Fatalf("HTML(%q) leaked %s in %q", raw, badTag, out)
-			}
-		}
-		// No sanitized URL attribute may retain javascript: or vbscript:.
-		for _, badAttrURL := range []string{`href="javascript:`, `src="javascript:`, `href="vbscript:`, `src="vbscript:`, `srcset="javascript:`} {
-			if strings.Contains(low, badAttrURL) {
-				t.Fatalf("HTML(%q) leaked %s in %q", raw, badAttrURL, out)
-			}
-		}
-		// No emitted tag may contain an on*, srcdoc, or style attribute name
-		// (ignoring quoted attribute values such as href="... on0").
-		for i := 0; i < len(low); i++ {
-			if low[i] != '<' || (i+1 < len(low) && low[i+1] == '/') {
-				continue
-			}
-			end := findTagEnd(low, i+1)
-			if end < 0 {
-				break
-			}
-			tag := low[i : end+1]
-			for _, attrName := range extractTagAttrNames(tag) {
-				if strings.HasPrefix(attrName, "on") || attrName == "srcdoc" || attrName == "style" {
-					t.Fatalf("HTML(%q) leaked blocked attr %q in tag %q", raw, attrName, tag)
-				}
-			}
-			i = end
-		}
+		assertHTMLFuzzInvariants(t, raw, HTML(raw, DefaultPolicy()).String())
+		assertProseFuzzInvariants(t, raw, HTML(raw, ProsePolicy()).String())
 	})
+}
+
+// assertProseFuzzInvariants checks ProsePolicy output: the generic HTML
+// invariants, id and class values inside their rules, and idempotence.
+func assertProseFuzzInvariants(t *testing.T, raw, out string) {
+	t.Helper()
+	assertHTMLFuzzInvariants(t, raw, out)
+
+	if again := HTML(out, ProsePolicy()).String(); again != out {
+		t.Fatalf("ProsePolicy not idempotent:\n  raw:    %q\n  first:  %q\n  second: %q", raw, out, again)
+	}
+	for _, v := range attrValuesIn(out, ` id="`) {
+		if !isValidID(v) {
+			t.Fatalf("ProsePolicy(%q) emitted id %q outside the allowed charset in %q", raw, v, out)
+		}
+	}
+	for _, v := range attrValuesIn(out, ` class="`) {
+		if v == "" {
+			t.Fatalf("ProsePolicy(%q) emitted an empty class in %q", raw, out)
+		}
+		if got := keepClassTokens(v, []string{"language-", "lang-", "footnote"}); got != v {
+			t.Fatalf("ProsePolicy(%q) emitted class %q that its own rules reject, in %q", raw, v, out)
+		}
+	}
+}
+
+// attrValuesIn returns the values of every attribute introduced by marker
+// (for example ` id="`). Output values are escaped, so the next quote ends
+// the value.
+func attrValuesIn(out, marker string) []string {
+	var vals []string
+	for rest := out; ; {
+		i := strings.Index(rest, marker)
+		if i < 0 {
+			return vals
+		}
+		rest = rest[i+len(marker):]
+		end := strings.IndexByte(rest, '"')
+		if end < 0 {
+			return vals
+		}
+		vals = append(vals, rest[:end])
+		rest = rest[end+1:]
+	}
+}
+
+// assertHTMLFuzzInvariants checks the policy-independent guarantees of an HTML
+// sanitizer output: no dangerous tags, no unsafe URL schemes, and no on*,
+// srcdoc or style attributes.
+func assertHTMLFuzzInvariants(t *testing.T, raw, out string) {
+	t.Helper()
+	low := strings.ToLower(out)
+
+	// No disallowed dangerous tags may survive in output.
+	for _, badTag := range []string{
+		"<script", "<iframe", "<svg", "<style", "<object", "<embed",
+		"<applet", "<base", "<meta", "<frame", "<frameset", "<math",
+		"<template", "<textarea", "<title", "<noscript",
+	} {
+		if strings.Contains(low, badTag) {
+			t.Fatalf("HTML(%q) leaked %s in %q", raw, badTag, out)
+		}
+	}
+	// No sanitized URL attribute may retain javascript: or vbscript:.
+	for _, badAttrURL := range []string{`href="javascript:`, `src="javascript:`, `href="vbscript:`, `src="vbscript:`, `srcset="javascript:`} {
+		if strings.Contains(low, badAttrURL) {
+			t.Fatalf("HTML(%q) leaked %s in %q", raw, badAttrURL, out)
+		}
+	}
+	// No emitted tag may contain an on*, srcdoc, or style attribute name
+	// (ignoring quoted attribute values such as href="... on0").
+	for i := 0; i < len(low); i++ {
+		if low[i] != '<' || (i+1 < len(low) && low[i+1] == '/') {
+			continue
+		}
+		end := findTagEnd(low, i+1)
+		if end < 0 {
+			break
+		}
+		tag := low[i : end+1]
+		for _, attrName := range extractTagAttrNames(tag) {
+			if strings.HasPrefix(attrName, "on") || attrName == "srcdoc" || attrName == "style" {
+				t.Fatalf("HTML(%q) leaked blocked attr %q in tag %q", raw, attrName, tag)
+			}
+		}
+		i = end
+	}
 }
 
 // extractTagAttrNames parses attribute names from an HTML start tag (e.g.
