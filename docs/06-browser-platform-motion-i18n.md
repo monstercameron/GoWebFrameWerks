@@ -95,7 +95,7 @@ On the server, `web/storage` never shares state between requests. Each SSR rende
 
 ```go
 st := storage.NewMemoryStorage()
-ctx := storage.WithStorage(context.Background(), st)
+ctx = storage.WithStorage(ctx, st)
 storage.LocalSignal(ctx, "mode", "").Set("dark")
 ```
 
@@ -187,7 +187,7 @@ See [examples/07-animations-flip-virtual/ui.go](../examples/07-animations-flip-v
 `intl.DateTimeOptions` also takes the `Year`, `Month`, `Day` and `Weekday` component fields of `Intl.DateTimeFormat`, for formats no date style produces. When one is set, `DateStyle`, `TimeStyle` and `HourCycle` are ignored. Name a locale and a `TimeZone` so server and client print the same text; native builds carry component layouts for `en`, `en-GB`, `es`, `es-MX`, `ar`, `ar-EG`, `de`, `fr`, `it`, `nl`, `pl`, `pt`, `ja`, `ko` and `zh`.
 
 ```go
-// t is 15 June 2026.
+t := time.Date(2026, time.June, 15, 0, 0, 0, 0, time.UTC)
 intl.FormatDateTime("es", t, intl.DateTimeOptions{Month: intl.FieldShort, TimeZone: "UTC"})                          // jun
 intl.FormatDateTime("en", t, intl.DateTimeOptions{Month: intl.FieldShort, Day: intl.FieldNumeric, TimeZone: "UTC"}) // Jun 15
 intl.FormatDateTime("es", t, intl.DateTimeOptions{Month: intl.FieldLong, Year: intl.FieldNumeric, TimeZone: "UTC"}) // junio de 2026

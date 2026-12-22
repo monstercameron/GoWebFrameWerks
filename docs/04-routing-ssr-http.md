@@ -217,16 +217,18 @@ func main() {
 The default policy is strict: `default-src 'self'`, a nonce for script and style, `object-src 'none'`, and `frame-ancestors 'none'`. An app that embeds a video player, loads media from a CDN, or shows remote images adds sources with `app.CSP`. Sources merge into the defaults and do not replace them. The nonce stays.
 
 ```go
-handler := a.Handler(
-	app.CSP(app.CSPSources{
-		Frame: []string{"https://www.youtube-nocookie.com", "https://player.vimeo.com"},
-		Media: []string{"'self'", "https:"},
-		Img:   []string{"https:", "data:"},
-	}),
-	// Only the blog and editor get the player sources.
-	app.CSPForPath("/blog", app.CSPSources{Frame: []string{"https://www.youtube-nocookie.com"}}),
-	app.CSPForPath("/editor/", app.CSPSources{Connect: []string{"https://api.example.com"}}),
-)
+func newHandler(a *app.App) http.Handler {
+	return a.Handler(
+		app.CSP(app.CSPSources{
+			Frame: []string{"https://www.youtube-nocookie.com", "https://player.vimeo.com"},
+			Media: []string{"'self'", "https:"},
+			Img:   []string{"https:", "data:"},
+		}),
+		// Only the blog and editor get the player sources.
+		app.CSPForPath("/blog", app.CSPSources{Frame: []string{"https://www.youtube-nocookie.com"}}),
+		app.CSPForPath("/editor/", app.CSPSources{Connect: []string{"https://api.example.com"}}),
+	)
+}
 ```
 
 - **Fallback.** A directive that the defaults do not set (`img-src`, `media-src`, `font-src`, `connect-src`, `frame-src`) falls back to `default-src 'self'`. Adding `Img: []string{"https:"}` produces `img-src 'self' https:`, so same-origin images stay allowed.
@@ -254,12 +256,14 @@ handler := a.Handler(
 | `Strict-Transport-Security` | `max-age=31536000`, without `includeSubDomains` or `preload` | One year is the minimum for the preload list. Both flags are left off because browsers keep them until `max-age` runs out, and preload needs a removal request, so they are hard to undo. The header is sent only over TLS: `r.TLS`, or an `https` scheme that `app.ResolvePeer` validated from a trusted proxy. A raw `X-Forwarded-Proto` is never used. It is never sent for `localhost`, `*.localhost` or an IP literal, because one HSTS header there would block plain HTTP on that host for the whole max-age | `app.WithHSTS(maxAge, includeSubDomains, preload)`. A negative `maxAge` omits it. `maxAge` of `0` sends `max-age=0`, which clears a policy that browsers stored |
 
 ```go
-handler := a.Handler(
-	app.WithCrossOriginOpenerPolicy("same-origin-allow-popups"), // OAuth and payment popups keep their opener
-	app.WithHSTS(2*time.Hour, false, false),
-	app.WithPermissionsPolicy("camera=(), geolocation=(self), usb=(), serial=(), hid=(), midi=(), xr-spatial-tracking=()"),
-	app.WithContentLanguage(true),
-)
+func newHandler(a *app.App) http.Handler {
+	return a.Handler(
+		app.WithCrossOriginOpenerPolicy("same-origin-allow-popups"), // OAuth and payment popups keep their opener
+		app.WithHSTS(2*time.Hour, false, false),
+		app.WithPermissionsPolicy("camera=(), geolocation=(self), usb=(), serial=(), hid=(), midi=(), xr-spatial-tracking=()"),
+		app.WithContentLanguage(true),
+	)
+}
 ```
 
 A value with a control character panics with `FW-APP-INVALID-CONFIG` when the option is applied. An unknown COOP or CORP keyword also panics with that code. Behind a TLS-terminating proxy, HSTS is sent only when `app.ResolvePeer(trustedCIDRs...)` wraps the handler and the proxy's address is in the trusted list. Without that, the app sees plain HTTP and sends no HSTS.
@@ -279,17 +283,19 @@ The hooks are options to `app.NewConcurrencyGateWith`, not `ConcurrencyGateConfi
 The default 503 also carries `Cache-Control: no-store`. The hooks run after the gate has released its lock and any slot, so a slow hook does not hold up other requests. Calling `InFlight()` or `ShedCount()` from a hook is safe.
 
 ```go
-gate := app.NewConcurrencyGateWith(app.ConcurrencyGateConfig{
-	MaxInFlight:  64,
-	MaxQueue:     128,
-	QueueTimeout: 2 * time.Second,
-},
-	app.GateExempt(func(r *http.Request) bool {
-		return r.URL.Path == "/readyz" || r.URL.Path == "/livez" || strings.HasPrefix(r.URL.Path, "/_fw/")
-	}),
-	app.GateOnShedFunc(func(r *http.Request) { log.Printf("shed %s", r.URL.Path) }),
-)
-handler := gate.Wrap(a.Handler(...))
+func newGatedHandler(a *app.App) http.Handler {
+	gate := app.NewConcurrencyGateWith(app.ConcurrencyGateConfig{
+		MaxInFlight:  64,
+		MaxQueue:     128,
+		QueueTimeout: 2 * time.Second,
+	},
+		app.GateExempt(func(r *http.Request) bool {
+			return r.URL.Path == "/readyz" || r.URL.Path == "/livez" || strings.HasPrefix(r.URL.Path, "/_fw/")
+		}),
+		app.GateOnShedFunc(func(r *http.Request) { log.Printf("shed %s", r.URL.Path) }),
+	)
+	return gate.Wrap(a.Handler())
+}
 ```
 
 ### Modern HTTP Features Built In
