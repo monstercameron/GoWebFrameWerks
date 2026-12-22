@@ -206,7 +206,8 @@ type ResourceState uint8 // ResourceUnresolved, ResourcePending, ResourceReady, 
 type Resource[T any] struct { /* internal */ }
 func NewResource[T any](ctx context.Context, fetch func(context.Context) (T, error), opts ...ResourceOption[T]) *Resource[T]
 func NewResourceSource[S comparable, T any](ctx context.Context, src Getter[S], fetch func(context.Context, S) (T, error), opts ...ResourceOption[T]) *Resource[T]
-// Options: WithKey(string), WithInitial(T), WithKeepPrevious(), WithThrowError(), WithCodec(rx.Codec)
+// Options: WithKey(string), WithInitial(T), WithKeepPrevious(), WithKeepOnError(), WithThrowError(), WithCodec(rx.Codec)
+// A failed load clears Data (ok == false) unless WithKeepOnError is set; the value of another source key is never kept.
 // Methods: Get(t) T, Ready(t) (T, bool), Peek() (T, bool), State(t) ResourceState,
 //          IsLoading(t) bool, IsReady(t) bool, Err(t) error, Mutate(T), Refetch(), Cancel()
 // Prior in-flight fetches auto-cancel + discard stale reqID results.

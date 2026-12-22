@@ -28,6 +28,7 @@ type resourceConfig[T any] struct {
 	initial      T
 	hasInitial   bool
 	keepPrevious bool
+	keepOnError  bool
 	throwError   bool
 	codec        Codec
 	typedCodec   TypedCodec[T]
@@ -58,9 +59,37 @@ func WithInitial[T any](v T) ResourceOption[T] {
 	})
 }
 
-// WithKeepPrevious preserves the previous ready value while refetching.
+// WithKeepPrevious preserves the previous ready value while refetching. It covers
+// loading only: when the refetch fails, Data reports ok == false and Err holds
+// the error. Add WithKeepOnError to keep the value after a failure too.
+//
+// With NewResourceSource the value shown while loading can belong to the source
+// key before the current one. IsLoading is true for as long as that is so.
 func WithKeepPrevious[T any]() ResourceOption[T] {
 	return resourceOptionFn[T](func(c *resourceConfig[T]) { c.keepPrevious = true })
+}
+
+// WithKeepOnError keeps the last value available after a failed refetch, next to
+// the error: Data returns (value, true), Err returns the error and State is
+// ResourceErrored. It includes WithKeepPrevious, so a retry does not blank the
+// content either. Err is cleared when a retry starts.
+//
+// Code that uses this option must read Err by itself. A switch that tests Data
+// first never reaches its error branch once a value has loaded.
+//
+// The kept value is the last one loaded, hydrated, passed to WithInitial or set
+// with Mutate. It is kept only for the source key it belongs to: when the load
+// for another key of NewResourceSource fails, the Resource drops the old value
+// and reports only the error. NewResource knows no key, so use NewResourceSource
+// when the input of fetch can change.
+//
+// The error still reaches an ErrorBoundary through h.Await and WithThrowError.
+// Read Data and Err directly to show the old content with a message above it.
+func WithKeepOnError[T any]() ResourceOption[T] {
+	return resourceOptionFn[T](func(c *resourceConfig[T]) {
+		c.keepPrevious = true
+		c.keepOnError = true
+	})
 }
 
 // WithThrowError escalates fetch errors to the owning ErrorBoundary when read.
@@ -83,6 +112,7 @@ type Resource[T any] struct {
 	ctx          context.Context
 	owner        *Owner
 	keepPrevious bool
+	keepOnError  bool
 	throwError   bool
 
 	stateSig *Signal[ResourceState]
@@ -95,6 +125,12 @@ type Resource[T any] struct {
 	cancel  context.CancelFunc
 	reqID   atomicUint64
 	refetch func()
+
+	// src is the current source key, guarded by mu. valSrc is the key the held
+	// value belongs to, guarded by pubMu. Both stay nil for a Resource without a
+	// source.
+	src    any
+	valSrc any
 
 	// bootKey and bootEnc let a Resource resolved during SSR publish its payload for client replay.
 	bootKey string
@@ -137,6 +173,7 @@ func newBaseResource[T any](ctx context.Context, opts ...ResourceOption[T]) (*Re
 		ctx:          ctx,
 		owner:        o,
 		keepPrevious: cfg.keepPrevious,
+		keepOnError:  cfg.keepOnError,
 		throwError:   cfg.throwError,
 		stateSig:     New(ResourceUnresolved),
 		valSig:       NewEqual(zero, func(_, _ T) bool { return false }),
@@ -184,7 +221,7 @@ func NewResource[T any](ctx context.Context, fetch func(context.Context) (T, err
 		if fetch == nil {
 			return
 		}
-		r.startFetch(func(fctx context.Context) (T, error) {
+		r.startFetch(nil, func(fctx context.Context) (T, error) {
 			return fetch(fctx)
 		})
 	}
@@ -213,7 +250,7 @@ func NewResourceSource[S comparable, T any](ctx context.Context, src Getter[S], 
 		}
 		cur := lastSrc
 		r.mu.Unlock()
-		r.startFetch(func(fctx context.Context) (T, error) {
+		r.startFetch(cur, func(fctx context.Context) (T, error) {
 			return fetch(fctx, cur)
 		})
 	}
@@ -228,13 +265,18 @@ func NewResourceSource[S comparable, T any](ctx context.Context, src Getter[S], 
 		wasInitial := !hasSrc
 		lastSrc = next
 		hasSrc = true
+		r.src = next
 		r.mu.Unlock()
 		if wasInitial && skipInitial {
+			// The hydrated or initial value stands in for the first key's load.
+			r.pubMu.Lock()
+			r.valSrc = next
+			r.pubMu.Unlock()
 			return
 		}
 		if fetch != nil {
 			cur := next
-			r.startFetch(func(fctx context.Context) (T, error) {
+			r.startFetch(cur, func(fctx context.Context) (T, error) {
 				return fetch(fctx, cur)
 			})
 		}
@@ -243,19 +285,21 @@ func NewResourceSource[S comparable, T any](ctx context.Context, src Getter[S], 
 	return r
 }
 
-func (r *Resource[T]) startFetch(fn func(context.Context) (T, error)) {
+// startFetch runs fn for the source key src, or nil when there is no source.
+func (r *Resource[T]) startFetch(src any, fn func(context.Context) (T, error)) {
 	r.mu.Lock()
 	if r.owner.Disposed() {
 		r.mu.Unlock()
 		return
 	}
+	// Retire the old load before cancelling it. In the other order its
+	// context.Canceled could still be published as a failure.
+	id := r.reqID.Add(1)
 	if r.cancel != nil {
 		r.cancel()
-		r.cancel = nil
 	}
 	fetchCtx, cancel := context.WithCancel(jsutil.WithoutEventDispatch(r.ctx))
 	r.cancel = cancel
-	id := r.reqID.Add(1)
 	r.mu.Unlock()
 
 	stillCurrent := false
@@ -289,8 +333,7 @@ func (r *Resource[T]) startFetch(fn func(context.Context) (T, error)) {
 					reported = true
 					return true
 				}, func() {
-					r.errSig.Set(rerr)
-					r.stateSig.Set(ResourceErrored)
+					r.publishError(src, rerr)
 				})
 				if reported {
 					r.owner.ReportError(rerr)
@@ -308,17 +351,44 @@ func (r *Resource[T]) startFetch(fn func(context.Context) (T, error)) {
 		}, func() {
 			if err != nil {
 				r.forgetBoot()
-				r.errSig.Set(err)
-				r.stateSig.Set(ResourceErrored)
+				r.publishError(src, err)
 				return
 			}
 			r.recordBoot(val)
+			r.valSrc = src
 			r.valSig.Set(val)
 			r.hasSig.Set(true)
 			r.errSig.Set(nil)
 			r.stateSig.Set(ResourceReady)
 		})
 	}()
+}
+
+// publishError settles a failed load for the source key src. The caller holds pubMu.
+func (r *Resource[T]) publishError(src any, err error) {
+	if r.keepOnError && r.hasSig.Peek() && r.valSrc != src {
+		// The value belongs to another key. Drop it, so that neither this error
+		// nor a later retry or Cancel presents it as the current key's value.
+		var zero T
+		r.hasSig.Set(false)
+		r.valSig.Set(zero)
+	}
+	r.errSig.Set(err)
+	r.stateSig.Set(ResourceErrored)
+}
+
+// showsValue reports whether a held value is offered to readers in state st.
+func (r *Resource[T]) showsValue(st ResourceState) bool {
+	switch st {
+	case ResourceReady:
+		return true
+	case ResourceRefreshing:
+		return r.keepPrevious
+	case ResourceErrored:
+		return r.keepOnError
+	default:
+		return false
+	}
 }
 
 // Get returns the current value (or zero value if unresolved) and subscribes t.
@@ -333,10 +403,12 @@ func (r *Resource[T]) Get(t *Track) T {
 }
 
 // Data returns (value, true) when the Resource has a resolved value, and subscribes t.
+// While a refetch runs it does so only with WithKeepPrevious, and after a failed
+// load only with WithKeepOnError.
 func (r *Resource[T]) Data(t *Track) (T, bool) {
 	st := r.stateSig.Get(t)
 	has := r.hasSig.Get(t)
-	if !has || (st != ResourceReady && !(st == ResourceRefreshing && r.keepPrevious)) {
+	if !has || !r.showsValue(st) {
 		var zero T
 		return zero, false
 	}
@@ -381,6 +453,9 @@ func (r *Resource[T]) Mutate(v T) {
 		r.abortFetch()
 		return true
 	}, func() {
+		r.mu.Lock()
+		r.valSrc = r.src
+		r.mu.Unlock()
 		r.valSig.Set(v)
 		r.hasSig.Set(true)
 		r.errSig.Set(nil)

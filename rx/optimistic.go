@@ -250,7 +250,8 @@ func (o *OptimisticValue[T, P]) PendingCount(t *Track) int {
 }
 
 // ResourceSnapshot is a unified single-call snapshot of an async Resource's
-// value, readiness, loading status, and error. It is named ResourceSnapshot
+// value, readiness, loading status, and error. Ready follows Resource.Data, so
+// with WithKeepOnError it can be true while Err is set. It is named ResourceSnapshot
 // because ResourceState is already used in rx/async.go for the uint8 lifecycle enum.
 type ResourceSnapshot[T any] struct {
 	Value   T
@@ -275,7 +276,7 @@ func UseResourceTracked[T any](t *Track, res *Resource[T]) ResourceSnapshot[T] {
 	st := res.stateSig.Get(t)
 	has := res.hasSig.Get(t)
 	err := res.errSig.Get(t)
-	ready := has && (st == ResourceReady || (st == ResourceRefreshing && res.keepPrevious))
+	ready := has && res.showsValue(st)
 	var val T
 	if ready {
 		val = res.valSig.Get(t)

@@ -168,38 +168,31 @@ func (t *TaskDef[In, Out]) Run(ctx context.Context, in In) (Out, error) {
 // whenever reactive dependencies read by in(tr) change.
 func (t *TaskDef[In, Out]) Resource(ctx context.Context, in rx.Getter[In], opts ...rx.ResourceOption[Out]) *rx.Resource[Out] {
 	var (
-		mu      sync.Mutex
-		curIn   In
-		hasInit bool
-		res     *rx.Resource[Out]
+		mu    sync.Mutex
+		curIn In
+		ver   uint64
 	)
 
-	if in != nil {
-		rx.WatchSync(ctx, func(tr *rx.Track) {
-			next := in(tr)
-			mu.Lock()
-			curIn = next
-			ready := hasInit && res != nil
-			r := res
-			mu.Unlock()
-			if ready {
-				r.Refetch()
-			}
-		})
+	// In need not be comparable, so each run of in counts as a new source key.
+	// The Resource can then tell a changed input from a Refetch of the same one.
+	inputVersion := func(tr *rx.Track) uint64 {
+		if in == nil {
+			return 0
+		}
+		next := in(tr)
+		mu.Lock()
+		defer mu.Unlock()
+		curIn = next
+		ver++
+		return ver
 	}
 
-	created := rx.NewResource[Out](ctx, func(fctx context.Context) (Out, error) {
+	return rx.NewResourceSource(ctx, inputVersion, func(fctx context.Context, _ uint64) (Out, error) {
 		mu.Lock()
 		arg := curIn
 		mu.Unlock()
 		return t.Run(fctx, arg)
 	}, opts...)
-
-	mu.Lock()
-	res = created
-	hasInit = true
-	mu.Unlock()
-	return created
 }
 
 func (t *TaskDef[In, Out]) runTransferred(ctx context.Context, transferred In) (Out, error) {

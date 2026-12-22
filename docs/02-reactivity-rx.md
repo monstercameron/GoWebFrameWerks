@@ -291,8 +291,55 @@ func loadUser(ctx context.Context, userID *rx.Signal[string], fetch func(context
 }
 ```
 
-Key options: `rx.WithInitial`, `rx.WithKeepPrevious`, `rx.WithKey`, `rx.WithCodec`, `rx.WithTypedCodec`, `rx.WithThrowError`.
+Key options: `rx.WithInitial`, `rx.WithKeepPrevious`, `rx.WithKeepOnError`, `rx.WithKey`, `rx.WithCodec`, `rx.WithTypedCodec`, `rx.WithThrowError`.
 Key methods: `Get(t)`, `Ready(t)`, `IsLoading(t)`, `IsReady(t)`, `Err(t)`, `State(t)`, `Peek()`, `Refetch()`, `Mutate(v)`, `Cancel()`.
+
+#### Keep the old content when a refetch fails
+
+`rx.WithKeepPrevious` keeps the value only while the refetch runs. If the refetch fails, `Data(t)` returns `ok == false` and `Err(t)` holds the error. A page that tests `Data` first and `Err` second therefore still shows the error.
+
+`rx.WithKeepOnError` keeps the value after a failure too, next to `Err(t)`. It includes `rx.WithKeepPrevious`. Use it to show the old content with a message above it:
+
+```go
+package example
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func Notes(ctx context.Context, fetch func(context.Context) (string, error)) h.Node {
+	res := rx.NewResource(ctx, fetch, rx.WithKeepOnError[string]())
+	return h.Div(
+		h.If(func(t *rx.Track) bool { return res.Err(t) != nil }, func(context.Context) h.Node {
+			return h.P(h.Role("alert"), h.Text(func(t *rx.Track) string {
+				if err := res.Err(t); err != nil {
+					return "Could not refresh: " + err.Error()
+				}
+				return ""
+			}))
+		}),
+		h.If(res.IsReady, func(context.Context) h.Node {
+			return h.Div(
+				h.P(h.Text(res.Get)),
+				h.Input(h.Placeholder("Reply")), // keeps its text during the failure and the retry
+			)
+		}),
+		h.Button(h.Type("button"), h.Click(res.Refetch), h.T("Refresh")),
+	)
+}
+```
+
+- **Read `Err` by itself.** With this option `Data` and `Err` can both be set. A `switch` that tests `Data` first would hide the error.
+- **Retry.** `Err` is cleared when a refetch starts, and the value stays. `Cancel()` during a retry leaves the value without an error.
+- **Source keys.** While the load for a new key runs, `Data` still returns the previous key's value and `IsLoading(t)` is true. If that load fails, the old value is dropped and only the error is left. This needs `rx.NewResourceSource`, an `rpc` query or a `parallel` task resource. `rx.NewResource` cannot tell that its input changed.
+- **`Mutate(v)`.** The value it sets is kept like a loaded one, even if the server never accepted it.
+- **Server rendering.** A value replayed at hydration is kept like a loaded one. A resource that failed on the server sends no value to the browser, so the browser fetches again.
+- **`h.Await` and `rx.WithThrowError`.** They still pass the error to the `h.ErrorBoundary`, which replaces the content. Read `Data` and `Err` directly, as above, to keep it.
+
+`rpc.UseQuery` has the same choice as `rpc.WithKeepDataOnError(true)`. `rpc.UseLiveQuery` and `rx.NewAsyncMemo` keep their value after a failed refetch by default.
 
 ### `rx.Action[In, Out]` (Imperative Async Mutations)
 

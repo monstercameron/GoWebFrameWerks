@@ -90,7 +90,8 @@ func WithLiveInitial[Out any](v Out) LiveQueryOption[Out] {
 	})
 }
 
-// WithLiveKeepPrevious preserves the previous value while refetching.
+// WithLiveKeepPrevious preserves the previous value while refetching. Once a live
+// query has data, a failed refetch does not remove it: Data stays true next to Err.
 func WithLiveKeepPrevious[Out any](keep bool) LiveQueryOption[Out] {
 	return typedLiveQueryOpt[Out](func(c *liveQueryConfig[Out]) {
 		c.keepPreviousData = keep
