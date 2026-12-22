@@ -801,7 +801,7 @@ func invokeWithMiddleware(ctx context.Context, call *Call, in any, base HandlerF
 	for i := len(mws) - 1; i >= 0; i-- {
 		h = mws[i](h)
 	}
-	return h(ctx, call, in)
+	return h(withCall(ctx, call), call, in)
 }
 
 type sseStreamSession struct {
