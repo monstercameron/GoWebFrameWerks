@@ -111,7 +111,7 @@ CONNECT. No third-party ingress was tested. The only ingress is the in-repo
 `UpstreamProxy`. `TestDrain` runs the same messaging, cancellation and drain scenarios
 over both Upgrade and Extended CONNECT for the server and proxy.
 
-## Client inventory
+## Client inventory <!-- fw:history -->
 
 Each client below was checked in source at this tree, the `v1.19.0` tag, and
 the Wire `v0.3.0` and Widgets `v0.15.3` tags. Widgets has no tunnel client.
