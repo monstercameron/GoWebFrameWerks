@@ -31,6 +31,7 @@ type App struct {
 	bootIndicator bool
 	clientLoad    ClientLoad
 	globalCSS     []css.GlobalRule
+	cssExt        *cssExternal
 	onError       func(ctx context.Context, err error)
 	onMount       func(ctx context.Context)
 	bindI18n      func(ctx context.Context, bootLocale string) context.Context

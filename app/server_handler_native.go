@@ -255,6 +255,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 
 		if strings.HasPrefix(p, "/_fw/assets/") {
 			applyAssetIsolationHeaders(w.Header(), cfg.coiEnabled, cfg.coepMode)
+			if a.serveExternalCSS(w, r, strings.TrimPrefix(p, "/_fw/assets/")) {
+				return
+			}
 			serveAssetWithFallback(w, r, assetsFS, cfg.rolling.prevAssets, strings.TrimPrefix(p, "/_fw/assets/"))
 			return
 		}

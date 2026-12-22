@@ -126,12 +126,29 @@ Construct a shared full-stack application with `app.New(mux, opts...)`, or boot 
 | `app.WithOnMount(fn)` | Run a callback synchronously right after initial DOM mount or hydration completes (for example, `app.WithOnMount(devtools.Install)`). |
 | `app.WithDocument(fn)` | Customize the outer `<html>` shell (`app.DefaultDocument` is used by default). |
 | `app.WithGlobalCSS(rules...)` | Attach `css.Reset`, `css.RootVars`, `css.Theme`, `css.Keyframes`, `css.FontFace`. |
+| `app.WithExternalCSS()` | Move the global and token CSS into a content-hashed, immutable, gzip-precompressed stylesheet at `/_fw/assets/app.<hash>.css`, linked before the inline `<style>`. Off by default. |
 | `app.WithRPC(reg)` | Bind a shared `*rpc.Registry` for SSR in-process dispatch and `/_fw/rpc/*` HTTP routing. |
 | `app.WithParallel(pool)` | Attach a `*parallel.Pool` for same-binary Web Workers / native worker pool. |
 | `app.WithI18n(cfg)` | Enable request-scoped locale negotiation and RTL direction (`i18n.Config`). |
 | `app.WithFlags(provider)` | Inject a `flags.Provider` for feature-flag evaluation. |
 | `app.WithBuildHash(hash)` | Pin the build fingerprint checked during hydration (`FW-HYDRATE-VERSION-SKEW`). |
 | `app.WithOnError(fn)` | Central server/client error observation hook. |
+| `app.WithExternalCSSAbove(minBytes)` | As `WithExternalCSS`, but only when the global CSS is at least `minBytes` raw bytes; smaller CSS stays inline. |
+
+### External global stylesheet (`app.WithExternalCSS`)
+
+By default every page inlines its global and token rules in one `<style>`, so a page with a large theme pays for those bytes on every load and no CDN can cache them. `app.WithExternalCSS` serves them from one hashed sheet instead:
+
+```go
+mux := router.New()
+a := app.New(mux,
+	app.WithGlobalCSS(css.RootVars(css.VarDecl{Name: "--accent", Value: "#111"})),
+	app.WithExternalCSS(), // or app.WithExternalCSSAbove(8 << 10) to keep small sheets inline
+)
+_ = a
+```
+
+The sheet is named by its bytes, so a changed rule gets a new URL. It is served with `Cache-Control: public, max-age=31536000, immutable`, gzip when the client accepts it, and a `<link rel="stylesheet">` that comes before the inline `<style>`, so the browser loads it before first paint. Component CSS stays inline. The external sheet works with the strict CSP (`style-src 'self'`), hydration, client-side navigation and streaming. The sheet is held in memory by the build that renders the page. A page rendered by an older build links a sheet name the new build no longer serves, so during an overlapping (rolling) deploy those pages lose their global styles until they reload. Leave the option off for apps that run overlapping builds, or deploy them with the page and sheet served by the same build.
 
 ### Three SSR Modes (`app.WithSSRMode`)
 

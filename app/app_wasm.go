@@ -192,6 +192,11 @@ func (cm *cssManager) init(globals []css.GlobalRule) {
 	cm.sheet = styleEl.Get("sheet")
 
 	if !cm.seeded {
+		// Why: with WithExternalCSS the server's linked sheet already holds the
+		// global rules. Re-adding them here would send every rule twice.
+		if !jsNil(cm.js.query("link[data-fw-css-ext]")) {
+			globals = nil
+		}
 		needPrelude := true
 		if !jsNil(cm.sheet) {
 			rules := cm.sheet.Get("cssRules")

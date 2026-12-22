@@ -38,9 +38,6 @@ func globalScoped(layer Layer, query, selector string, rules []Rule) GlobalRule 
 	var acc ruleAccumulator
 	acc.collect(nil, "", false, rules)
 	var b strings.Builder
-	b.WriteString("@layer ")
-	b.WriteString(layerName)
-	b.WriteByte('{')
 	if query != "" {
 		b.WriteString("@media ")
 		b.WriteString(query)
@@ -77,12 +74,10 @@ func globalScoped(layer Layer, query, selector string, rules []Rule) GlobalRule 
 	if query != "" {
 		b.WriteByte('}')
 	}
-	b.WriteByte('}')
 	if devhook.Enabled {
 		recordGlobal(layerName, query, selector, &acc, sheetParts(nil, rules))
 	}
-	rendered := EscapeCSS(b.String())
-	return globalRuleFunc(func() string { return rendered })
+	return globalLayerRule{layer: layerName, body: b.String()}
 }
 
 // validateGlobalSelector checks a selector list with byte-level ASCII rules

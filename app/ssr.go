@@ -1475,7 +1475,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	}
 	status = httpStatusForRenderErr(status, renderErr)
 
-	sink := css.NewSink(a.documentGlobalCSS()...)
+	sink := css.NewSink(a.inlineGlobalCSS()...)
 	hc := head.NewCollector()
 	portalSlots := make(map[string]*strings.Builder)
 	r1 := newSSRRenderer(a, sink, hc, portalSlots, false)
@@ -1714,6 +1714,10 @@ func (a *App) buildDocumentSlots(
 		styleAttrs = append(styleAttrs, h.Nonce(nonce))
 	}
 	styleAttrs = append(styleAttrs, h.RawHTML(sanitize.TrustedHTML(cssText)))
+	var styles h.Node = h.Style(styleAttrs...)
+	if link := a.externalStylesheetNode(); link != nil {
+		styles = h.Fragment(link, styles)
+	}
 
 	bootItems := []h.Item{
 		h.Script(
@@ -1750,7 +1754,7 @@ func (a *App) buildDocumentSlots(
 		Lang:        locale,
 		Dir:         dir,
 		Head:        h.Fragment(headItems...),
-		Styles:      h.Style(styleAttrs...),
+		Styles:      styles,
 		Preloads:    preloadNode,
 		Body:        documentBody(h.Fragment(documentMountNode(shellHTML), a.bootIndicatorNode()), a.portalSlotNodes()),
 		BootScripts: h.Fragment(bootItems...),
