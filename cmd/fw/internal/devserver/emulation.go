@@ -104,6 +104,7 @@ func (h *AgentHub) emulationTarget(sessionID, tool string) (*ManagedBrowser, err
 // Emulate implements mcpserver.AgentEmulateHub. The overrides live in the
 // browser process, so closing the session discards them.
 func (h *AgentHub) Emulate(ctx context.Context, sessionID string, req mcpserver.EmulateRequest) (mcpserver.EmulateResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.emulationTarget(sessionID, "fw_emulate")
 	if err != nil {
 		return mcpserver.EmulateResult{}, err

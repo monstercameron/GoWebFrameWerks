@@ -146,6 +146,7 @@ func (h *AgentHub) consoleCrash(sid string) (*mcpserver.CrashReport, error) {
 // ComponentScreenshot implements mcpserver.ComponentScreenshotHub for managed
 // browsers: a PNG of the component's box.
 func (h *AgentHub) ComponentScreenshot(ctx context.Context, sessionID string, box mcpserver.ComponentBox) (string, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		var coded *browserError

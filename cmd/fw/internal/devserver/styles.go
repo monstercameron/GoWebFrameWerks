@@ -110,6 +110,7 @@ func callInto(ctx context.Context, s *cdp.Session, objectID, declaration string,
 
 // Styles implements mcpserver.AgentStylesHub. It needs a managed browser.
 func (h *AgentHub) Styles(ctx context.Context, sessionID string, req mcpserver.StylesRequest) (mcpserver.StylesReport, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	var none mcpserver.StylesReport
 	mb, err := h.managedFor(sessionID)
 	if err != nil {

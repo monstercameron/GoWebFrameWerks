@@ -173,6 +173,7 @@ func redactValue(key, value string) string {
 
 // Storage implements mcpserver.AgentStateHub.
 func (h *AgentHub) Storage(ctx context.Context, sessionID string, req mcpserver.StorageRequest) (mcpserver.StorageResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return mcpserver.StorageResult{}, err

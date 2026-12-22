@@ -70,6 +70,9 @@ func (h *AgentHub) awaitPage(ctx context.Context, sid string) bool {
 		if h.pageAnswers(sid) {
 			return true
 		}
+		if !h.mayAwaitPage(sid) {
+			return false
+		}
 		select {
 		case <-ctx.Done():
 			return false
@@ -163,4 +166,138 @@ func pageLostAfterSend(method, sid string) error {
 		Hint:      "Check the page state (fw_signal_list, fw_snapshot) before repeating the action.",
 		Retryable: false,
 	}
+}
+
+// sessionGraceWindow is how long a call for a session whose socket just closed
+// waits for the page to reconnect under the same ID (#180). A reload or a dropped
+// connection is back within moments; the window covers a slow reconnect too.
+const sessionGraceWindow = pageGapTimeout
+
+// droppedRetention is how long the hub keeps the ID of a dropped session after
+// its window, so a call that comes later fails as page-lost, not unknown. The
+// record is bounded in age and count, so the hub's memory stays bounded.
+const droppedRetention = 5 * time.Minute
+
+// droppedCap bounds how many dropped session IDs the hub keeps.
+const droppedCap = 64
+
+// clock is the hub's time: h.now, which tests replace with a fake clock.
+func (h *AgentHub) clock() time.Time {
+	if h.now == nil {
+		return time.Now()
+	}
+	return h.now()
+}
+
+// rememberDroppedLocked records that session st, with ID sid, lost its socket
+// now. A session the dev server closed on purpose is not remembered, so a call
+// for it fails at once with unknown session. The caller holds h.mu.
+func (h *AgentHub) rememberDroppedLocked(sid string, st *sessionState) {
+	if st.closing {
+		return
+	}
+	now := h.clock()
+	if h.dropped == nil {
+		h.dropped = make(map[string]time.Time)
+	}
+	for id, at := range h.dropped {
+		if now.Sub(at) >= droppedRetention {
+			delete(h.dropped, id)
+		}
+	}
+	h.dropped[sid] = now
+	for len(h.dropped) > droppedCap {
+		oldest, oldestAt := "", time.Time{}
+		for id, at := range h.dropped {
+			if oldest == "" || at.Before(oldestAt) {
+				oldest, oldestAt = id, at
+			}
+		}
+		delete(h.dropped, oldest)
+	}
+}
+
+// markClosing records that the managed browser of sid is closed on purpose: its
+// socket closing is not a drop, and a call for it does not wait (#180).
+func (h *AgentHub) markClosing(sid string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if st, ok := h.sessions[sid]; ok {
+		st.closing = true
+	}
+	delete(h.dropped, sid)
+}
+
+// sessionInGap reports whether sid is gone but still inside its grace window, so
+// a call for it should wait for the page to reconnect.
+func (h *AgentHub) sessionInGap(sid string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if _, live := h.sessions[sid]; live {
+		return false
+	}
+	at, gone := h.dropped[sid]
+	return gone && h.clock().Before(at.Add(sessionGraceWindow))
+}
+
+// awaitSessionGap makes a call for session sid wait while the session is in its
+// grace window, until the page reconnects under sid, the window ends, or ctx ends.
+// An ID the hub never saw, or one closed on purpose, returns at once, so the
+// call then fails with unknown session.
+func (h *AgentHub) awaitSessionGap(ctx context.Context, sid string) {
+	if sid == "" || !h.sessionInGap(sid) {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	h.gapWaiters.Add(1)
+	defer h.gapWaiters.Add(-1)
+	tick := time.NewTicker(pageGapPoll)
+	defer tick.Stop()
+	for h.sessionInGap(sid) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// pageGoneError is the error for a call whose session's window has ended: the
+// page is gone, and the call says so instead of reporting an unknown session.
+func pageGoneError(sid string) error {
+	return fmt.Errorf("session %q has no active WebSocket connection: its page closed and did not reconnect within %s", sid, sessionGraceWindow)
+}
+
+// mayAwaitPage reports whether a call that lost its page may still wait for it:
+// the session is live, or it is in its grace window, or it is a managed browser
+// that has not connected yet. Anything else would wait for nothing.
+func (h *AgentHub) mayAwaitPage(sid string) bool {
+	h.mu.RLock()
+	_, live := h.sessions[sid]
+	at, gone := h.dropped[sid]
+	h.mu.RUnlock()
+	if live {
+		return true
+	}
+	if gone {
+		return h.clock().Before(at.Add(sessionGraceWindow))
+	}
+	if h.browsers == nil {
+		return false
+	}
+	_, managed := h.browsers.BySession(sid)
+	return managed
+}
+
+// liveSessionGap is liveSession for a call that may have lost its page. The page
+// can drop between awaitSessionGap, which saw it live, and this lookup, so a page
+// that is gone inside its grace window is waited for once, then looked up again.
+func (h *AgentHub) liveSessionGap(ctx context.Context, sessionID string) (string, bool, error) {
+	sid, live, err := h.liveSession(sessionID)
+	if err != nil && isPageGap(err) && h.awaitPage(ctx, sessionID) {
+		return h.liveSession(sessionID)
+	}
+	return sid, live, err
 }

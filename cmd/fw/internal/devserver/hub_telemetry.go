@@ -94,6 +94,7 @@ func (h *AgentHub) telemetryTarget(sessionID string) (*ManagedBrowser, string, e
 
 // Console implements mcpserver.AgentTelemetryHub.
 func (h *AgentHub) Console(ctx context.Context, sessionID string, q telemetry.ConsoleQuery) (telemetry.ConsoleResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, sid, err := h.telemetryTarget(sessionID)
 	if err != nil {
 		return telemetry.ConsoleResult{}, err
@@ -122,6 +123,7 @@ func (h *AgentHub) Console(ctx context.Context, sessionID string, q telemetry.Co
 
 // Network implements mcpserver.AgentTelemetryHub.
 func (h *AgentHub) Network(ctx context.Context, sessionID string, q telemetry.NetworkQuery) (telemetry.NetworkResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, sid, err := h.telemetryTarget(sessionID)
 	if err != nil {
 		return telemetry.NetworkResult{}, err
@@ -169,6 +171,7 @@ func waitForBodies(ctx context.Context, s *telemetry.Store) {
 // answer from its own rings (network idle, console match) are decided in Go as
 // the rings change; the rest run in the page, which watches for DOM changes.
 func (h *AgentHub) WaitFor(ctx context.Context, sessionID string, req telemetry.WaitRequest) (telemetry.WaitResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, sid, err := h.telemetryTarget(sessionID)
 	if err != nil {
 		return telemetry.WaitResult{}, err
@@ -309,6 +312,7 @@ func waitOnStore(ctx context.Context, s *telemetry.Store, req telemetry.WaitRequ
 // server owns can be captured, because the pixels come from the DevTools
 // protocol; page JavaScript cannot take them.
 func (h *AgentHub) Screenshot(ctx context.Context, sessionID string, req telemetry.ScreenshotRequest) (telemetry.ScreenshotResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return telemetry.ScreenshotResult{}, err

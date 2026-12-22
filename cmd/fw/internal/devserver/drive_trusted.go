@@ -42,6 +42,7 @@ func protocolAction(typ string) bool {
 // through the DevTools protocol so the page sees trusted events; a tab a
 // person opened keeps the in-page driver and the result says trusted:false.
 func (h *AgentHub) Drive(ctx context.Context, sessionID string, actions []mcpserver.DriveAction) (mcpserver.DriveResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	h.awaitManagedPage(ctx, sessionID)
 	sid, mb, err := h.sessionBrowser(sessionID)
 	if err != nil {

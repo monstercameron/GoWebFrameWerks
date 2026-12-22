@@ -14,6 +14,7 @@ var _ mcpserver.AgentStateHub = (*AgentHub)(nil)
 
 // Targets implements mcpserver.AgentStateHub.
 func (h *AgentHub) Targets(ctx context.Context, sessionID string) (mcpserver.TargetsResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return mcpserver.TargetsResult{}, err
@@ -130,6 +131,7 @@ func pageOrigin(ctx context.Context, mb *ManagedBrowser) (string, error) {
 
 // Permissions implements mcpserver.AgentStateHub.
 func (h *AgentHub) Permissions(ctx context.Context, sessionID string, req mcpserver.PermissionsRequest) (mcpserver.PermissionsResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return mcpserver.PermissionsResult{}, err
@@ -309,6 +311,7 @@ func addAuthenticator(ctx context.Context, mb *ManagedBrowser, req mcpserver.Web
 
 // WebAuthn implements mcpserver.AgentStateHub.
 func (h *AgentHub) WebAuthn(ctx context.Context, sessionID string, req mcpserver.WebAuthnRequest) (mcpserver.WebAuthnResult, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return mcpserver.WebAuthnResult{}, err

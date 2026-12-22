@@ -22,6 +22,7 @@ import (
 // pause it reads the stack, removes the breakpoints and resumes the page, so the
 // page is never left paused. Without a pause in time the breakpoints are removed.
 func (h *AgentHub) WasmDebug(ctx context.Context, sessionID string, req mcpserver.WasmDebugRequest) (mcpserver.WasmDebugReport, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	var rep mcpserver.WasmDebugReport
 	mb, err := h.managedFor(sessionID)
 	if err != nil {

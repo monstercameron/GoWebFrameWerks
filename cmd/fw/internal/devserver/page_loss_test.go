@@ -98,11 +98,13 @@ func TestPageLossResendsAWriteQueuedBeforeDelivery(t *testing.T) {
 		t.Fatal("the signalSet frame was never queued")
 	}
 
-	// The page is gone: this is the teardown a closed socket runs.
+	// The page is gone: this is the teardown a closed socket runs, which also
+	// holds the ID in its grace window (HandleAgentWS).
 	hub.mu.Lock()
 	failPendingLocked(old)
 	old.conn = nil
 	delete(hub.sessions, "q")
+	hub.rememberDroppedLocked("q", old)
 	hub.mu.Unlock()
 
 	newSide, newFake := net.Pipe()

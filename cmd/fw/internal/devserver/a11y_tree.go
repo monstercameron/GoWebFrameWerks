@@ -349,6 +349,7 @@ type componentA11y struct {
 // ComponentAccessibility implements mcpserver.ComponentA11yHub for managed
 // browsers: Chrome's subtree under each element the component renders.
 func (h *AgentHub) ComponentAccessibility(ctx context.Context, sessionID string, ownerID uint64) (any, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	_, mb, err := h.sessionBrowser(sessionID)
 	if err != nil {
 		return nil, err

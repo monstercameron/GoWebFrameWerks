@@ -28,6 +28,7 @@ const replayDOMExpr = `(function () {
 // opened is FW-BROWSER-NOT-MANAGED, because its DOM cannot be read without the
 // in-page driver.
 func (h *AgentHub) DOMHTML(ctx context.Context, sessionID string) (string, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return "", err

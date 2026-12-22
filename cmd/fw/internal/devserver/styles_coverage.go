@@ -230,6 +230,7 @@ func appliedRules(ctx context.Context, s *cdp.Session, usage []cdp.RuleUsage) ma
 
 // CSSCoverage implements mcpserver.AgentStylesHub. It needs a managed browser.
 func (h *AgentHub) CSSCoverage(ctx context.Context, sessionID string, req mcpserver.CSSCoverageRequest) (mcpserver.CSSCoverageReport, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	var none mcpserver.CSSCoverageReport
 	mb, err := h.managedFor(sessionID)
 	if err != nil {

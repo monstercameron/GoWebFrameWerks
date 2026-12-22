@@ -96,6 +96,7 @@ type nodeFault struct {
 
 // A11yAudit implements mcpserver.AgentA11yHub. It needs a managed browser.
 func (h *AgentHub) A11yAudit(ctx context.Context, sessionID string, req mcpserver.A11yAuditRequest) (mcpserver.A11yAudit, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	sid, mb, err := h.sessionBrowser(sessionID)
 	if err != nil {
 		return mcpserver.A11yAudit{}, err

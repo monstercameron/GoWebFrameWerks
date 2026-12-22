@@ -475,6 +475,14 @@ func (m *BrowserManager) Close(ctx context.Context, id string) error {
 	if mb == nil {
 		return newBrowserError(codeBrowserUnknown, "no managed browser has session "+strconv.Quote(id)+"; list them with fw_browser_list", nil)
 	}
+	// A browser closed on purpose is not a dropped page: its ID is not held for a
+	// reconnect (#180).
+	if m.hub != nil {
+		m.hub.markClosing(mb.sessionID)
+		for _, tab := range tabs {
+			m.hub.markClosing(tab.sessionID)
+		}
+	}
 	defer m.stopping.Done()
 	var err error
 	if mb.parent != nil {

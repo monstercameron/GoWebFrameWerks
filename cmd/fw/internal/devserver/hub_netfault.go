@@ -13,6 +13,7 @@ var _ mcpserver.AgentFaultHub = (*AgentHub)(nil)
 // NetFault implements mcpserver.AgentFaultHub. Only browsers the dev server
 // owns can be faulted, because the faults are applied over the DevTools protocol.
 func (h *AgentHub) NetFault(ctx context.Context, sessionID string, req netfault.Request) (netfault.State, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return netfault.State{}, err
@@ -33,6 +34,7 @@ func (h *AgentHub) NetFault(ctx context.Context, sessionID string, req netfault.
 
 // SetOffline implements mcpserver.AgentFaultHub.
 func (h *AgentHub) SetOffline(ctx context.Context, sessionID string, offline bool) (netfault.State, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return netfault.State{}, err

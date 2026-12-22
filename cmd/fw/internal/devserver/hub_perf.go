@@ -44,6 +44,7 @@ func startMetrics(ctx context.Context, page *cdp.Session) error {
 
 // Trace implements mcpserver.AgentPerfHub.
 func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.TraceRequest) (rep mcpserver.TraceReport, err error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return rep, err
@@ -137,6 +138,7 @@ func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.Tr
 
 // CPUProfile implements mcpserver.AgentPerfHub.
 func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserver.CPUProfileRequest) (rep mcpserver.CPUProfileReport, err error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return rep, err
@@ -198,6 +200,7 @@ func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserv
 
 // Metrics implements mcpserver.AgentPerfHub.
 func (h *AgentHub) Metrics(ctx context.Context, sessionID string) (perf.Metrics, error) {
+	h.awaitSessionGap(ctx, sessionID)
 	mb, err := h.managedFor(sessionID)
 	if err != nil {
 		return perf.Metrics{}, err
