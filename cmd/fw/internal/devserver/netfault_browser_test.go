@@ -641,7 +641,13 @@ func TestNetFaultManagedBrowser(t *testing.T) {
 		}
 		f.mark(t)
 		f.click(t, "grpc")
-		f.wait(t, "grpc ok")
+		// A call that starts before the client has seen the close fails with it: calls
+		// are not repeated. The next call must use a new connection.
+		if line := f.wait(t, "grpc "); !strings.Contains(line, "grpc ok") {
+			f.mark(t)
+			f.click(t, "grpc")
+			f.wait(t, "grpc ok")
+		}
 	})
 
 	t.Run("no fault outlives its session", func(t *testing.T) {
