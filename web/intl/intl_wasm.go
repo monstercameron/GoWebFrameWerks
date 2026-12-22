@@ -108,18 +108,19 @@ func formatDateTimeJS(locale string, t time.Time, opts DateTimeOptions) (string,
 	df, hit := dateFormats[key]
 	if !hit {
 		jsOpts := js.Global().Get("Object").New()
-		if opts.DateStyle != "" {
-			jsOpts.Set("dateStyle", opts.DateStyle)
+		// Component fields replace the style options: the browser throws when
+		// they are combined, so the same layout is built from the components.
+		if c := opts.components(); c.any() {
+			setIfSet(jsOpts, "year", string(c.year))
+			setIfSet(jsOpts, "month", string(c.month))
+			setIfSet(jsOpts, "day", string(c.day))
+			setIfSet(jsOpts, "weekday", string(c.weekday))
+		} else {
+			setIfSet(jsOpts, "dateStyle", opts.DateStyle)
+			setIfSet(jsOpts, "timeStyle", opts.TimeStyle)
+			setIfSet(jsOpts, "hourCycle", opts.HourCycle)
 		}
-		if opts.TimeStyle != "" {
-			jsOpts.Set("timeStyle", opts.TimeStyle)
-		}
-		if opts.TimeZone != "" {
-			jsOpts.Set("timeZone", opts.TimeZone)
-		}
-		if opts.HourCycle != "" {
-			jsOpts.Set("hourCycle", opts.HourCycle)
-		}
+		setIfSet(jsOpts, "timeZone", opts.TimeZone)
 		df = intlObj.Get("DateTimeFormat").New(localeArg(locale), jsOpts)
 		if len(dateFormats) >= maxCachedFormatters {
 			clear(dateFormats)
@@ -229,6 +230,13 @@ func OrdinalRule(locale string, n float64) PluralCategory {
 		return cat
 	}
 	return ordinalRuleFallback(locale, n)
+}
+
+// setIfSet copies a non-empty string option onto a JavaScript options object.
+func setIfSet(obj js.Value, key, value string) {
+	if value != "" {
+		obj.Set(key, value)
+	}
 }
 
 func localeArg(locale string) any {

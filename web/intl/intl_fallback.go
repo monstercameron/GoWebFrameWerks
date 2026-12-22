@@ -83,6 +83,9 @@ func formatDateTimeFallback(locale string, t time.Time, opts DateTimeOptions) st
 			t = t.In(loc)
 		}
 	}
+	if c := opts.components(); c.any() {
+		return formatComponentsFallback(locale, t, c)
+	}
 
 	lang := primaryLanguage(locale)
 	dateStr := formatLocalizedDate(lang, regionSubtag(locale), t, opts.DateStyle)
