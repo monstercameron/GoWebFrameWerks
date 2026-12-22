@@ -201,6 +201,10 @@ func newLocalizedApp() *app.App {
 
 Audit missing translations across locales at test or CI time using `bundle.MissingKeys(locale)` or the MCP tool `fw_i18n_audit`. See [examples/04-i18n-rtl-dashboard/ui.go](../examples/04-i18n-rtl-dashboard/ui.go).
 
+**Several plural sources.** A catalog has one `Plurals` map, so a library's plural forms and the application's are combined with `i18n.MergePlurals(kit.Plurals(l), appPlurals)`. When a key appears in more than one source, the later source wins and its whole `PluralForms` replaces the earlier one; categories are not merged across sources. Nil sources are skipped, and the result never shares storage with the inputs.
+
+**Plurals as flat messages.** When no plural table holds a key, `i18n.Plural` looks for the CLDR-suffixed message keys `key.<category>` and then `key.other`, so `"commits.one"` and `"commits.other"` work without a `PluralForms` entry. Plural tables are checked first. Within a locale the category is tried before `other`, and the fallback chain moves to a parent locale or the default locale only after the current locale has no match.
+
 ### Context-Scoped Feature Flags (`flags`)
 
 Wire a `flags.Provider` (such as `flags.NewStatic(bools, variants)`) into `app.WithFlags(provider)` and read flags deterministically without global state:

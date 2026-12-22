@@ -499,6 +499,10 @@ func diagnosePluralKey(b *Bundle, locale, key string) {
 
 // Plural resolves a CLDR pluralized message key for count using the current
 // untracked locale on ctx, auto-injecting {count} if not explicitly provided.
+// The key is looked up in the bundle's plural tables first. When none holds it,
+// the CLDR-suffixed message keys key.<category> and key.other are used, so a
+// catalog can keep plurals as flat messages such as "commits.one" and
+// "commits.other".
 func Plural(ctx context.Context, key string, count float64, args ...Arg) string {
 	return resolvePlural(ctx, Locale(ctx)(rx.Untracked()), key, count, args)
 }
@@ -526,6 +530,9 @@ func resolvePlural(ctx context.Context, locale, key string, count float64, args 
 			if form, hasForm := pf.selectForm(cat); hasForm {
 				tmpl = form
 			}
+		} else if msg, matchedLoc, found := b.lookupSuffixed(locale, key, count); found {
+			ruleLocale = matchedLoc
+			tmpl = msg
 		}
 	}
 	var extra Arg
