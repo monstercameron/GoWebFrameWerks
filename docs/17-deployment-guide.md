@@ -29,6 +29,11 @@ Run these steps in CI before shipping any release:
    fw size --wasm dist/app.<hash>.wasm --json
    ```
    Confirm zero accidental heavy stdlib imports (`reflect`, `fmt`, `regexp`, `net/http`) in client `js/wasm` packages.
+
+   **Build the server with `-tags=production`.** A plain `go build` (as many Dockerfiles run it) keeps the development checks on, so every render logs warnings such as the widgets dev warning for a full-URL `kit.Link`. `app.ListenAndServe` logs `development checks are enabled in this server build` at startup when the tag is missing:
+   ```bash
+   go build -tags=production -trimpath -o bin/server ./cmd/server
+   ```
 4. **Verify reproducible builds (`fw reprobuild`) and retain symbol maps:**
    Store `dist/app.<hash>.sym.json` (or an unstripped `.wasm`) in your CI artifact store for `fw symbolicate` — **never** deploy `.sym.json` files to public static web roots.
 5. **Tune Wasm GC via `go.env` (zero `.wasm` bytes):**

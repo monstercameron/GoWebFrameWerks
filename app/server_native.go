@@ -331,6 +331,10 @@ func ListenAndServeContext(ctx context.Context, addr string, handler http.Handle
 		ctx = context.Background()
 	}
 	cfg := buildServerConfig(opts)
+	if warnDevChecks {
+		// A plain go build keeps the development checks on for every render.
+		slog.Default().Warn("development checks are enabled in this server build; build the server with -tags=production", "addr", addr)
+	}
 	srv := NewServer(addr, handler, opts...)
 
 	var debugSrv *http.Server
