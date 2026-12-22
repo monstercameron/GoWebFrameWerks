@@ -21,9 +21,13 @@ releases it reads.
 
 go1.28rc1 changed the Wasm PC encoding. The linker now sets the function value
 to `1<<63 + PC_F<<16` and adds a call_indirect table handle. The functab entries
-start at 0 instead of `0x1000`, so the mapping does not apply. Callers should
-fall back to the unmapped Wasm output, with the error text as the reason, until
-the encoding is read.
+start at 0 instead of `0x1000`, so the mapping does not apply. The callers
+differ in what they do:
+
+- `fw_cpu_profile` keeps the Wasm names and adds the reason to `warnings`.
+- `fw_wasm_debug` refuses with the reason as its error. It has no unmapped
+  output to fall back to, since without the line table it cannot place a
+  breakpoint.
 
 ## Method
 
