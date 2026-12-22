@@ -740,7 +740,7 @@ func PrecompressFile(ctx context.Context, path string, algos []string) (Compress
 			stats.GzipBytes = int64(buf.Len())
 		case "br":
 			var buf bytes.Buffer
-			bw := brotli.NewWriterLevel(&buf, brotli.BestCompression)
+			bw := brotli.NewWriterLevel(&buf, brotliLevel)
 			if _, err := bw.Write(raw); err != nil {
 				_ = bw.Close()
 				return stats, warns, err

@@ -508,7 +508,7 @@ func (e *ssrExport) precompress() error {
 			return err
 		}
 		var br bytes.Buffer
-		bw := brotli.NewWriterLevel(&br, brotli.BestCompression)
+		bw := brotli.NewWriterLevel(&br, brotliLevel)
 		if _, err := bw.Write(data); err != nil {
 			return err
 		}

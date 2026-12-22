@@ -7,6 +7,9 @@ import (
 	"github.com/andybalholm/brotli"
 )
 
+// brotliLevel is the compression level of every .br file. Only tests change it.
+var brotliLevel = brotli.BestCompression
+
 // wasmOptResult is the Wasm the build ships, with the symbol map that matches
 // it, and the notes and warnings the build reports.
 type wasmOptResult struct {
@@ -24,7 +27,7 @@ type wasmOptResult struct {
 // precompresses with, so the comparison matches what a browser downloads.
 func brotliSize(data []byte) (int, error) {
 	var buf bytes.Buffer
-	bw := brotli.NewWriterLevel(&buf, brotli.BestCompression)
+	bw := brotli.NewWriterLevel(&buf, brotliLevel)
 	if _, err := bw.Write(data); err != nil {
 		return 0, err
 	}

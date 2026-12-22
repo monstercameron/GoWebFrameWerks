@@ -87,27 +87,42 @@ func TestThrottledTraceKeepsFwEmulateInARealBrowser(t *testing.T) {
 		t.Skipf("this browser ignores CPU throttling (%.0f ms at 4x against %.0f ms at full speed)", probe, full)
 	}
 
-	dataOf(t, ss.tool(t, "fw_emulate", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 4}))
-	dataOf(t, ss.tool(t, "fw_trace", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 12,
-		"actions": []any{map[string]any{"type": "click", "selector": "#cpu-probe"}}}))
-	after := loop()
-	var during float64
-	eval(`window.__duringMs || 0`, &during)
-	// The yardstick is measured right after the loop that checks the trace's
-	// effect, so both see the same load. Setting 4 here changes nothing unless
-	// the restore failed, and then the loop above has already measured that state.
-	setRate(4)
-	yardstick := loop()
-	t.Logf("busy loop: %.0f ms at full speed, %.0f ms during the 12x trace, %.0f ms after it", full, during, after)
-	t.Logf("a direct 4x rate took %.0f ms (%.0f ms before the trace)", yardstick, probe)
-	// 12x is three times as slow as 4x, or more on a loaded machine.
-	if during < 1.75*yardstick {
-		t.Errorf("got %.0f ms during the trace, want well over the %.0f ms of a 4x rate: the 12x rate was not applied", during, yardstick)
-	}
-	// About full speed would mean the trace lifted the emulation; 2 times the
-	// yardstick or more, that it left its own 12x rate behind.
-	if after < 0.5*yardstick || after > 2*yardstick {
-		t.Errorf("got %.0f ms after the trace, want about the %.0f ms a direct 4x rate took (full speed %.0f ms)", after, yardstick, full)
+	// Other work on the machine can slow any one of the three loops, so a wrong
+	// result is measured again. A rate that is not applied, or not restored, is
+	// wrong every time.
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		dataOf(t, ss.tool(t, "fw_emulate", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 4}))
+		dataOf(t, ss.tool(t, "fw_trace", map[string]any{"leaseId": leaseID, "sessionId": sid, "cpuThrottle": 12,
+			"actions": []any{map[string]any{"type": "click", "selector": "#cpu-probe"}}}))
+		after := loop()
+		var during float64
+		eval(`window.__duringMs || 0`, &during)
+		// The yardstick is measured right after the loop that checks the trace's
+		// effect, so both see the same load. Setting 4 here changes nothing unless
+		// the restore failed, and then the loop above has already measured that state.
+		setRate(4)
+		yardstick := loop()
+		t.Logf("attempt %d: busy loop: %.0f ms at full speed, %.0f ms during the 12x trace, %.0f ms after it", attempt, full, during, after)
+		t.Logf("a direct 4x rate took %.0f ms (%.0f ms before the trace)", yardstick, probe)
+		// 12x is three times as slow as 4x, or more on a loaded machine.
+		applied := during >= 1.75*yardstick
+		// About full speed would mean the trace lifted the emulation; 2 times the
+		// yardstick or more, that it left its own 12x rate behind.
+		restored := after >= 0.5*yardstick && after <= 2*yardstick
+		if applied && restored {
+			break
+		}
+		if attempt < attempts {
+			continue
+		}
+		if !applied {
+			t.Errorf("got %.0f ms during the trace, want well over the %.0f ms of a 4x rate: the 12x rate was not applied", during, yardstick)
+		}
+		if !restored {
+			t.Errorf("got %.0f ms after the trace, want about the %.0f ms a direct 4x rate took (full speed %.0f ms)", after, yardstick, full)
+		}
+		break
 	}
 	state := dataOf(t, ss.tool(t, "fw_emulate", map[string]any{"leaseId": leaseID, "sessionId": sid}))["state"]
 	if got, _ := state.(map[string]any)["cpuThrottle"].(float64); got != 4 {
