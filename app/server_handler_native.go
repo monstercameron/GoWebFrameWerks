@@ -273,6 +273,14 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		if servePublicFile(w, r, cfg.publicFiles, p, cfg.coiEnabled, cfg.coepMode, publicCache) {
 			return
 		}
+		// Browsers ask for /favicon.ico on every page whether or not it is linked.
+		// Without a favicon file (checked above) the answer is 204, not a 404 that
+		// the router logs as a missing route. This shadows an application route at
+		// this exact path; ship the icon as a public file to serve one.
+		if p == "/favicon.ico" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 
 		if exporter.serve(w, r) {
 			return
