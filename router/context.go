@@ -68,6 +68,8 @@ type Context struct {
 	// resolved and rendered, while live still holds the previous one.
 	live      *Context
 	committed atomic.Bool
+	// arrival is the Arrival of the page plus one, or zero when it is not known.
+	arrival atomic.Int32
 	// scopeOwner owns the page rendered with this request scope.
 	scopeOwner *rx.Owner
 	// followers are the committed request scopes of pages that are still alive.

@@ -251,6 +251,7 @@ func (ms *modalState) tryRestore(c *Context, targetPath, targetQuery, targetHash
 	bgPathSig.Set("")
 	bgLoc.RawQuery = targetQuery
 	bgLoc.Hash = targetHash
+	c.setArrival(cfg.arrival())
 	c.setLocation(bgLoc)
 	if hc != nil {
 		var bgPage PageFunc

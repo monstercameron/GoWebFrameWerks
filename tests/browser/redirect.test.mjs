@@ -192,4 +192,27 @@ describe("guard redirect on the first page load in real Chromium", () => {
     expect(await address()).toBe("/new?a=1&b=%20x#section");
     expect(await cdp.evaluate(`history.length`)).toBe(2);
   });
+
+  test("Arrival tells a first load, a link, Back, Forward and a reload apart", async () => {
+    const arrival = () => cdp.evaluate(`document.querySelector('[data-testid="page"]').dataset.arrival`);
+    await open("/new", "new");
+    expect(await arrival()).toBe("first");
+    await click("nav");
+    await shown("other");
+    expect(await arrival()).toBe("link");
+    await cdp.evaluate(`history.back()`);
+    await shown("new");
+    expect(await arrival()).toBe("history");
+    await cdp.evaluate(`history.forward()`);
+    await shown("other");
+    expect(await arrival()).toBe("history");
+    await cdp.evaluate(`window.__FW_MOUNTED__ = false`);
+    await cdp.send("Page.reload");
+    await shown("other");
+    expect(await arrival()).toBe("reload");
+    await click("nav-old");
+    await shown("new");
+    expect(await arrival()).toBe("link");
+    expect(exceptions).toEqual([]);
+  });
 });

@@ -40,7 +40,8 @@ func redirectTo(target string) router.RouteOption {
 
 func page(name string) router.PageFunc {
 	return func(_ context.Context, rc *router.Context) h.Node {
-		return h.Div(h.TestID("page"), h.Data("name", name),
+		arrival := rc.Arrival().String()
+		return h.Div(h.TestID("page"), h.Data("name", name), h.Data("arrival", arrival),
 			h.H2(h.ID("section"), h.T(name)),
 			h.Button(h.TestID("nav"), h.Click(func() { rc.Navigate("/other") }), h.T("other")),
 			h.Button(h.TestID("nav-old"), h.Click(func() { rc.Navigate("/old") }), h.T("old")),

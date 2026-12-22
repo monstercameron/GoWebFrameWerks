@@ -148,6 +148,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 
 	if c.mux == nil {
+		c.setArrival(cfg.arrival())
 		c.setLocation(targetLoc)
 		c.mu.Lock()
 		hc := c.history
@@ -201,7 +202,8 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 
 	c.navigatingSig.Set(true)
 	c.inNavigate.Store(true)
-	res, err := c.mux.Resolve(WithContext(navCtx, c), to)
+	resolveCtx := context.WithValue(WithContext(navCtx, c), arrivalKey{}, cfg.arrival())
+	res, err := c.mux.Resolve(resolveCtx, to)
 	c.inNavigate.Store(false)
 
 	c.mu.Lock()
@@ -333,6 +335,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			pageOwner.Dispose()
 			return
 		}
+		c.setArrival(cfg.arrival())
 		if res.Context != nil && res.Context != c {
 			res.Context.markCommitted()
 			res.Context = c

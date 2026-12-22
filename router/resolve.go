@@ -96,6 +96,9 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 
 		if parentRC != nil {
 			rc = parentRC.newRequestScope(loc)
+			if a, ok := ctx.Value(arrivalKey{}).(Arrival); ok {
+				rc.setArrival(a)
+			}
 		} else {
 			rc.setLocation(loc)
 		}
