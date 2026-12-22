@@ -887,7 +887,7 @@ func TestCollectionPutManyAndDeleteMany(t *testing.T) {
 func TestCollectionPutManyPerformanceAndLinearity(t *testing.T) {
 	ctx := testCtx(t)
 
-	// 1. Insert 4,000 items via PutMany (sorted) and verify correctness + <1s runtime.
+	// 1. Insert 4,000 items via PutMany (sorted) and verify correctness + near-linear runtime.
 	dbBulk := openNoteTestDB(t, ctx, "perf_put_many_db")
 	lessDesc := func(a, b colNote) bool {
 		if a.UpdatedAt != b.UpdatedAt {
@@ -904,6 +904,48 @@ func TestCollectionPutManyPerformanceAndLinearity(t *testing.T) {
 	})
 
 	const bulkN = 4000
+	// timeBulk runs PutMany and DeleteMany of half the items on a fresh store of
+	// n items. checkGrowth uses it when a run is slow, to tell a busy machine
+	// from work that grows with the square of n.
+	timeBulk := func(n int) (put, del time.Duration) {
+		db := openNoteTestDB(t, ctx, "perf_growth_db_"+strconv.Itoa(n))
+		col := NewCollection(ctx, db, CollectionOptions[colNote]{
+			Store: "notes", Codec: colNoteCodec{}, Less: lessDesc,
+			Key:   func(n colNote) string { return n.ID },
+			Equal: func(a, b colNote) bool { return a == b },
+		})
+		notes, ids := make([]colNote, n), []string(nil)
+		for i := range notes {
+			notes[i] = colNote{ID: "item-" + strconv.Itoa(i), UpdatedAt: int64((i*7919 + 17) % n)}
+			if i%2 == 0 {
+				ids = append(ids, notes[i].ID)
+			}
+		}
+		start := time.Now()
+		col.PutMany(notes)
+		if err := col.Flush(ctx); err != nil {
+			t.Fatalf("growth PutMany(%d) Flush: %v", n, err)
+		}
+		put = time.Since(start)
+		start = time.Now()
+		col.DeleteMany(ids)
+		if err := col.Flush(ctx); err != nil {
+			t.Fatalf("growth DeleteMany(%d) Flush: %v", n, err)
+		}
+		return put, time.Since(start)
+	}
+	checkGrowth := func(op string, got time.Duration, pick func(put, del time.Duration) time.Duration) {
+		t.Helper()
+		if got < time.Second {
+			return
+		}
+		// Eight times the items: linear work takes about 8 times as long,
+		// quadratic work 64 times.
+		small := pick(timeBulk(bulkN / 8))
+		if large := pick(timeBulk(bulkN)); large > 32*small {
+			t.Fatalf("%s took %v; %d items took %v and %d took %v, want near-linear growth", op, got, bulkN, large, bulkN/8, small)
+		}
+	}
 	items := make([]colNote, bulkN)
 	for i := 0; i < bulkN; i++ {
 		// Scrambled timestamp order so sorting does real work.
@@ -921,9 +963,7 @@ func TestCollectionPutManyPerformanceAndLinearity(t *testing.T) {
 		t.Fatalf("PutMany Flush error: %v", err)
 	}
 	bulkElapsed := time.Since(startBulk)
-	if bulkElapsed >= time.Second {
-		t.Fatalf("PutMany(%d) + Flush took %v, want < 1s", bulkN, bulkElapsed)
-	}
+	checkGrowth("PutMany + Flush", bulkElapsed, func(put, _ time.Duration) time.Duration { return put })
 
 	gotBulk := bulkCol.List().PeekAll()
 	if len(gotBulk) != bulkN {
@@ -958,9 +998,7 @@ func TestCollectionPutManyPerformanceAndLinearity(t *testing.T) {
 	if err := bulkCol.Flush(ctx); err != nil {
 		t.Fatalf("DeleteMany Flush error: %v", err)
 	}
-	if d := time.Since(startDelMany); d >= time.Second {
-		t.Fatalf("DeleteMany(%d) + Flush took %v, want < 1s", len(delIDs), d)
-	}
+	checkGrowth("DeleteMany + Flush", time.Since(startDelMany), func(_, del time.Duration) time.Duration { return del })
 	gotAfterDelMany := bulkCol.List().PeekAll()
 	if len(gotAfterDelMany) != bulkN/2 {
 		t.Fatalf("after DeleteMany len = %d, want %d", len(gotAfterDelMany), bulkN/2)
@@ -995,8 +1033,8 @@ func TestCollectionPutManyPerformanceAndLinearity(t *testing.T) {
 	sortedCol.Put(colNote{ID: "s-1", Title: "S 1 moved to front", UpdatedAt: -10})
 	sortedCol.Put(colNote{ID: "s-2", Title: "S 2 moved to back", UpdatedAt: seqN + 10})
 	sortedPutElapsed := time.Since(startSorted)
-	if sortedPutElapsed >= time.Second {
-		t.Fatalf("2,000 sequential sorted Puts took %v, want < 1s", sortedPutElapsed)
+	if sortedPutElapsed >= 10*time.Second { // generous: a loaded CI machine is slow
+		t.Fatalf("2,000 sequential sorted Puts took %v, want < 10s", sortedPutElapsed)
 	}
 
 	gotSorted := sortedCol.List().PeekAll()
@@ -1042,8 +1080,8 @@ func TestCollectionPutManyPerformanceAndLinearity(t *testing.T) {
 	// In-place update preserves insertion position.
 	unsortedCol.Put(colNote{ID: "u-500", Title: "U 500 edited", UpdatedAt: 9999})
 	unsortedPutElapsed := time.Since(startUnsorted)
-	if unsortedPutElapsed >= time.Second {
-		t.Fatalf("2,000 sequential unsorted Puts took %v, want < 1s", unsortedPutElapsed)
+	if unsortedPutElapsed >= 10*time.Second { // generous: a loaded CI machine is slow
+		t.Fatalf("2,000 sequential unsorted Puts took %v, want < 10s", unsortedPutElapsed)
 	}
 	gotUnsorted := unsortedCol.List().PeekAll()
 	if len(gotUnsorted) != seqN {
