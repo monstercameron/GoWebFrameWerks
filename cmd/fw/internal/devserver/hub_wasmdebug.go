@@ -126,6 +126,13 @@ func (h *AgentHub) WasmDebug(ctx context.Context, sessionID string, req mcpserve
 		// The breakpoints go before any step or resume, so a second hit cannot
 		// pause the page again.
 		removeBreakpoints()
+		if req.Memory != nil && len(p.CallFrames) > 0 {
+			mem, err := readWasmMemory(ctx, page, p.CallFrames[0], *req.Memory)
+			if err != nil {
+				rep.Warnings = append(rep.Warnings, "memory: "+err.Error())
+			}
+			rep.Memory = mem
+		}
 		if req.Step > 0 {
 			s := &wasmStepper{page: page, module: m, scriptID: scriptID, paused: paused, into: req.StepInto}
 			rep.Steps, rep.StepStopped = s.run(ctx, p, req.File, req.Line, req.Step)

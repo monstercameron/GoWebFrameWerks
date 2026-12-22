@@ -149,7 +149,7 @@ a plain goroutine already prints Go's trace.
 
 ## fw_wasm_debug (part 3)
 
-`fw_wasm_debug {file, line, actions?, timeoutMs?, step?, stepInto?}` sets breakpoints at the
+`fw_wasm_debug {file, line, actions?, timeoutMs?, step?, stepInto?, memory?}` sets breakpoints at the
 line, runs the optional actions, waits up to `timeoutMs` (default 5000, at most
 30000) for a pause, reads the stack, removes the breakpoints and resumes the
 page. The page is therefore never left paused, and the call returns whether or
@@ -169,7 +169,7 @@ reload hint when they differ.
 | `stack` as Go frames with `file:line` | built | the paused stack in the contract test: `app/ui.burnCPU` at `ui/app.go:109`, then the click handler `app/ui.HomePage.func8` at line 70, then the framework's handler frames, all with Go file and line |
 | timeout and self-resume | built | the contract test's `timeoutMs: 300` case: no pause, breakpoints removed, `resumed: false` |
 | `step` by Go line | built, block-granular | the contract test steps `stepThree` over three lines, steps into `stepOne`, and steps in a one-line loop |
-| `memory {addr, len}` | **not built** | Not attempted. Reading linear memory needs a handle on the instance's memory from the page, which the browser does not expose for a Go module |
+| `memory {addr, len}` | built | the contract test reads 32 bytes at a pause and refuses a range outside the memory |
 | locals | **not possible from this data** | The Go line table holds code positions only. `funcdata` holds pointer maps, stack objects and the inline tree, with no variable names or locations. This was read from the format; no test shows a variable |
 
 ### Stepping
@@ -199,6 +199,15 @@ Where this is imprecise:
   `stepStopped`.
 - If the goroutine switches during a step, Go unwinds the Wasm stack and the next
   stop can be in a caller. This was not tested.
+
+### Memory
+
+`memory: {addr, len}` returns `len` bytes (at most 4096) of the instance's linear
+memory at the pause, as hexadecimal. The paused frame's `module` scope exposes
+the `WebAssembly.Memory`, which `Runtime.callFunctionOn` reads. It is raw page
+memory: whatever the Go heap holds there, passwords and tokens included, and
+nothing redacts it. It exists only for a managed browser of `fw dev`. A range
+outside the memory gives a warning and no `memory`.
 
 A line with no code is refused, not silently skipped. For example line 110
 of the fixture's `burnCPU`, the statement inside the loop, has no entry in the

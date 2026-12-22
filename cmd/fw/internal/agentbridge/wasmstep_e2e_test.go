@@ -10,7 +10,7 @@ import (
 )
 
 // checkWasmSteps steps through three calls on three known lines, steps into the
-// first of them. Each run must end with
+// first of them, and reads linear memory at the pause. Each run must end with
 // the page resumed and the click finished.
 func checkWasmSteps(t *testing.T, s *session) {
 	t.Helper()
@@ -48,7 +48,7 @@ func checkWasmSteps(t *testing.T, s *session) {
 		}
 		var rep report
 		raw := s.ok(t, "fw_wasm_debug", args, &rep)
-		t.Logf("fw_wasm_debug %v: steps=%+v stopped=%q warnings=%v", extra, rep.Steps, rep.StepStopped, rep.Warnings)
+		t.Logf("fw_wasm_debug %v: steps=%+v stopped=%q memory=%+v warnings=%v", extra, rep.Steps, rep.StepStopped, rep.Memory, rep.Warnings)
 		if !rep.Paused || !rep.Resumed || rep.Drive == nil || !rep.Drive.Passed {
 			t.Fatalf("fw_wasm_debug %v: got %.1500s, want a pause that resumed and a finished click", extra, raw)
 		}
@@ -81,5 +81,14 @@ func checkWasmSteps(t *testing.T, s *session) {
 		t.Errorf("stepping in a one-line loop: got %+v, want it to say why it stopped", loop.Steps)
 	}
 
+	mem := debug(map[string]any{"memory": map[string]any{"addr": 4096, "len": 32}})
+	if mem.Memory == nil || mem.Memory.Len != 32 || len(mem.Memory.Hex) != 64 {
+		t.Errorf("memory: got %+v warnings %v, want 32 bytes", mem.Memory, mem.Warnings)
+	}
+	outside := debug(map[string]any{"memory": map[string]any{"addr": 1 << 31, "len": 4}})
+	if outside.Memory != nil || len(outside.Warnings) == 0 {
+		t.Errorf("memory outside the module: got %+v warnings %v, want a warning", outside.Memory, outside.Warnings)
+	}
+	s.fails(t, "fw_wasm_debug", map[string]any{"file": "ui/steps.go", "line": first, "memory": map[string]any{"addr": 0, "len": 4097}}, perf.CodeRecord)
 	s.fails(t, "fw_wasm_debug", map[string]any{"file": "ui/steps.go", "line": first, "step": 21}, perf.CodeRecord)
 }

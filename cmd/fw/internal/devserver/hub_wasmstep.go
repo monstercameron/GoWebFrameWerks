@@ -2,6 +2,7 @@ package devserver
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -24,7 +25,7 @@ const (
 	wasmStepBudget = 10 * time.Second
 )
 
-// pauseEvent is what the steps need of Debugger.paused.
+// pauseEvent is what the steps and memory reads need of Debugger.paused.
 type pauseEvent struct {
 	CallFrames []pauseFrame `json:"callFrames"`
 }
@@ -178,4 +179,84 @@ func (s *wasmStepper) step(ctx context.Context, method string) (pauseEvent, erro
 	case <-ctx.Done():
 		return at, ctx.Err()
 	}
+}
+
+// readWasmMemory reads r from the linear memory that the module scope of a
+// paused Wasm frame exposes.
+func readWasmMemory(ctx context.Context, page *cdp.Session, f pauseFrame, r mcpserver.WasmMemoryRange) (*mcpserver.WasmMemory, error) {
+	var module string
+	for _, sc := range f.ScopeChain {
+		if sc.Type == "module" {
+			module = sc.Object.ObjectID
+		}
+	}
+	if module == "" {
+		return nil, errors.New("the paused frame has no module scope")
+	}
+	memory, err := findWasmMemory(ctx, page, module, 2)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	const read = `function (addr, len) {
+  const all = this.buffer;
+  if (addr + len > all.byteLength) throw new RangeError("out of range");
+  return Array.from(new Uint8Array(all, addr, len), (b) => b.toString(16).padStart(2, "0")).join("");
+}`
+	err = page.Call(ctx, "Runtime.callFunctionOn", map[string]any{
+		"objectId": memory, "functionDeclaration": read, "returnByValue": true,
+		"arguments": []map[string]any{{"value": r.Addr}, {"value": r.Len}},
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	if out.ExceptionDetails != nil {
+		return nil, errors.New("the range is outside the module's memory")
+	}
+	if raw, err := hex.DecodeString(out.Result.Value); err != nil || len(raw) != r.Len {
+		return nil, errors.New("the page did not return the bytes asked for")
+	}
+	return &mcpserver.WasmMemory{Addr: r.Addr, Len: r.Len, Hex: out.Result.Value}, nil
+}
+
+// findWasmMemory returns the object id of the WebAssembly.Memory among the
+// properties of object, looking depth levels down.
+func findWasmMemory(ctx context.Context, page *cdp.Session, object string, depth int) (string, error) {
+	var out struct {
+		Result []struct {
+			Name  string `json:"name"`
+			Value struct {
+				ClassName string `json:"className"`
+				ObjectID  string `json:"objectId"`
+			} `json:"value"`
+		} `json:"result"`
+	}
+	if err := page.Call(ctx, "Runtime.getProperties", map[string]any{"objectId": object, "ownProperties": true}, &out); err != nil {
+		return "", err
+	}
+	var seen []string
+	for _, p := range out.Result {
+		if p.Value.ClassName == "WebAssembly.Memory" || p.Value.ClassName == "Memory" {
+			return p.Value.ObjectID, nil
+		}
+		seen = append(seen, p.Name+":"+p.Value.ClassName)
+	}
+	if depth > 1 {
+		for _, p := range out.Result {
+			if p.Value.ObjectID == "" || !strings.Contains(strings.ToLower(p.Name), "memor") && !strings.Contains(p.Name, "instance") {
+				continue
+			}
+			if id, err := findWasmMemory(ctx, page, p.Value.ObjectID, depth-1); err == nil {
+				return id, nil
+			}
+		}
+	}
+	return "", errors.New("the module scope holds no Memory object: " + strings.Join(seen, ", "))
 }

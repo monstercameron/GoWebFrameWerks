@@ -66,6 +66,9 @@ func (h *RemoteHub) WasmDebug(ctx context.Context, sessionID string, req WasmDeb
 	if req.Step > 0 {
 		args["step"], args["stepInto"] = req.Step, req.StepInto
 	}
+	if req.Memory != nil {
+		args["memory"] = req.Memory
+	}
 	call := h.callToolWith
 	if len(req.Actions) > 0 {
 		args["actions"] = req.Actions

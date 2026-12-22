@@ -2839,6 +2839,24 @@
           "description": "Go source line to break at",
           "type": "integer"
         },
+        "memory": {
+          "description": "Raw page memory to read at the pause",
+          "properties": {
+            "addr": {
+              "description": "Byte address in linear memory",
+              "type": "integer"
+            },
+            "len": {
+              "description": "Bytes to read, at most 4096",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "addr",
+            "len"
+          ],
+          "type": "object"
+        },
         "sessionId": {
           "description": "Session ID from fw_browser_open (optional if 1 active)",
           "type": "string"
