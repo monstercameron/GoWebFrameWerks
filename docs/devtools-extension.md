@@ -120,6 +120,10 @@ What is mocked, stated exactly: the only mock is `window.chrome.devtools` in the
 ## Not done
 
 - **Async stacks for `web/scheduler`, `rx/async.go` goroutines, and RPC upload and subscription paths.** Only the timers and the RPC completion listed under Async stacks are wrapped.
-- **Go language plugin for Sources (left out on purpose).** It depends on the #145 research (pclntab mapping of Wasm offsets to Go lines). #145 has not landed, so there is no measured precision to build on, and a plugin without it would guess. Chrome still cannot step Go source (#124). It can be added once #145 lands.
+- **Go language plugin for Sources (left out on purpose).** The Go line table maps Wasm offsets to Go lines
+  (see [Wasm line mapping](wasm-line-mapping.md)), but only per block, and it holds no variable names or locations. A
+  plugin would have to parse the module again in JavaScript, and its breakpoints and stepping show only in the DevTools
+  window, which the browser tests cannot open. For Go breakpoints use `fw_wasm_debug`, which uses the same mapping and is
+  tested in Chrome, or `fw debug` on a native replay.
 - **Causality per component.** The causal ring is not tagged by owner, so the details match events by component name or read key.
 - **Editor settings from `fw.json`.** The editor template is stored in the panel.
