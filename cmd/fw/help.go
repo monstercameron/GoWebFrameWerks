@@ -146,6 +146,14 @@ var commandHelps = map[string]commandHelp{
 		},
 		Example: "fw deploy --target fly --dry-run",
 	},
+	"generate": {
+		Summary: "Write the forms, tables and tool examples fw.gen.json selects",
+		Usage:   "fw generate [--force]",
+		Flags: []helpFlag{
+			{"--force", "false", "overwrite generated files that were edited by hand"},
+		},
+		Example: "fw generate",
+	},
 	"audit": {
 		Summary: "Run the security scorecard audit",
 		Usage:   "fw audit [--json]",

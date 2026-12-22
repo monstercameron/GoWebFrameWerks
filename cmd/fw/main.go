@@ -285,6 +285,24 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		return emit(exitOK, res, nil, nil)
 
+	case "generate":
+		force := len(cmdArgs) == 1 && cmdArgs[0] == "--force"
+		if len(cmdArgs) > 0 && !force {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw generate [--force]"}}, nil)
+		}
+		res, err := tools.GenerateFeed(wd, force)
+		if err != nil {
+			code := exitUsageOrConfig
+			if errors.Is(err, tools.ErrGeneratedEdited) {
+				code = exitConflict
+			}
+			return emit(code, nil, []diag.Diagnostic{{Code: "FW-CONFIG", Severity: "error", Message: err.Error()}}, nil)
+		}
+		if !jsonOut {
+			fmt.Fprintf(stderr, "generated: %d written, %d removed, %d unchanged\n", len(res.Written), len(res.Removed), len(res.Unchanged))
+		}
+		return emit(exitOK, res, nil, nil)
+
 	case "gen-routes":
 		outFile, pkgName, errMsg := parseGenRoutesFlags(cmdArgs, wd)
 		if errMsg != "" {
@@ -1738,6 +1756,7 @@ Commands:
   doctor              Verify toolchain dependencies (--fix)
   import <file>       Convert static HTML5/JSX to Go h.* + css.Style
   extract-i18n        Extract i18n translation keys (--format xliff|json --out <path> --locale en)
+  generate            Write the forms, tables and tool examples fw.gen.json selects from the shared contract [--force]
   gen-routes          Generate compile-time type-checked route constructors (--out routes_gen.go --package routes)
   update              Upgrade go.mod version and run AST migrations (--to <version> [--dry-run], default the version this fw pins)
   version             Print the fw CLI version and the framework version the project requires (also --version)
