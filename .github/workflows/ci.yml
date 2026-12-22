@@ -59,6 +59,25 @@ jobs:
       - name: Run grpcws interop tests against grpc-go
         run: go test -C rpc/grpcws/internal/interop -race -count=1 ./...
 
+  h3quic:
+    name: HTTP/3 Adapter (quic-go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: app/h3quic/go.mod
+          check-latest: true
+
+      - name: Run h3quic tests (real HTTP/3 requests, drain, bind retry) with the race detector
+        run: |
+          go vet -C app/h3quic ./...
+          go test -C app/h3quic -race -count=1 ./...
+
   hygiene-and-lint:
     name: Hygiene and Lint
     runs-on: ubuntu-latest

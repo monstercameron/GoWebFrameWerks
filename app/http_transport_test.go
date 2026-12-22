@@ -216,7 +216,12 @@ func TestLiveH2CLoopback_EarlyHintsAltSvcPriorityAndTrailers(t *testing.T) {
 	})
 
 	t.Run("ssr_alt_svc_and_priority_over_h2c", func(t *testing.T) {
-		resp, err := client.Get(baseURL + "/")
+		req, err := http.NewRequest(http.MethodGet, baseURL+"/", nil)
+		if err != nil {
+			t.Fatalf("NewRequest failed: %v", err)
+		}
+		req.Header.Set("Accept", "text/html")
+		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatalf("GET / failed: %v", err)
 		}
@@ -252,7 +257,8 @@ func TestAltSvcAndPriorityHeaders(t *testing.T) {
 		accept       string
 		wantPriority string
 	}{
-		{name: "ssr_page", path: "/", wantPriority: "u=0, i"},
+		{name: "ssr_page", path: "/", accept: "text/html", wantPriority: "u=0, i"},
+		{name: "ssr_page_without_accept", path: "/", wantPriority: ""},
 		{name: "wasm_asset", path: "/_fw/assets/app.wasm", wantPriority: "u=1"},
 		{name: "sse_accept", path: "/_fw/assets/events", accept: "text/event-stream", wantPriority: "u=0, i"},
 	}

@@ -672,8 +672,8 @@ func TestUnitAppServer_HTTPTransportEdgeCases(t *testing.T) {
 		if got := altSvcHeaderValue(8443, time.Millisecond); got != `h3=":8443"; ma=1` {
 			t.Errorf("altSvcHeaderValue(8443, 1ms) got %q, want %q", got, `h3=":8443"; ma=1`)
 		}
-		if altSvcMiddleware(443, time.Hour)(nil) != nil {
-			t.Error("altSvcMiddleware(nil) got non-nil, want nil")
+		if AltSvc(443, time.Hour)(nil) != nil {
+			t.Error("AltSvc(nil) got non-nil, want nil")
 		}
 		if PayloadMiddleware()(nil) != nil {
 			t.Error("PayloadMiddleware(nil) got non-nil, want nil")

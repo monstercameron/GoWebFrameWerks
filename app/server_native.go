@@ -60,6 +60,7 @@ type handlerConfig struct {
 	readinessObserver func(ReadinessSnapshot)
 	observer          Observer
 	middlewares       []func(http.Handler) http.Handler
+	h3Liveness        HTTP3Liveness
 	rolling           rollingDeployConfig
 	maintenance       maintenanceConfig
 	security          securityHeaders
