@@ -46,7 +46,11 @@ type CheckResult struct {
 // statically registered typed RPC procedure names for project review.
 type FrameworkCheck struct {
 	Version    string   `json:"version,omitempty"`
+	Wire       string   `json:"wire,omitempty"`
 	Procedures []string `json:"procedures,omitempty"`
+	// Diagnostics lists module requirements the selected versions cannot
+	// satisfy together; any error stops `fw check` before the gates run.
+	Diagnostics []diag.Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // TestOptions configures `fw test` lane execution and optional browser/soak runner flags.
@@ -278,6 +282,9 @@ func RunCheckWithOptions(ctx context.Context, projectDir string, cfg config.Conf
 	var out CheckResult
 	out.OK = true
 	out.Framework = inspectFramework(projectDir)
+	if hasErrorDiag(out.Framework.Diagnostics) {
+		out.OK = false
+	}
 	expEnabled := opts.Experimental || cfg.Build.Experimental
 
 	vetRes, err := RunVet(projectDir)
