@@ -387,7 +387,9 @@ func focusAudit(ctx context.Context, mb *ManagedBrowser, scopeRef string, tabSto
 	closable := false
 	for _, s := range stops[loopStart:] {
 		loop = append(loop, s.Ref)
-		closable = closable || closeControlName.MatchString(s.Name)
+		// A close button may show only an aria-hidden "×". It lacks a name, which is
+		// a finding of its own, but it still leads out.
+		closable = closable || closeControlName.MatchString(s.Name) || closeControlName.MatchString(s.Text)
 	}
 	// A natural wrap passes the first and the last tab stop of the page.
 	if slices.Contains(loop, tabStops[0]) && slices.Contains(loop, tabStops[len(tabStops)-1]) {

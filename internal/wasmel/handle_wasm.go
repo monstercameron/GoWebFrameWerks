@@ -88,19 +88,19 @@ func JSFloat(v js.Value) float64 {
 	return 0
 }
 
-// Focus moves keyboard focus to the element.
-func (h *Handle) Focus() {
-	if !jsNil(h.el) {
-		h.el.Call("focus")
+// callIfPresent calls a method that only some elements have, such as select,
+// and does nothing on an element without it. js.Value.Call would panic there.
+func (h *Handle) callIfPresent(method string) {
+	if safeGetJS(h.el, method).Type() == js.TypeFunction {
+		h.el.Call(method)
 	}
 }
 
+// Focus moves keyboard focus to the element.
+func (h *Handle) Focus() { h.callIfPresent("focus") }
+
 // Blur removes keyboard focus from the element.
-func (h *Handle) Blur() {
-	if !jsNil(h.el) {
-		h.el.Call("blur")
-	}
-}
+func (h *Handle) Blur() { h.callIfPresent("blur") }
 
 // ScrollIntoView scrolls the element into view using opts.
 func (h *Handle) ScrollIntoView(opts view.ScrollOpts) {
@@ -141,25 +141,13 @@ func (h *Handle) SetScrollTop(top float64) {
 }
 
 // ShowModal opens the element as a modal dialog.
-func (h *Handle) ShowModal() {
-	if !jsNil(h.el) {
-		h.el.Call("showModal")
-	}
-}
+func (h *Handle) ShowModal() { h.callIfPresent("showModal") }
 
 // Close closes the element as a dialog.
-func (h *Handle) Close() {
-	if !jsNil(h.el) {
-		h.el.Call("close")
-	}
-}
+func (h *Handle) Close() { h.callIfPresent("close") }
 
 // Select selects the element text.
-func (h *Handle) Select() {
-	if !jsNil(h.el) {
-		h.el.Call("select")
-	}
-}
+func (h *Handle) Select() { h.callIfPresent("select") }
 
 // BoundingRect returns the bounding client rectangle of the element.
 func (h *Handle) BoundingRect() view.Rect {

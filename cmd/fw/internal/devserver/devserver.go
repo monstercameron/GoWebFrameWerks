@@ -130,6 +130,10 @@ func New(opts Options) (*Server, error) {
 	s.watcher = newWatchCoordinator(opts.ProjectDir, opts.Config.Dev.DebounceMs, func(buildCtx context.Context) {
 		s.runBuild(buildCtx)
 	})
+	s.watcher.paths = projectWatchPaths(opts.ProjectDir, opts.Config)
+	s.watcher.onWatchError = func(err error) {
+		s.emitEvent(Event{Type: "watch-error", Message: "cannot watch the project, so changes may not start a build: " + err.Error()})
+	}
 	s.watcher.SetCSSReloadHandler(func(files []string) {
 		s.hub.BroadcastWS(map[string]any{
 			"type":  "css-reload",
@@ -229,7 +233,7 @@ func (s *Server) upstreamStarting() bool {
 // appProxy returns the handler for application pages. devHost and browserToken
 // feed the dev CSP and the dev meta tags; an empty browserToken emits no dev markers.
 func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http.Handler {
-	return s.startupFailureHandler(newAppProxyHandler(
+	return s.buildFailureHandler(newAppProxyHandler(
 		s.upstreamURL,
 		s.upstreamStarting,
 		s.opts.ProjectDir,
@@ -240,22 +244,42 @@ func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http
 		s.opts.Config.Security.StrictCSP,
 		stateSnapshot,
 		s.opts.Config.Security.CrossOriginIsolation,
-		s.hub.BuildStatus,
-	))
+		s.pageStatus,
+	), browserToken, devHost)
 }
 
-// startupFailureHandler answers a page request with 500 and the failure text
-// when the app server has no build up and its last start failed. Without this
-// the request would get the fallback shell, which hides the panic. Other
+// pageStatus is the build state for the pages fw dev answers itself while no app
+// server is up. A client-only app that was built before in this run keeps its
+// last good build when a later build fails, and shows the error over it.
+func (s *Server) pageStatus() (state, message string) {
+	if s.hub == nil {
+		return "", ""
+	}
+	state, message = s.hub.BuildStatus()
+	if state == "error" && s.upstream == nil {
+		select {
+		case <-s.hub.builtSignal():
+			return "ready", ""
+		default:
+		}
+	}
+	return state, message
+}
+
+// buildFailureHandler answers a page request with 500 and the failure when no
+// app server is up and the last build or server start failed. Without this the
+// request could get the shell of an earlier run, which hides the error. Other
 // requests, such as public files and assets, still reach next.
-func (s *Server) startupFailureHandler(next http.Handler) http.Handler {
+func (s *Server) buildFailureHandler(next http.Handler, browserToken, devHost string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.upstream != nil && s.upstreamURL() == "" && isDevDocumentRequest(r) {
-			if msg := s.upstream.StartupFailure(); msg != "" {
-				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-				w.Header().Set("Cache-Control", "no-store")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte("fw dev: the app server failed to start. Fix the error and save again.\n\n" + msg + "\n"))
+		if s.upstreamURL() == "" && isDevDocumentRequest(r) {
+			state, msg := s.pageStatus()
+			if state != "error" {
+				msg = s.upstream.StartupFailure() // still true until the next start
+			}
+			if state == "error" || msg != "" {
+				sec := s.opts.Config.Security
+				serveFallbackHTML(w, r, http.StatusInternalServerError, buildDevStatusHTML("error", msg), browserToken, devHost, sec.StrictCSP, s.opts.Config.Dev.StateSnapshot, sec.CrossOriginIsolation)
 				return
 			}
 		}
@@ -418,13 +442,7 @@ func (s *Server) runBuild(ctx context.Context) {
 	}
 	dur := time.Since(start).Milliseconds()
 	if err != nil {
-		s.hub.SetBuildState("error", "", dur, res.Diagnostics)
-		s.hub.BroadcastBuildError(map[string]any{
-			"ok":          false,
-			"diagnostics": res.Diagnostics,
-			"message":     err.Error(),
-		})
-		s.emitEvent(Event{Type: "build-error", DurationMs: dur, Diagnostics: res.Diagnostics, Message: err.Error()})
+		s.buildFailed(start, res.Diagnostics, err)
 		return
 	}
 
@@ -435,16 +453,12 @@ func (s *Server) runBuild(ctx context.Context) {
 				s.emitEvent(Event{Type: "build-canceled"})
 				return
 			}
-			s.hub.SetBuildState("error", "", time.Since(start).Milliseconds(), nil)
-			s.hub.BroadcastBuildError(map[string]any{
-				"ok":      false,
-				"message": upErr.Error(),
-			})
-			s.emitEvent(Event{Type: "build-error", DurationMs: time.Since(start).Milliseconds(), Message: upErr.Error()})
+			s.buildFailed(start, upstreamDiagnostics(upErr), upErr)
 			return
 		}
 	}
 
+	s.watcher.BuildFinished(false)
 	s.hub.SetBuildState("ready", res.BuildHash, dur, nil)
 	wasmURL := "/_fw/assets/" + res.WasmFile
 	if res.WasmFile == "" {
@@ -457,6 +471,23 @@ func (s *Server) runBuild(ctx context.Context) {
 		"preserveState": s.opts.Config.Dev.StateSnapshot,
 	})
 	s.emitEvent(Event{Type: "build-ok", BuildHash: res.BuildHash, DurationMs: dur})
+}
+
+// buildFailed reports a failed build or server start to the hub, the pages and
+// the terminal, and lets the watcher retry on the next change.
+func (s *Server) buildFailed(start time.Time, diags []diag.Diagnostic, err error) {
+	diags = builder.FailureDiagnostics(diags, err)
+	dur := time.Since(start).Milliseconds()
+	// The payload is stored before the state says "error", so whoever sees the
+	// state also gets the reason.
+	s.hub.BroadcastBuildError(map[string]any{
+		"ok":          false,
+		"diagnostics": diags,
+		"message":     err.Error(),
+	})
+	s.hub.SetBuildState("error", "", dur, diags)
+	s.emitEvent(Event{Type: "build-error", DurationMs: dur, Diagnostics: diags, Message: err.Error()})
+	s.watcher.BuildFinished(true)
 }
 
 func (s *Server) emitEvent(ev Event) {
@@ -551,10 +582,18 @@ func (s *Server) Start(ctx context.Context) error {
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	defer cancelWatch()
 
-	watchDone := make(chan error, 1)
+	watchDone := make(chan struct{})
 	go func() {
-		watchDone <- s.watcher.Run(watchCtx)
+		defer close(watchDone)
+		if err := s.watcher.Run(watchCtx); err != nil {
+			s.watcher.watchError(err)
+		}
 	}()
+	// A change the first build does not see must reach the watcher.
+	select {
+	case <-s.watcher.ready:
+	case <-watchDone:
+	}
 
 	willBuild := s.opts.BuildFunc != nil || hasGoPackageFiles(s.opts.ProjectDir, s.clientPkg()) || s.upstream != nil
 	s.hub.markBuildExpected(willBuild)

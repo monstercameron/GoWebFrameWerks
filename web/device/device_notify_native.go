@@ -4,6 +4,8 @@ package device
 
 import (
 	"context"
+	"net/url"
+	"strings"
 	"sync"
 )
 
@@ -33,6 +35,7 @@ type NotificationHandle struct {
 	closed      bool
 	onClick     func()
 	onClose     func()
+	url         string
 	mock        *Mock
 	stopCleanup func()
 }
@@ -88,6 +91,25 @@ func ShowNotification(ctx context.Context, title, body string) error {
 	return err
 }
 
+// validNotificationURL refuses what no browser would take as an address of the
+// app. There is no origin here, so a full http(s) address passes; the browser
+// compares its origin.
+func validNotificationURL(raw string) bool {
+	// Browsers drop tabs and line breaks and read a backslash as a slash.
+	clean := strings.NewReplacer("\t", "", "\n", "", "\r", "", `\`, "/").Replace(strings.TrimSpace(raw))
+	u, err := url.Parse(clean)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "":
+		return !strings.HasPrefix(clean, "//")
+	case "http", "https":
+		return u.Host != ""
+	}
+	return false
+}
+
 // ShowNotificationWithOptions displays a rich notification and returns a handle
 // that can close it and release attached click/close callbacks.
 func ShowNotificationWithOptions(ctx context.Context, opts NotificationOptions) (*NotificationHandle, error) {
@@ -110,9 +132,14 @@ func ShowNotificationWithOptions(ctx context.Context, opts NotificationOptions) 
 		m.mu.Unlock()
 		return nil, ErrPermissionDenied
 	}
+	if !validNotificationURL(opts.URL) {
+		m.mu.Unlock()
+		return nil, ErrInvalidNotificationURL
+	}
 	handle := &NotificationHandle{
 		onClick: opts.OnClick,
 		onClose: opts.OnClose,
+		url:     opts.URL,
 		mock:    m,
 	}
 	m.Notifications = append(m.Notifications, ShownNotification{Title: opts.Title, Body: opts.Body})

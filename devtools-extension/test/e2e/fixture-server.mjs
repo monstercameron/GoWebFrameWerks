@@ -21,6 +21,7 @@ export const PAGE_HTML = `<!doctype html><html lang="en"><head><meta charset="ut
   window.fetch = function (url, opts) {
     var u = String(url);
     if (u.indexOf("/_fw/rpc/fixture.ping") === 0) return Promise.resolve(new Response('{"Pong":"pong"}', { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (u.indexOf("/_fw/rpc/fixture.ticks") === 0) return Promise.resolve(new Response('data: {"Pong":"tick"}\\n\\nevent: end\\ndata: {}\\n\\n', { status: 200, headers: { "Content-Type": "text/event-stream" } }));
     if (u.indexOf("/_fw/rpc/fixture.slow") === 0) return new Promise(function () {});
     return real(url, opts);
   };
@@ -53,6 +54,10 @@ export async function startFixtureServer(wasm) {
     if (url.pathname === "/boot.js") return send("text/javascript", BOOT_JS);
     if (url.pathname === "/wasm_exec.js") return send("text/javascript", fs.readFileSync(wasmExec));
     if (url.pathname === "/main.wasm") return send("application/wasm", fs.readFileSync(wasm));
+    if (url.pathname === "/upload") {
+      req.resume();
+      return req.on("end", () => send("application/json", '{"Pong":"stored"}'));
+    }
     res.writeHead(404).end();
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

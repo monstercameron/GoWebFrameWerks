@@ -120,6 +120,14 @@ export function selectionOwnerExpr() {
   );
 }
 
+// highlightOwnerExpr outlines the first element of an owner in the page. Owner 0 clears it.
+export function highlightOwnerExpr(ownerId) {
+  return wrap(
+    "var el = document.querySelector('[data-fw-owner=\"' + " + literal(ownerId) + " + '\"]');" +
+      "return JSON.stringify({ highlighted: !!dt.highlight(el) });"
+  );
+}
+
 // revealOwnerExpr selects the first element of an owner in Elements, using the
 // command-line inspect() that DevTools provides to inspectedWindow.eval.
 export function revealOwnerExpr(ownerId) {

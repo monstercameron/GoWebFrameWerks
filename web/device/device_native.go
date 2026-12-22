@@ -35,6 +35,8 @@ type Mock struct {
 	Notifications       []ShownNotification
 	NotificationOptions []NotificationOptions
 	ClosedNotifications int
+	// OpenedURLs lists the NotificationOptions.URL of each pressed notification.
+	OpenedURLs []string
 
 	BadgeCount   int
 	BadgeSet     bool
@@ -70,8 +72,19 @@ type Mock struct {
 	VibrateSupported bool
 	Vibrations       [][]int
 
+	// OpenErr is what OpenBlob returns. OpenedBlobs records its calls.
+	OpenErr     error
+	OpenedBlobs []OpenedBlob
+
 	DownloadErr error
 	Downloads   []DownloadedBlob
+
+	// PrintErr is returned by Print. Prints records the options of every call
+	// that succeeded. OnPrint runs during each of them, when pending updates
+	// have been applied, so a test can check what the page held.
+	PrintErr error
+	Prints   []PrintOptions
+	OnPrint  func(PrintOptions)
 
 	nextGeoWatchID      uint64
 	geoWatchers         map[uint64]mockGeoWatcher
@@ -153,7 +166,8 @@ func (m *Mock) SetPointerLocked(locked bool) {
 }
 
 // TriggerNotificationClick invokes the OnClick callback of the index-th notification
-// created via ShowNotificationWithOptions if still open and attached.
+// created via ShowNotificationWithOptions if still open and attached, and records
+// its URL in OpenedURLs.
 func (m *Mock) TriggerNotificationClick(index int) {
 	if m == nil || index < 0 {
 		return
@@ -169,12 +183,19 @@ func (m *Mock) TriggerNotificationClick(index int) {
 	}
 	handle.mu.Lock()
 	var fn func()
+	var url string
 	if !handle.closed {
 		fn = handle.onClick
+		url = handle.url
 	}
 	handle.mu.Unlock()
 	if fn != nil {
 		fn()
+	}
+	if url != "" {
+		m.mu.Lock()
+		m.OpenedURLs = append(m.OpenedURLs, url)
+		m.mu.Unlock()
 	}
 }
 

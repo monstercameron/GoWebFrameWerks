@@ -119,6 +119,10 @@ const (
 
 	// Build, Vet & MCP (cmd/fw)
 	BuildType Code = "FW-BUILD-TYPE"
+	// BuildFailed reports: a build failed for a reason no compiler diagnostic names.
+	BuildFailed Code = "FW-BUILD-FAILED"
+	// DevServer reports: fw dev built the app server but it did not start or accept connections.
+	DevServer Code = "FW-DEV-SERVER"
 	// BuildIslands reports: fw build --islands cannot resolve the project module path.
 	BuildIslands Code = "FW-BUILD-ISLANDS"
 	// BuildTinyGoScheduler reports: TinyGo -scheduler=none incompatible with async packages.
@@ -354,6 +358,8 @@ var catalog = []Spec{
 	{CSSBadDecl, "css", "css.Decls got a malformed declaration list or an unknown property", "Write 'property: value' pairs separated by ';' and spell each property as a known CSS property or a custom property (a name that starts with two hyphens).", false, "always-panic"},
 
 	{BuildType, "build", "Go type or compilation error", "Inspect the reported file:line and hint.", true, "always-error"},
+	{BuildFailed, "build", "A build failed for a reason no compiler diagnostic names, such as an output directory that cannot be written", "Read the message; fix the disk, permission or tool it names and build again.", true, "always-error"},
+	{DevServer, "dev", "fw dev built the app server but it did not start or accept connections", "Read the server's output on the terminal or with fw_server_log; the server must listen on the ADDR it is given.", true, "always-error"},
 	{BuildIslands, "build", "fw build --islands cannot resolve the project module path", "Run fw build --islands in a project whose go.mod has a module directive.", true, "always-error"},
 	{BuildTinyGoScheduler, "build", "TinyGo -scheduler=none incompatible with async packages", "Use -scheduler=asyncify or remove goroutine/RPC/Resource/parallel imports.", false, "always-error"},
 	{ImageManifest, "image", "fw-images.json is not valid JSON, has an unsupported schema, or names an unsafe path", "Rebuild with fw build so the manifest is written by this release, and embed that file unchanged.", true, "always-error"},

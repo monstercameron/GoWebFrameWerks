@@ -5,14 +5,13 @@ package device
 import (
 	"bytes"
 	"context"
-
 	"io"
-
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
+	"github.com/monstercameron/GoWebFrameWerks/internal/wasmel"
 )
 
 type filePlatform struct {
@@ -109,10 +108,10 @@ func filesFromRaw(raw any) []File {
 				continue
 			}
 			out = append(out, File{
-				Name:         item.Get("name").String(),
-				Type:         item.Get("type").String(),
-				Size:         int64(item.Get("size").Float()),
-				LastModified: int64(item.Get("lastModified").Float()),
+				Name:         wasmel.JSString(item.Get("name")),
+				Type:         wasmel.JSString(item.Get("type")),
+				Size:         int64(wasmel.JSFloat(item.Get("size"))),
+				LastModified: int64(wasmel.JSFloat(item.Get("lastModified"))),
 				native:       filePlatform{jsVal: item, isJS: true},
 			})
 		}

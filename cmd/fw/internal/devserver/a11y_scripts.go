@@ -204,12 +204,13 @@ const walkEndExpr = `(function(){
 
 // focusStopExpr describes the focused element, looking through shadow roots.
 const focusStopExpr = `(function(){
-  ` + jsElementInfo + `
+  ` + jsElementInfo + jsAccessibleName + `
   var e = document.activeElement;
   while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
   if (!e || e === document.body || e === document.documentElement) return { body: true };
   var info = fwInfo(e, fwComponents(), true, null);
-  info.name = (e.getAttribute("aria-label") || e.textContent || e.getAttribute("title") || e.value || "").replace(/\s+/g, " ").trim().slice(0, 60);
+  info.name = (fwAccessibleName(e, !e.matches("input,select,textarea")) || fwCollapse(String(e.value || ""))).slice(0, 60);
+  info.text = fwCollapse(e.textContent || "").slice(0, 60);
   info.role = e.getAttribute("role") || "";
   return info;
 })()`

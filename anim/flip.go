@@ -313,7 +313,8 @@ func (st *flipState) onRowMount(key string, el view.ElementHandle) {
 		anim := graphics.Animate(el, st.opts.Enter.Enter, graphics.AnimOptions{
 			Duration: dur,
 			Easing:   easing,
-			Fill:     "forwards",
+			Fill:     st.opts.Enter.enterTiming().enterFill("forwards"),
+			Delay:    st.opts.Enter.Delay,
 		})
 		st.trackActive(key, anim)
 	}
@@ -354,6 +355,7 @@ func (st *flipState) onRowExit(key string, el view.ElementHandle, done func()) b
 		Duration: dur,
 		Easing:   easing,
 		Fill:     "forwards",
+		Delay:    st.opts.Exit.ExitDelay,
 	})
 
 	ex := &exitingRow{

@@ -195,7 +195,7 @@ func FuncLocation(fn any) FuncLoc {
 		return FuncLoc{}
 	}
 	file, line := f.FileLine(f.Entry())
-	return FuncLoc{Name: shortFuncName(f.Name()), File: shortFile(file), Line: line}
+	return FuncLoc{Name: shortFuncName(f.Name()), File: recordSource(file, line), Line: line}
 }
 
 // CallerLocation returns the "pkg/file.go" and line of the frame skip levels
@@ -208,7 +208,49 @@ func CallerLocation(skip int) (file string, line int) {
 	if !ok || f == "" || l <= 0 {
 		return "", 0
 	}
-	return shortFile(f), l
+	return recordSource(f, l), l
+}
+
+// sourcePos is a location as components and signals show it.
+type sourcePos struct {
+	file string
+	line int
+}
+
+var (
+	sourceMu sync.Mutex
+	// sourcePaths maps a shown location to the full path in the binary. It holds one
+	// entry per code location, so the code bounds it. An empty path marks two files
+	// that share a short name and line.
+	sourcePaths = make(map[sourcePos]string)
+)
+
+// recordSource remembers the full path of file:line and returns its short form.
+func recordSource(file string, line int) string {
+	file = strings.ReplaceAll(file, "\\", "/")
+	pos := sourcePos{file: shortFile(file), line: line}
+	sourceMu.Lock()
+	if prev, ok := sourcePaths[pos]; !ok {
+		sourcePaths[pos] = file
+	} else if prev != file {
+		sourcePaths[pos] = ""
+	}
+	sourceMu.Unlock()
+	return pos.file
+}
+
+// SourcePath returns the absolute path of a location that FuncLocation or
+// CallerLocation returned, with forward slashes, so an editor link can open it. It
+// returns "" when the location is unknown or shared by two files, and in a -trimpath
+// build, whose binary has no absolute paths.
+func SourcePath(file string, line int) string {
+	sourceMu.Lock()
+	path := sourcePaths[sourcePos{file: file, line: line}]
+	sourceMu.Unlock()
+	if strings.HasPrefix(path, "/") || (len(path) > 2 && path[1] == ':' && path[2] == '/') {
+		return path
+	}
+	return ""
 }
 
 // shortFuncName drops the module path from a symbol name: the

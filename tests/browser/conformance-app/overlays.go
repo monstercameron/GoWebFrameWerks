@@ -45,14 +45,20 @@ func mountScenario() bool {
 		mountInput()
 	case "preview":
 		mountPreview()
+	case "shrink":
+		mountShrink()
+	case "open-blob":
+		mountOpenBlob()
 	case "wheel":
 		mountWheel()
+	case "print":
+		_ = app.Mount("#app", printScenario)
 	case "retire":
 		mountRetire()
 	case "first-render":
 		mountFirstRender()
 	default:
-		return false
+		return mountDOMProps(q)
 	}
 	return true
 }

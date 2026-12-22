@@ -319,6 +319,7 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 	keepAliveAllowed := true
 	if len(route.guards) > 0 {
 		guardRC := c.newRequestScope(nextLoc)
+		guardRC.setArrival(cfg.arrival())
 		guardCtx := WithContext(navCtx, guardRC)
 		for _, g := range route.guards {
 			if g == nil {
@@ -415,6 +416,7 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 			ee.owner.Dispose()
 		}
 	}
+	c.setArrival(cfg.arrival())
 	c.setLocation(nextLoc)
 	if hc != nil {
 		var commitNode h.Node

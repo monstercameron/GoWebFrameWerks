@@ -16,28 +16,25 @@ import (
 const (
 	// siteVersion is the release line shown in the header, the footer and the
 	// build hash.
-	siteVersion = "1.20"
+	siteVersion = "1.21"
 	// siteReleaseNotesFor names the release line that releaseSummary and
 	// releaseChanges were written for.
-	siteReleaseNotesFor = "1.20"
+	siteReleaseNotesFor = "1.21"
 )
 
-const releaseSummary = "Pages are smaller and safer by default: SSR documents and text files are gzip-compressed, SSR responses send security headers, and the Wasm download can wait until after first paint. New in this line are a per-path Content-Security-Policy, request reads during SSR, modal dialogs, iframe embeds, responsive images, Markdown content, password hashing and TOTP, and a managed-browser lane for fw test. Some defaults changed, so read the behaviour changes before upgrading. Application code still builds unchanged."
+const releaseSummary = "Passkeys can unlock data encrypted on the device, virtual lists measure rows whose height is only known once drawn, and applications can print, shrink photos, preview files they hold as bytes and open an address from a notification, all without syscall/js. Tests can mount an application without server HTML, and fw dev reports every failed build. Test names now match the browser's, so read the migration notes before upgrading. Application code still builds unchanged."
 
 // Each row pairs a task with its command or migration step.
-const releaseChanges = `Compression|SSR documents and text files are gzip-compressed. app.WithoutCompression() turns it off behind a CDN that already compresses.
-Wasm download|app.WithClientLoad chooses LoadEager (the default), LoadAfterPaint or LoadIdle. Under SSR the preload is low priority, and app.WithBootIndicator shows progress.
-Security headers|Permissions-Policy, Cross-Origin-Resource-Policy, HSTS and Content-Language are sent by default. app.WithPermissionsPolicy, WithCrossOriginResourcePolicy, WithHSTS and WithContentLanguage change them.
-Content-Security-Policy|app.CSP and app.CSPForPath add sources per app and per path. The defaults and the nonce stay in place.
-Request during SSR|app.Cookie and app.Header read the visitor's request while a page renders. storage.CookieSignal is a reactive signal backed by one cookie.
-Components|h.ModalDialog, h.IFrame, h.RawFragment, h.WithContext and responsive h.ImageFallback. fw build writes the image variants when fw.json has an images section.
-Head and routing|head.Link, head.MetaMedia and head.PrePaint set icons, feeds and the theme before first paint. router.StickyQuery keeps query parameters across navigations.
-Content and auth|content/markdown renders sanitized Markdown. auth.HashPassword uses Argon2id, and auth.VerifyTOTP checks one-time codes.
-Static export|fw export --target static --ssr writes prerendered pages, and app.WithPrerendered serves them.
-Testing|fw test --lane browser and perf run in managed browsers, and --lane matrix checks themes, widths and locales. fw replay run reports the first step that diverges.
-Agents and dev builds|fw dev writes .fw/dev, so a release dist is kept. A DevTools extension panel, fw check version and binding checks, and fw --help on every command.
-Moving an application|Update the module to v1.20.0, then run fw update --to v1.20.0 --dry-run. Check the behaviour changes in the migration notes: compression, headers, hydration snapshots and the test lanes.
-Embeds|h.IFrame takes a title and an allow-list of origins. h.Elem still blocks iframe.`
+const releaseChanges = `Passkeys|auth.PasskeyPRF asks a passkey for a secret that unlocks data encrypted on the device. The results stay out of JSON and logs.
+Long lists|virtual.Options.Measure lays out rows whose height is only known once drawn, and StickToEnd follows the end of a chat or a log.
+Printing|device.Print opens the print window once pending renders are on the page. PrintWithOptions names the saved PDF.
+Photos and files|File.Shrink makes a photo smaller before its bytes enter Wasm memory. device.PreviewBytes and device.OpenBlob show pictures and PDFs the application holds as bytes.
+Notifications|device.NotificationOptions.URL is the address a press opens, also through the service worker and after the page has been closed.
+Failed refetches|rx.WithKeepOnError keeps the last value next to the error. rpc.WithKeepDataOnError does the same for rpc.UseQuery.
+Routing|A guard redirect on the first load shows the target in the address bar. rc.Location and rc.Path are tracked while a page is built.
+Testing|testkit Env.MountApp starts an application the way a browser does, without server HTML. Role and label names leave out hidden text.
+Development|fw dev prints every failed build and rebuilds when a file named only by go:embed appears. The dev overlay has Signals, Tree and Why tabs.
+Moving an application|Update the module to v1.21.0, then run fw update --to v1.21.0 --dry-run. Remove hidden decoration from the names in your tests.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,
@@ -47,7 +44,7 @@ func releaseSection(ctx context.Context) h.Node {
 		}, textRows(releaseChanges)),
 		linkRow(ctx,
 			extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1200", "Migration guide"),
+			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1210", "Migration guide"),
 			extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")),
 	)
 }

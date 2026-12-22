@@ -140,6 +140,10 @@ func TestTypedWrappersSendTheirProtocolCommands(t *testing.T) {
 			}
 			return err
 		}},
+		{"WebAuthn.addVirtualAuthenticator", `"hasPrf":true`, func() error {
+			_, err := s.WebAuthnAddVirtualAuthenticator(ctx, VirtualAuthenticator{Protocol: "ctap2", CTAP2Version: "ctap2_1", HasPRF: true})
+			return err
+		}},
 		{"WebAuthn.removeVirtualAuthenticator", `"authenticatorId":"A1"`, func() error {
 			return s.WebAuthnRemoveVirtualAuthenticator(ctx, "A1")
 		}},

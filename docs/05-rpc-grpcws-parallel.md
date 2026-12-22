@@ -115,7 +115,7 @@ func attachHandlers(a *app.App) {
 
 ### 3. Call from Portable UI Components
 
-- **Queries:** `feedRes := shared.LoadFeed.Resource(ctx, func(*rx.Track) shared.FeedReq { return shared.FeedReq{Limit: 10} })` (integrates automatically with `h.Suspense` / `h.Await` and client SWR caching/dedup; invalidate with `shared.LoadFeed.Invalidate(ctx, key)`).
+- **Queries:** `feedRes := shared.LoadFeed.Resource(ctx, func(*rx.Track) shared.FeedReq { return shared.FeedReq{Limit: 10} })` (integrates automatically with `h.Suspense` / `h.Await` and client SWR caching/dedup; invalidate with `shared.LoadFeed.Invalidate(ctx, key)`). Pass `rx.WithKeepOnError[shared.FeedResp]()`, or `rpc.WithKeepDataOnError(true)` to `rpc.UseQuery`, to [keep the old content when a refetch fails](02-reactivity-rx.md#keep-the-old-content-when-a-refetch-fails).
 - **Actions:** `createAct := shared.CreatePost.Bind(ctx)` returns an `*rx.Action[CreateReq, Post]` wired to the component's `Owner` (`createAct.Submit(req)`). Actions are blocked during SSR GET renders (`FW-RPC-ACTION-IN-SSR`).
 - **Streams:** `cancel := shared.LivePosts.Subscribe(ctx, req, onMsg, onErr)` subscribes to typed SSE streams with automatic cleanup on owner disposal.
 - **Multipart uploads:** `rpc.Upload[Out](ctx, path, fields, files...)`.

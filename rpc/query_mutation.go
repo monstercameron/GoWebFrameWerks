@@ -33,6 +33,7 @@ type queryHandleConfig struct {
 	hasInitial       bool
 	initialData      any
 	keepPreviousData bool
+	keepDataOnError  bool
 	initFetchVer     uint64
 	nextFetchSeq     func() uint64
 }
@@ -79,9 +80,21 @@ func WithInitialData[Out any](v Out) UseQueryOption {
 }
 
 // WithKeepPreviousData preserves the previous resolved value while refetching.
+// When the refetch fails, Data reports ok == false; see WithKeepDataOnError.
 func WithKeepPreviousData(keep bool) UseQueryOption {
 	return queryHandleOptFn(func(cfg *queryHandleConfig) {
 		cfg.keepPreviousData = keep
+	})
+}
+
+// WithKeepDataOnError keeps the last resolved value available after a failed
+// refetch, next to Err. When keep is true it includes WithKeepPreviousData. The
+// value is dropped when the failed load was for another input. Read Err
+// separately from Data, because Data stays true after an error. It is
+// rx.WithKeepOnError for a QueryHandle.
+func WithKeepDataOnError(keep bool) UseQueryOption {
+	return queryHandleOptFn(func(cfg *queryHandleConfig) {
+		cfg.keepDataOnError = keep
 	})
 }
 
@@ -194,7 +207,7 @@ func UseQuery[In, Out any](ctx context.Context, def *QueryDef[In, Out], input rx
 		return k
 	}
 
-	resOpts := make([]rx.ResourceOption[Out], 0, 2)
+	resOpts := make([]rx.ResourceOption[Out], 0, 3)
 	if cfg.hasInitial {
 		if typed, ok := cfg.initialData.(Out); ok {
 			resOpts = append(resOpts, rx.WithInitial(typed))
@@ -202,6 +215,9 @@ func UseQuery[In, Out any](ctx context.Context, def *QueryDef[In, Out], input rx
 	}
 	if cfg.keepPreviousData {
 		resOpts = append(resOpts, rx.WithKeepPrevious[Out]())
+	}
+	if cfg.keepDataOnError {
+		resOpts = append(resOpts, rx.WithKeepOnError[Out]())
 	}
 
 	h.res = rx.NewResourceSource[string, Out](ctx, keyGetter, func(fctx context.Context, key string) (Out, error) {

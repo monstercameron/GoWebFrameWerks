@@ -180,4 +180,13 @@ describe("sourceHref", () => {
     const href = m.sourceHref(T, 'a"b.go', 1);
     assert.ok(href && !href.includes('"'));
   });
+
+  test("the default template opens the absolute path", () => {
+    const D = m.DEFAULT_EDITOR_TEMPLATE;
+    assert.equal(m.sourceHref(D, "ui/app.go", 7, "/home/me/my shop/ui/app.go"), "vscode://file/home/me/my%20shop/ui/app.go:7");
+    assert.equal(m.sourceHref(D, "ui/app.go", 7, "C:/shop/ui/app.go"), "vscode://file/C:/shop/ui/app.go:7");
+    for (const path of [undefined, "", "/a/../b.go", "/a//b.go"]) {
+      assert.equal(m.sourceHref(D, "ui/app.go", 7, path), null, "no link without a usable path: " + path);
+    }
+  });
 });

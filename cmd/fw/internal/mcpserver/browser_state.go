@@ -149,7 +149,17 @@ type WebAuthnRequest struct {
 	Transport string `json:"transport,omitempty"`
 	// UserVerified is whether the user passes verification (default true).
 	UserVerified *bool `json:"userVerified,omitempty"`
+	// PRF is PRFNone (default), PRFSignIn or PRFCreate.
+	PRF string `json:"prf,omitempty"`
 }
+
+// Values of WebAuthnRequest.PRF: when a virtual authenticator answers the
+// WebAuthn prf extension. Real authenticators exist of all three kinds.
+const (
+	PRFNone   = "none"
+	PRFSignIn = "signin" // enabled at creation, results only at sign-in
+	PRFCreate = "create" // results at creation and at sign-in
+)
 
 // PasskeyCredential describes a credential of a virtual authenticator. The
 // private key is never returned.
@@ -318,13 +328,14 @@ func (s *Server) registerBrowserStateTools() {
 		})
 
 	s.registerStateTool("fw_webauthn",
-		"Virtual passkey authenticator in a managed browser. add creates one (CTAP2, resident keys, user verification) so passkey flows run with no hardware; list shows credentials without private keys; remove deletes one (or all); setUserVerified with userVerified false makes verification fail. Open the app on http://localhost:<port>/ because passkeys refuse IP addresses. Authenticators end with the session",
+		"Virtual passkey authenticator in a managed browser. add creates one (CTAP2, resident keys, user verification) so passkey flows run with no hardware; list shows credentials without private keys; remove deletes one (or all); setUserVerified with userVerified false makes verification fail. prf on add gives it the WebAuthn prf extension. Open the app on http://localhost:<port>/ because passkeys refuse IP addresses. Authenticators end with the session",
 		map[string]any{
 			"op":              map[string]any{"type": "string", "enum": []string{"add", "list", "remove", "setUserVerified"}},
 			"authenticatorId": strProp("Authenticator from add (default all for list and remove)"),
 			"protocol":        map[string]any{"type": "string", "enum": []string{"ctap2", "u2f"}},
 			"transport":       map[string]any{"type": "string", "enum": []string{"internal", "usb", "nfc", "ble"}},
 			"userVerified":    boolProp("Whether user verification succeeds (default true)"),
+			"prf":             map[string]any{"type": "string", "enum": []string{PRFNone, PRFSignIn, PRFCreate}, "description": "add: when the authenticator gives prf results: never (default), only at sign-in, or already at creation"},
 		}, []string{"op"},
 		func(ctx context.Context, hub AgentStateHub, sid string, args map[string]any) (any, *rpcError, error) {
 			var req WebAuthnRequest

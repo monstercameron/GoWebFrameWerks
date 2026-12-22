@@ -57,6 +57,7 @@ type elementInfo struct {
 	Element   string `json:"element"`
 	Ref       string `json:"ref"`
 	Name      string `json:"name"`
+	Text      string `json:"text"` // all of its text, hidden or not; focus stops only
 	Role      string `json:"role"`
 	OwnerID   uint64 `json:"ownerId"`
 	Component string `json:"component"`

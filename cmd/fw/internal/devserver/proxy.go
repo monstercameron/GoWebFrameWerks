@@ -1,6 +1,7 @@
 package devserver
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/rand"
@@ -215,7 +216,7 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 			_ = root.Close()
 			if readErr == nil {
 				if strings.HasSuffix(strings.ToLower(relSlash), ".html") {
-					serveFallbackHTML(w, r, data, browserToken, devHost, strictCSP, stateSnapshot, isolation)
+					serveFallbackHTML(w, r, http.StatusOK, data, browserToken, devHost, strictCSP, stateSnapshot, isolation)
 					return
 				}
 				if ct := devAssetContentType(relSlash, data); ct != "" {
@@ -235,35 +236,44 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 	}
 
 	// Default dev HTML shell referencing wasm_exec.js, built loader from manifest, and /_fw/dev/client.js.
-	if _, built := readDevManifest(projectDir, distDir); !built {
-		// No dev build exists yet, so the shell's scripts would 404. Say what is
-		// happening instead; the page loads the app once the build is ready.
-		state, message := "", ""
-		if len(status) > 0 && status[0] != nil {
-			state, message = status[0]()
+	state, message := "", ""
+	if len(status) > 0 && status[0] != nil {
+		state, message = status[0]()
+	}
+	if _, built := readDevManifest(projectDir, distDir); !built || state == "error" {
+		// Without a dev build the shell's scripts would 404, and after a failure
+		// they can be those of an earlier run. Say what is happening instead; the
+		// page loads the app once the build is ready.
+		code := http.StatusOK
+		if state == "error" {
+			code = http.StatusInternalServerError
 		}
-		serveFallbackHTML(w, r, buildDevStatusHTML(state, message), browserToken, devHost, strictCSP, stateSnapshot, isolation)
+		serveFallbackHTML(w, r, code, buildDevStatusHTML(state, message), browserToken, devHost, strictCSP, stateSnapshot, isolation)
 		return
 	}
-	serveFallbackHTML(w, r, buildDevFallbackHTML(projectDir, distDir), browserToken, devHost, strictCSP, stateSnapshot, isolation)
+	serveFallbackHTML(w, r, http.StatusOK, buildDevFallbackHTML(projectDir, distDir), browserToken, devHost, strictCSP, stateSnapshot, isolation)
 }
 
-// serveFallbackHTML writes an HTML page served by the dev fallback. Each response
+// serveFallbackHTML writes an HTML page served by the dev fallback, with status code. Each response
 // gets a fresh style nonce. The client framework takes its nonce from an existing
 // style[nonce] or script[nonce] element, so the page carries an empty
 // <style data-fw-css> with that nonce, and the CSP allows exactly that nonce.
-func serveFallbackHTML(w http.ResponseWriter, r *http.Request, page []byte, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) {
+func serveFallbackHTML(w http.ResponseWriter, r *http.Request, code int, page []byte, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) {
 	nonce, err := newCSPNonce()
 	if err != nil {
 		http.Error(w, "generate CSP nonce", http.StatusInternalServerError)
 		return
+	}
+	if browserToken == "" {
+		// The preview listener does not serve the dev client.
+		page = bytes.Replace(page, []byte(devClientScript), nil, 1)
 	}
 	body := injectDevMeta(page, browserToken, stateSnapshot)
 	body = insertIntoHead(body, `<style data-fw-css nonce="`+html.EscapeString(nonce)+`"></style>`)
 	applyDevFallbackCSPHeaders(w.Header(), devHost, strictCSP, nonce)
 	applyDevIsolationHeaders(w.Header(), isolation)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(code)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
 	}
@@ -314,10 +324,9 @@ func buildDevFallbackHTML(projectDir, distDir string) []byte {
   <div id="app"></div>
   <script src="/_fw/assets/%s" defer></script>
   <script src="/_fw/assets/%s" defer></script>
-  <script src="/_fw/dev/client.js" defer></script>
-</body>
+%s</body>
 </html>
-`, headExtra.String(), html.EscapeString(wasmExec), html.EscapeString(loader)))
+`, headExtra.String(), html.EscapeString(wasmExec), html.EscapeString(loader), devClientScript))
 }
 
 func serveDistAsset(w http.ResponseWriter, r *http.Request, projectDir, distDir, rawRel, isolation string) {

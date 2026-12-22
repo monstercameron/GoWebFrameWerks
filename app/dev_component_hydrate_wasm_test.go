@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 // TestHydrateRetagsOwnerAttr pins that hydration replaces the server's
@@ -81,6 +83,51 @@ func TestHydrateRetagsOwnerAttr(t *testing.T) {
 			}
 			if !strings.Contains(html, `data-fw-owner="900001"`) {
 				t.Errorf("hydration rewrote data-fw-owner outside fwdev:\n%s", html)
+			}
+		})
+	}
+}
+
+// TestHydrateBlockBeforeTrailingStaticElement checks a branch that ends in a
+// static element after a reactive block. A dev build also visits that element,
+// to replace its owner ID, so the block must move the cursor past its own
+// markers and leave the element, not a marker comment, for the visit.
+func TestHydrateBlockBeforeTrailingStaticElement(t *testing.T) {
+	static := &view.ElementNode{Tag: "div", Items: []view.Item{
+		view.Attr{Name: "data-fw-owner", Value: "101", Set: true}, view.TextNode{Content: "end"},
+	}}
+	for _, tc := range []struct {
+		name string
+		node func(n *rx.Signal[int]) h.Node
+		ssr  string
+		want string
+	}{
+		{"number", func(n *rx.Signal[int]) h.Node { return h.TextInt(n.Get) }, `<!--$0.0-->0<!--/0.0-->`, "1end"},
+		{"if", func(n *rx.Signal[int]) h.Node {
+			return h.If(func(t *rx.Track) bool { return n.Get(t) > 0 }, func(context.Context) h.Node { return h.P(h.T("on")) })
+		}, `<!--$0.0--><!--/0.0-->`, "onend"},
+		{"key", func(n *rx.Signal[int]) h.Node {
+			return h.Key(n.Get, func(_ context.Context, v int) h.Node { return h.P(h.TextInt(rx.New(v).Get)) })
+		}, `<!--$0.0--><!--$0.0.0--><!--$0.0.0:K:0--><p><!--$0.0.0:K:0.0-->0</p><!--/0.0.0:K--><!--/0.0.0--><!--/0.0-->`, "1end"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newFakeDOM(t)
+			var reported []error
+			a := &App{onError: func(_ context.Context, err error) { reported = append(reported, err) }}
+			ctx, owner, rt := newTestWasmRuntime(t, a)
+			defer owner.Dispose()
+			n := rx.New(0)
+			root := d.makeDiv("app")
+			root.Set("innerHTML", `<!--$0-->`+tc.ssr+`<div data-fw-owner="900001">end</div><!--/0-->`)
+			err := hydrateRoot(ctx, rt, root, h.If(rx.New(true).Get, func(context.Context) h.Node {
+				return h.Fragment(tc.node(n), static)
+			}))
+			if err != nil || len(reported) != 0 {
+				t.Fatalf("hydrateRoot() = %v, reported %v, want no error", err, reported)
+			}
+			n.Set(1)
+			if got := root.Get("textContent").String(); got != tc.want {
+				t.Errorf("got text %q after the update, want %q", got, tc.want)
 			}
 		})
 	}

@@ -49,8 +49,8 @@ type replayState[T comparable] struct {
 // attached to each time trigger changes value, without remounting it. The
 // element keeps its DOM identity, value, selection, focus and ARIA attributes:
 // the effect only runs a Web Animation with no fill, so existing transforms
-// are restored when it ends. The effect's Enter keyframes, Duration and
-// Easing are used, so any Transition such as Fade or a custom value works.
+// are restored when it ends. The effect's Enter keyframes, Duration,
+// Easing and Delay are used, so any Transition such as Fade or a custom value works.
 //
 // trigger may be any comparable reactive value, such as a version counter or
 // a status; a nil trigger plays only on mount (with ReplayOnMount). A running
@@ -142,7 +142,7 @@ func (st *replayState[T]) play() {
 	if d <= 0 {
 		d = defaultPresetDuration
 	}
-	a := st.animate(el, st.effect.Enter, graphics.AnimOptions{Duration: d, Easing: st.effect.Easing})
+	a := st.animate(el, st.effect.Enter, graphics.AnimOptions{Duration: d, Easing: st.effect.Easing, Delay: st.effect.Delay})
 
 	st.mu.Lock()
 	if st.gen != gen || st.closed {

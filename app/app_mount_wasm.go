@@ -10,6 +10,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/clientmount"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
@@ -109,12 +110,8 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		return false
 	})
 
-	if a.parallel != nil {
-		rootCtx = a.parallel.BindRuntime(rootCtx)
-		rootOwner.OnCleanup(func() {
-			_ = a.parallel.Close()
-		})
-	}
+	cfg := a.clientConfig()
+	rootCtx = cfg.BindParallel(rootCtx, rootOwner)
 
 	boot, hasBoot := parseBootPayload(rt)
 	versionSkew := false
@@ -135,26 +132,9 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		}
 	}
 
-	if a.bindI18n != nil {
-		bootLocale := ""
-		if hasBoot {
-			bootLocale = boot.locale
-		}
-		rootCtx = a.bindI18n(rootCtx, bootLocale)
-	}
-	if a.bindFlags != nil {
-		var bootFlags map[string]bool
-		if hasBoot {
-			bootFlags = boot.flags
-		}
-		rootCtx = a.bindFlags(rootCtx, bootFlags)
-	}
+	// boot is empty without a boot payload, which leaves the configured defaults.
 	rootCtx = withDOMPersistBag(rootCtx, rt)
-	if a.setupFn != nil {
-		if next := a.setupFn(rootCtx); next != nil {
-			rootCtx = next
-		}
-	}
+	rootCtx = cfg.BindContext(rootCtx, boot.locale, boot.flags)
 	if a.onClientStart != nil {
 		a.onClientStart(rootCtx, clientBuild)
 	}
@@ -167,32 +147,9 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 
 	initialURL := currentWindowURL(rt.js.win, a.mux != nil && a.mux.HashMode())
 
-	var (
-		pageMu    sync.Mutex
-		pageOwner *rx.Owner
-	)
-
+	pages := clientmount.NewPages(rootCtx, rootOwner)
 	swapPage := func(node h.Node, res *router.MatchResult, hydrate bool) {
-		var po *rx.Owner
-		if res != nil {
-			po = res.PageOwner()
-		}
-		if po == nil {
-			po = rootOwner.NewChild()
-		}
-
-		pageMu.Lock()
-		prev := pageOwner
-		pageOwner = po
-		pageMu.Unlock()
-		if prev != nil && prev != po {
-			prev.Dispose()
-		}
-
-		pageCtx := rx.WithOwner(rootCtx, po)
-		if res != nil && res.Context != nil {
-			pageCtx = router.WithContext(pageCtx, res.Context)
-		}
+		pageCtx := pages.Enter(res)
 
 		rxinternal.BeginMount(rt.rxRT)
 		defer rxinternal.EndMount(rt.rxRT)
@@ -201,15 +158,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 			if err := hydrateRoot(pageCtx, rt, mountEl, node); err != nil {
 				rt.reportError(pageCtx, err)
 				// Clean scoped fallback to CSR mount.
-				po.Dispose()
-				pageMu.Lock()
-				po = rootOwner.NewChild()
-				pageOwner = po
-				pageMu.Unlock()
-				pageCtx = rx.WithOwner(rootCtx, po)
-				if res != nil && res.Context != nil {
-					pageCtx = router.WithContext(pageCtx, res.Context)
-				}
+				pageCtx = pages.Restart(res)
 				rt.head.reset()
 				mountEl.Set("textContent", "")
 				mountEl.Call("removeAttribute", "data-fw-root")
@@ -232,16 +181,6 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		_, _ = mountRootNode(pageCtx, rt, mountEl, node)
 	}
 
-	rootOwner.OnCleanup(func() {
-		pageMu.Lock()
-		po := pageOwner
-		pageOwner = nil
-		pageMu.Unlock()
-		if po != nil {
-			po.Dispose()
-		}
-	})
-
 	onCommit := func(res *router.MatchResult, node h.Node) {
 		swapPage(node, res, false)
 		if a.mux != nil && a.mux.A11yFocus() {
@@ -251,7 +190,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 
 	var rc *router.Context
 	if a.mux != nil {
-		rc = a.mux.Bind(rootCtx, initialURL, onCommit)
+		rc = pages.BindRouter(a.mux, initialURL, onCommit)
 		if hasBoot && !versionSkew && len(boot.routeLoaders) > 0 {
 			if a.bootCodec != nil {
 				rc.SetCodec(a.bootCodec)
@@ -263,30 +202,21 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 			}
 			rc.SetBootData(boot.routeLoaders)
 		}
-		rootCtx = router.WithContext(rootCtx, rc)
+		rootCtx = pages.Context()
 	}
 
 	var initialNode h.Node = h.None()
 	var matchRes *router.MatchResult
 	if a.mux != nil {
-		res, err := a.mux.Resolve(rootCtx, initialURL)
+		res, node, err := pages.Open(a.mux, rc, initialURL, false, rt.reportError)
 		if err != nil {
 			return err
 		}
-		matchRes = res
 		if res.Redirect != nil && res.Redirect.External {
 			rt.js.win.Get("location").Call("replace", res.Redirect.Target)
 			return nil
 		}
-		po := rootOwner.NewChild()
-		pageCtx := rx.WithOwner(rootCtx, po)
-		var renderErr error
-		initialNode, renderErr = res.Render(pageCtx)
-		if renderErr != nil {
-			rt.reportError(pageCtx, renderErr)
-		}
-		res.SetPageOwner(po)
-		rc.CommitMatch(res)
+		matchRes, initialNode = res, node
 	}
 
 	hasSSRRoot := !versionSkew && mountEl.Call("hasAttribute", "data-fw-root").Bool()
@@ -450,19 +380,7 @@ func currentWindowURL(win js.Value, hashMode bool) string {
 	if jsNil(loc) {
 		return "/"
 	}
-	if hashMode {
-		hash := strings.TrimPrefix(loc.Get("hash").String(), "#")
-		if hash == "" {
-			return "/"
-		}
-		return hash
-	}
-	path := normalizeIndexPath(loc.Get("pathname").String())
-	u := path + loc.Get("search").String() + loc.Get("hash").String()
-	if u == "" {
-		return "/"
-	}
-	return u
+	return startURL(loc.Get("pathname").String(), loc.Get("search").String(), loc.Get("hash").String(), hashMode)
 }
 
 func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {

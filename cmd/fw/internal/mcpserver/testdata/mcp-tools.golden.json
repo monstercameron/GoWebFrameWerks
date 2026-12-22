@@ -2902,6 +2902,15 @@
           ],
           "type": "string"
         },
+        "prf": {
+          "description": "add: when the authenticator gives prf results: never (default), only at sign-in, or already at creation",
+          "enum": [
+            "none",
+            "signin",
+            "create"
+          ],
+          "type": "string"
+        },
         "protocol": {
           "enum": [
             "ctap2",

@@ -373,11 +373,13 @@ func compileClientWasm(ctx context.Context, opts BuildOptions, outWasm string) (
 	combined := append(stdout.Bytes(), stderr.Bytes()...)
 	diags := diag.ParseGoBuildJSON(combined, opts.ProjectDir)
 	if err != nil {
-		if len(diags) == 0 {
+		// An error outside the source, such as a missing TMPDIR or a full disk,
+		// names no file and line. Pass on what the go command said.
+		if text := diag.GoBuildText(combined); len(diags) == 0 && text != "" {
 			diags = append(diags, diag.Diagnostic{
 				Code:     "FW-BUILD-TYPE",
 				Severity: "error",
-				Message:  strings.TrimSpace(string(combined)),
+				Message:  text,
 			})
 		}
 		return diags, nil, fmt.Errorf("go build wasm failed: %w", err)

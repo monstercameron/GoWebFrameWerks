@@ -14,6 +14,9 @@ const (
 	failedReloadSeconds   = 3
 )
 
+// devClientScript loads the dev client in the pages fw dev writes itself.
+const devClientScript = `  <script src="/_fw/dev/client.js" defer></script>` + "\n"
+
 // buildDevStatusHTML is the page the dev fallback serves while the first build
 // is running or after it failed. It names no wasm, loader or other build asset,
 // since none exist yet. It loads the dev client, which connects the page to fw
@@ -24,7 +27,7 @@ func buildDevStatusHTML(state, message string) []byte {
 	switch state {
 	case "error":
 		title = "Build failed"
-		body = `<p>fw dev could not build the app. Fix the error and save the file; this page loads the app once the build succeeds.</p>` +
+		body = `<p>fw dev could not build or start the app. Fix the error and save the file; this page loads the app once the build succeeds.</p>` +
 			`<pre>` + html.EscapeString(message) + `</pre>`
 		refresh = failedReloadSeconds
 	case "ready":
@@ -52,8 +55,7 @@ func buildDevStatusHTML(state, message string) []byte {
   <h1>` + html.EscapeString(title) + `</h1>
   ` + body + `
   </main>
-  <script src="/_fw/dev/client.js" defer></script>
-</body>
+` + devClientScript + `</body>
 </html>
 `)
 }

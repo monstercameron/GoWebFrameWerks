@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.20.0",
+  "currentVersion": "1.21.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -5624,6 +5624,135 @@
           "package": "devtools",
           "topic": "Break",
           "hint": "In fwdev builds an unconfigured Break in a person's tab runs a debugger statement. Agent sessions only record."
+        }
+      ]
+    },
+    {
+      "version": "1.21.0",
+      "date": "2026-12-22",
+      "summary": "Passkey PRF, measured virtual lists, printing, photo shrinking and previews of held bytes, notification addresses, testkit.MountApp, kept data after failed refetches, and fw dev build failures that always say why",
+      "added": [
+        {
+          "package": "router",
+          "symbol": "Context.ReplaceRedirect",
+          "kind": "method",
+          "summary": "Shows the target of a local guard redirect in the current history entry, for code that resolves the first URL itself."
+        },
+        {
+          "package": "rpc",
+          "symbol": "WithKeepDataOnError",
+          "kind": "func",
+          "summary": "Keeps the last value of a query next to Err after a failed refetch of the same input."
+        },
+        {
+          "package": "rx",
+          "symbol": "WithKeepOnError",
+          "kind": "func",
+          "summary": "Keeps the last value of a Resource next to Err after a failed refetch of the same source key."
+        },
+        {
+          "package": "testkit",
+          "symbol": "Env.MountApp",
+          "kind": "method",
+          "summary": "Starts an *app.App at InitialURL the way App.Mount does in a browser, without server HTML."
+        },
+        {
+          "package": "testkit",
+          "symbol": "TestDOM.Router",
+          "kind": "method",
+          "summary": "Returns the router context of the mounted app, to read the route and to navigate."
+        },
+        {
+          "package": "virtual",
+          "symbol": "Options.Measure",
+          "kind": "field",
+          "summary": "Lays out rows whose height is only known once drawn."
+        },
+        {
+          "package": "web/device",
+          "symbol": "File.Shrink",
+          "kind": "method",
+          "summary": "Makes a picture smaller and upright in the browser before its bytes enter Wasm memory."
+        },
+        {
+          "package": "web/device",
+          "symbol": "OpenBlob",
+          "kind": "func",
+          "summary": "Shows a picture or PDF held as bytes in a new tab."
+        },
+        {
+          "package": "web/device",
+          "symbol": "PreviewBytes",
+          "kind": "func",
+          "summary": "Makes a previewable address for a picture held as bytes."
+        },
+        {
+          "package": "web/device",
+          "symbol": "Print",
+          "kind": "func",
+          "summary": "Opens the print window once pending renders are in the DOM."
+        },
+        {
+          "package": "web/observers",
+          "symbol": "ObserveResizeGroup",
+          "kind": "func",
+          "summary": "Watches many elements with one ResizeObserver."
+        },
+        {
+          "package": "auth",
+          "symbol": "PasskeyPRF",
+          "kind": "type",
+          "summary": "Asks a passkey for WebAuthn PRF key material, so it can unlock data encrypted on the device."
+        },
+        {
+          "package": "router",
+          "symbol": "Context.Arrival",
+          "kind": "method",
+          "summary": "Says how the user reached the page: first load, link, Back or Forward, or reload."
+        },
+        {
+          "package": "web/graphics",
+          "symbol": "AnimOptions.Delay",
+          "kind": "field",
+          "summary": "The wait before an animation starts."
+        },
+        {
+          "package": "anim",
+          "symbol": "Transition.Delay",
+          "kind": "field",
+          "summary": "The wait before the enter animation; ExitDelay is the wait before the exit."
+        },
+        {
+          "package": "anim",
+          "symbol": "WithDelay",
+          "kind": "func",
+          "summary": "Sets the enter delay of a transition preset."
+        },
+        {
+          "package": "anim",
+          "symbol": "WithExitDelay",
+          "kind": "func",
+          "summary": "Sets the exit delay of a transition preset."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "testkit",
+          "topic": "Accessible names",
+          "hint": "ByRole, FindByRole, TryFindByRole and ByLabel leave out text hidden from assistive technology and collapse white space, as browsers do. Remove decoration from the names your tests look up."
+        },
+        {
+          "package": "router",
+          "topic": "Reads in a page function",
+          "hint": "PathValue, Query and QueryAll return the values of the page being built, not those of the page being left."
+        },
+        {
+          "package": "cmd/fw",
+          "topic": "fw dev without an app server",
+          "hint": "Pages answer 500 with the reason instead of 200."
         }
       ]
     }

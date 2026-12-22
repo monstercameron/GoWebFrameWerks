@@ -107,6 +107,32 @@ h.ImagePreview(file.Peek().PreviewURL(ctx), "Your photo")
 
 The URL is made once with `URL.createObjectURL` and revoked when the `rx.Owner` of `ctx` is disposed. On native targets, and without an owner, it is the zero value and no `src` is rendered. A page with the framework's default Content-Security-Policy blocks the image, because that policy has no `img-src`. Add `app.WithImagePreviews()` to `a.Handler(...)`, which appends `img-src 'self' blob:`. If your server or proxy writes its own policy, add the same `img-src 'self' blob:` directive there.
 
+### Showing a file the app holds as bytes
+
+An app that keeps files itself, for example encrypted in IndexedDB, has `[]byte` and no browser file. `device.PreviewBytes` makes the same sealed preview from bytes, and `device.OpenBlob` shows a picture or a PDF in a new tab:
+
+<!-- docsnippets:skip fragment: loadBill and message are declared by the application -->
+
+```go
+h.OnClick(func(h.Event) {
+	app.Go(ctx, func(ctx context.Context) {
+		data, err := loadBill(ctx) // read from storage after the press
+		if err == nil {
+			err = device.OpenBlob(ctx, "bill.pdf", "application/pdf", data)
+		}
+		if errors.Is(err, device.ErrBlocked) {
+			message.Set("The browser blocked the new tab. Press the button again.")
+		}
+	})
+})
+```
+
+- **Types.** A blob URL has the app's own origin, so both functions take only types that browsers draw and never run: `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `image/avif`, and `application/pdf` for `OpenBlob`. The type must match exactly, without parameters, capitals or spaces, and the first bytes must belong to it. For anything else `OpenBlob` returns `device.ErrUnsupportedType` and `PreviewBytes` returns the zero value, which `IsZero` reports.
+- **Memory files.** `device.NewMemoryFile(name, type, data).PreviewURL(ctx)` follows the rules of `PreviewBytes`.
+- **Timing.** Browsers allow a new tab for a few seconds after a press, and the limit differs between browsers. After that `OpenBlob` returns `device.ErrBlocked`, so let the person press again.
+- **Policy.** `PreviewBytes` needs `app.WithImagePreviews()`, like every preview. `OpenBlob` works with the default policy.
+- **Lifetime.** The new tab has no `window.opener`. Its URL stays valid until the tab is closed or the app's page goes away. A browser without a PDF viewer downloads the PDF instead.
+
 ### Static & Edge Hosts (`fw export --target <host>`)
 
 Generate ready-to-deploy static bundles and host config files with `fw export`:

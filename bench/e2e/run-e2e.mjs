@@ -896,6 +896,18 @@ const A11Y_AUDIT_EXPR = `(() => {
     }
     return true;
   };
+  // Text that assistive technology hears: hidden text is left out, unless node
+  // is itself hidden and read because aria-labelledby names it (accname 2A).
+  const exposedText = (node) => {
+    const readHidden = !isVisible(node);
+    const walk = (n) => {
+      if (n.nodeType === 3) return n.nodeValue || "";
+      if (n.nodeType !== 1 || (!readHidden && !isVisible(n))) return "";
+      const label = (n.getAttribute("aria-label") || "").trim();
+      return label ? " " + label + " " : Array.from(n.childNodes, walk).join("");
+    };
+    return walk(node).trim();
+  };
   const getAccessibleName = (el) => {
     const ariaLabel = (el.getAttribute("aria-label") || "").trim();
     if (ariaLabel) return ariaLabel;
@@ -906,13 +918,13 @@ const A11Y_AUDIT_EXPR = `(() => {
         .split(/\\s+/)
         .map((id) => {
           const target = id ? document.getElementById(id) : null;
-          return target ? (target.textContent || "").trim() : "";
+          return target ? exposedText(target) : "";
         })
         .filter(Boolean);
       if (parts.length > 0) return parts.join(" ");
     }
 
-    const inner = (typeof el.innerText === "string" ? el.innerText : el.textContent || "").trim();
+    const inner = exposedText(el);
     if (inner) return inner;
 
     const title = (el.getAttribute("title") || "").trim();
@@ -920,6 +932,7 @@ const A11Y_AUDIT_EXPR = `(() => {
 
     const imgs = el.querySelectorAll("img[alt]");
     for (const img of imgs) {
+      if (!isVisible(img)) continue;
       const alt = (img.getAttribute("alt") || "").trim();
       if (alt) return alt;
     }
@@ -933,7 +946,7 @@ const A11Y_AUDIT_EXPR = `(() => {
         text += " " + (node.nodeValue || "");
         return;
       }
-      if (node.nodeType !== 1) return;
+      if (node.nodeType !== 1 || !isVisible(node)) return;
       const t = (node.tagName || "").toLowerCase();
       if (t === "input" || t === "select" || t === "textarea") return;
       for (const child of node.childNodes) walk(child);
@@ -951,7 +964,7 @@ const A11Y_AUDIT_EXPR = `(() => {
         .split(/\\s+/)
         .map((id) => {
           const target = id ? document.getElementById(id) : null;
-          return target ? (target.textContent || "").trim() : "";
+          return target ? exposedText(target) : "";
         })
         .filter(Boolean);
       if (parts.length > 0) return parts.join(" ");

@@ -189,6 +189,8 @@ func FuzzFastMountSerializeHTML(f *testing.F) {
 	f.Add("textarea", "srcdoc", "<script>1</script>", "</textarea><img src=x onerror=1>", "vbscript:msgbox(1)", "data:text/html,<script>1</script> 1x")
 	f.Add("a", "onmouseover", "alert(1)", "A & B < C > D", "data:image/svg+xml,<svg onload=1>", ", , ")
 	f.Add("script", "values", "javascript:alert(1);https://ok.test", "body", "http://example.com", "https://cdn.test/1.png 100w")
+	f.Add("A", "vAlues", "0jAvAsCript:", "0", "0", "0")
+	f.Add("a", "to", "x/javascript:", "0", "/?q=javascript:", "a.png?javascript: 1x")
 
 	f.Fuzz(func(t *testing.T, tag, attrName, attrVal, text, urlVal, srcsetVal string) {
 		root := &view.ElementNode{
@@ -326,13 +328,51 @@ func assertFastHTMLInvariants(t *testing.T, htmlOut string) {
 				}
 
 				if isSensitiveFastURLAttr(attrName) {
-					decoded := stdhtml.UnescapeString(rawVal)
-					norm := stripControlsAndSpaces(strings.ToLower(decoded))
-					if strings.Contains(norm, "javascript:") || strings.Contains(norm, "vbscript:") {
+					if hasScriptScheme(attrName, stdhtml.UnescapeString(rawVal)) {
 						t.Fatalf("executable script scheme survived in %q=%q (%q)", attrName, rawVal, htmlOut)
 					}
 				}
 			}
+		}
+	}
+}
+
+// hasScriptScheme reports whether a browser would run one of the addresses in
+// val as a script. A scheme counts only at the start of an address:
+// "0javascript:" and "/?q=javascript:" are relative addresses.
+func hasScriptScheme(attrName, val string) bool {
+	urls := []string{val}
+	switch strings.ToLower(attrName) {
+	case "values":
+		urls = strings.Split(val, ";")
+	case "srcset":
+		urls = strings.Split(val, ",")
+	}
+	for _, u := range urls {
+		norm := stripControlsAndSpaces(strings.ToLower(u))
+		if strings.HasPrefix(norm, "javascript:") || strings.HasPrefix(norm, "vbscript:") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHasScriptScheme(t *testing.T) {
+	for _, tc := range []struct {
+		attr, val string
+		want      bool
+	}{
+		{"href", "javascript:alert(1)", true},
+		{"href", " \x01Java\tScript:alert(1)", true},
+		{"src", "vbscript:x", true},
+		{"values", "0; javascript:alert(1)", true},
+		{"srcset", "a.png 1x, javascript:alert(1) 2x", true},
+		{"vAlues", "0jAvAsCript:", false},
+		{"href", "/?q=javascript:", false},
+		{"to", "https://example.com/#vbscript:", false},
+	} {
+		if got := hasScriptScheme(tc.attr, tc.val); got != tc.want {
+			t.Errorf("hasScriptScheme(%q, %q) = %v, want %v", tc.attr, tc.val, got, tc.want)
 		}
 	}
 }

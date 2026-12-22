@@ -17,7 +17,7 @@ All 18 `web/*` packages live under `github.com/monstercameron/GoWebFrameWerks/we
 | `web/pwa` | Service Worker `Register`, reactive `Online(ctx)`, `Install(ctx)` prompt, `ClearUserCaches`, durable `MutationQueue[T]` with conflict handling, and server-side `ManifestJSON`/`ServiceWorkerJS` (wired via `app.WithPWA`). | `pwa.NewController()` + `pwa.WithController(ctx, c)` |
 | `web/realtime` | `DialWebSocket` (exponential `BackoffDelay` + jitter reconnect), `OpenEventSource` (SSE with `LastEventID`), and `OpenChannel` (`BroadcastBus` cross-tab pub/sub, `TypedChannel`, `LeaderElection`, `Presence`). | `realtime.NewBroadcastHub()` + `OpenChannelWithHub` |
 | `web/observers` | Reactive `ObserveIntersection`, `ScrollSpy(ctx, sectionIDs, fn)` (calls `fn` with the id of the section in the top 40% of the viewport), `ObserveResize`, `ObserveMutation`, `MediaQuery`, `ReducedMotion`, `PrefersDark`, `PrefersHighContrast`, `ViewportSize`, `WindowFocused`, `PageVisibility`, `OnBeforeUnload`, `OnPageHide`. | `observers.NewMocks()` + `observers.WithMocks(ctx, m)` |
-| `web/device` | Clipboard text & images (``ClipboardReadText`/`ClipboardWriteText`, `ClipboardWriteTextAsync` (the portable copy for a click handler: it reports a failure such as `ErrPermissionDenied` or `ErrUnavailable` to a callback and records on the Mock), `ReadClipboardImage`/`WriteClipboardImage`), Geolocation (`CurrentPosition`, `WatchPosition`), Pointer Lock (`RequestPointerLock`, `ExitPointerLock`, `PointerLocked`), rich Notifications (`ShowNotification`, `ShowNotificationWithOptions`, `RequestNotificationPermission`), App Badging (`SetAppBadge`, `ClearAppBadge`), Web Share (`Share`/`CanShare`), Fullscreen, Permissions, Wake Lock, Gamepads, `Network`, `ScreenOrientation`, `HardwareConcurrency`, `PreferredLanguages`, `Vibrate`, `DownloadBlob`, `OpenFile`/`SaveFile`, and `BindFiles`. | `device.NewMock()` + `device.WithMock(ctx, m)` |
+| `web/device` | Clipboard text & images (``ClipboardReadText`/`ClipboardWriteText`, `ClipboardWriteTextAsync` (the portable copy for a click handler: it reports a failure such as `ErrPermissionDenied` or `ErrUnavailable` to a callback and records on the Mock), `ReadClipboardImage`/`WriteClipboardImage`), Geolocation (`CurrentPosition`, `WatchPosition`), Pointer Lock (`RequestPointerLock`, `ExitPointerLock`, `PointerLocked`), rich Notifications (`ShowNotification`, `ShowNotificationWithOptions`, `RequestNotificationPermission`), App Badging (`SetAppBadge`, `ClearAppBadge`), Web Share (`Share`/`CanShare`), Fullscreen, Permissions, Wake Lock, Gamepads, `Network`, `ScreenOrientation`, `HardwareConcurrency`, `PreferredLanguages`, `Vibrate`, `DownloadBlob`, printing (`Print`, `PrintWithOptions`), `PreviewBytes` and `OpenBlob` (show a picture or a PDF the app holds as bytes; only types a browser never runs), `OpenFile`/`SaveFile`, `BindFiles`, and `File.Shrink` (a smaller, upright copy of a picture, made in the browser before its bytes enter Wasm memory). | `device.NewMock()` + `device.WithMock(ctx, m)` |
 | `web/media` | Camera/microphone capture (`UserMedia`), chunked recording (`NewRecorder`, `IsTypeSupported`), and OS media controls (`SetMediaSession`, `SetPlaybackState`) with automatic `rx.Owner` cleanup. | `media.WithProvider(ctx, p)` / `media.SetProvider` |
 | `web/push` | Client `PushManager` subscriptions (`Subscribe`, `Subscription`, `Unsubscribe`, `Supported`) plus zero-dependency server-side RFC 8291 (`aes128gcm`) `EncryptPayload`, RFC 8292 `GenerateVAPIDKeys` / `BuildVAPIDHeader`, and `Send`. | `push.NewClientController()` + `push.WithClientController` & `DecryptPayloadForTest` |
 | `web/vitals` | Real-User Core Web Vitals (`Observe` for LCP, INP, CLS, FCP, TTFB), official Google thresholds (`Rate`), W3C session-window `CLSAccumulator`, and P98 `INPAccumulator`. | `vitals.NewReporter()` + `vitals.WithReporter(ctx, r)` |
@@ -89,6 +89,56 @@ theme.Remove()      // expires the cookie and resets the signal to "light"
 
 On the server, cookies belong to the request. During SSR, a `CookieSignal` or `Cookie` call reads the visitor's cookies, and a `Set` stays in that render. To send a cookie to the browser with the SSR response, call `rpc.SetCookie` (see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md#reading-the-request-during-ssr-appcookie-appheader-rpccookie)).
 
+### Printing the Page (`device.Print`, `device.PrintWithOptions`)
+
+`device.Print(ctx)` opens the browser's print window and returns when it has closed. Updates made before the call are in the DOM first, so a page can show a version meant for paper, print it, and go back:
+
+```go
+paper := rx.New(false) // the page shows its paper version while true
+notice := rx.New("")
+
+h.Button(h.T("Print or save as PDF"), h.Click(func() {
+	paper.Set(true)
+	app.Go(ctx, func(ctx context.Context) {
+		err := device.PrintWithOptions(ctx, device.PrintOptions{Title: "Invoice 2026-041"})
+		paper.Set(false)
+		if errors.Is(err, device.ErrUnavailable) {
+			notice.Set("This browser cannot print the page.")
+		}
+	})
+}))
+```
+
+- **It blocks.** Call it from `app.Go`, not directly in an event handler or an effect, and pass the component's context so that it can find the pending renders.
+- **`Title`** replaces `document.title` while printing, because browsers offer it as the name of the PDF file. The old title comes back on success, on an error and on cancellation. A title the page itself sets in the meantime stays.
+- **Closing.** Desktop browsers stop the page until the window closes. Mobile browsers return at once, so there the call waits for `afterprint`. Some send that event early or never. Without it, the call returns when the user is back on the page, and after two minutes on a visible page at the latest.
+- **`ErrUnavailable`** means that no print window opened: on a server, or in a browser that ignores `window.print` (sandboxed frames, some in-app browsers). A `nil` result does not say that the user printed; browsers do not report that.
+- **Tests.** `device.NewMock()` records calls in `Prints`, returns `PrintErr`, and calls `OnPrint` with the page as it would be printed. Headless Chrome opens no window and never sends `afterprint`, so replace `window.print` in browser tests.
+
+### Notifications That Open an Address (`device.NotificationOptions.URL`)
+
+Set `URL` to say where a press on a notification leads:
+
+```go
+_, err := device.ShowNotificationWithOptions(ctx, device.NotificationOptions{
+	Title: "Reminder",
+	Body:  "Your order is ready",
+	URL:   "/notifications?open=7",
+})
+if err != nil {
+	log.Print(err) // no permission, or an address of another origin
+}
+```
+
+- It works through the `Notification` constructor and through the service worker that `pwa.ServiceWorkerJS` makes (served by `app.WithPWA`). The service worker also opens the address when the page has been closed since. A press on a push notification does the same with the `url` of its payload (`push.PushMessage.URL`).
+- A press focuses an open window of the app, and the router takes it to the address without a full load. If the router has no such route, or the page does not answer, the address is loaded in that window. A new window opens only when there is none. Without a `URL`, a press on a notification from the service worker focuses the open window where it is, or opens the start of the app.
+- Only addresses of the app's own origin are accepted. `ShowNotificationWithOptions` returns `ErrInvalidNotificationURL` for any other, and the service worker checks again, because a push payload is not trusted.
+- With a base path (`<base href="/repo/">`, as `fw export --base` writes), `/notifications` opens `/repo/notifications`. The service worker uses its scope as the base path for push payloads. In a hash-mode app, write `#/notifications`.
+- **The service worker cannot call `OnClick` or `OnClose`:** it runs without the page. It shows the notification on Android Chrome, which refuses the constructor, and whenever `Actions` are set. The callbacks are then dropped without an error, so use `URL` for a press that must lead somewhere. Setting a callback also makes a desktop browser use the constructor, whose notification does not outlive the page.
+- `Data` stays a plain string in the browser's `Notification.data`, unless `URL` is set. Then it is the object `{url, data}`.
+
+In native tests, `mock.TriggerNotificationClick(i)` adds the address to `mock.OpenedURLs`.
+
 ### Server-Side Storage Is Per Request (`web/storage`)
 
 On the server, `web/storage` never shares state between requests. Each SSR render gets its own store, seeded with the request's cookies. Local storage, session storage and cookies written during the render are discarded when it ends, and no other request can read them. A context with no store gets a new empty store on each call. A signal keeps its own writes, but no other signal, cookie call or request sees them. Tests and CLI code that need shared state should attach one store with `storage.WithStorage(ctx, storage.NewMemoryStorage())` and pass that context to every call.
@@ -110,6 +160,7 @@ Package `anim` builds GPU-composited, interruptible animations that automaticall
 - **`anim.NewSpringSignal(ctx, cfg, target)`:** Damped harmonic oscillator implementing `rx.Read[float64]`. Clamps frame deltas to `<= 50 ms`, idles at 0% CPU when settled, and snaps immediately under reduced motion. Drive strict-CSP transforms with `css.BindPx("--x", spring.Get)`.
 - **`anim.Presence(when, tr, render)`:** Keeps exiting nodes mounted during their WAAPI exit animation and reverses smoothly if toggled back before completion.
 - **`anim.ForFLIP(list, opts, render)`:** 4-phase batched FLIP list reordering (First, Last, Invert, Play) over `*rx.KeyedList[K, T]` using Web Animations API transforms.
+- **Delays:** `Transition.Delay`, or `anim.WithDelay(d)` on a preset, waits before the enter animation and shows its first keyframe meanwhile. `ExitDelay` and `anim.WithExitDelay(d)` wait before the exit. Give each item its own delay to start them one after the other. `graphics.AnimOptions.Delay` does the same for a single `graphics.Animate` call.
 
 ```go
 package example
@@ -175,6 +226,49 @@ func virtualRows(ctx context.Context, list *rx.KeyedList[int, string]) h.Node {
 	})
 }
 ```
+
+#### Rows whose height is only known once drawn (`Measure`)
+
+Chat messages, comments, wrapped log lines and cards with pictures have no height until the browser lays them out. Set `Measure`, and `ItemHeight` or `ItemHeightFn` becomes the first guess:
+
+```go
+package example
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/virtual"
+)
+
+func chat(ctx context.Context, messages *rx.KeyedList[int, string]) h.Node {
+	ctrl := virtual.NewScrollController()
+	list := virtual.List(ctx, messages, virtual.Options{
+		Measure:    true,
+		StickToEnd: true,
+		ItemHeight: 72, // the first guess
+		Height:     css.Vh(80),
+		Controller: ctrl,
+	}, func(_ context.Context, text rx.Read[string], _ rx.Read[int]) h.Node {
+		return h.P(h.Text(text.Get))
+	})
+	ctrl.ScrollToEnd() // open at the latest message
+	return list
+}
+```
+
+- Rows are in normal flow, so a wrong guess never makes two rows overlap. Each row is wrapped in a `div`, and margins inside it count as height.
+- The rows the reader sees stay in place when rows above them turn out taller or shorter, when the width changes, and when items are added, removed or moved. The correction is made before the browser paints.
+- A row keeps its first guess until it is measured, and its last height after it leaves the window.
+- `StickToEnd` stays at the end while content is added or grows there, and stops when the reader scrolls up. A list that is empty or fits its container is at its end. A longer one starts at the top, so call `Controller.ScrollToEnd()` to open it at the end.
+- `Controller.ScrollToIndex` keeps its row at the top while the rows around it are measured.
+- The row with the focus stays drawn when it is scrolled out of view, and so do drawn rows with selected text.
+- The server renders the first rows with the guessed heights. Hydration keeps them, and keeps the place of a reader who scrolled before the client ran.
+- Static content of your own above the rows belongs outside the container: the list takes scroll offset 0 as the top of row 0.
+
+`web/observers.ObserveResizeGroup` is the observer behind it: it watches many elements with one `ResizeObserver` and reports all changes of a frame together.
 
 See [examples/07-animations-flip-virtual/ui.go](../examples/07-animations-flip-virtual/ui.go) for a complete showcase of `SpringSignal`, `Presence`, `ForFLIP`, and a 10,000-row `virtual.List`.
 

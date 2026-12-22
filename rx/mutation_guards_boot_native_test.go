@@ -2,7 +2,12 @@
 
 package rx
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+)
 
 type bootTestCodec struct{}
 
@@ -42,4 +47,32 @@ func TestBootEncoder(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestKeepOnErrorSendsNoBootValue checks that a server never sends a kept value
+// as if it were a fresh one: the browser has no way to learn that the load failed.
+func TestKeepOnErrorSendsNoBootValue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, root := NewRootContext(context.Background())
+		defer root.Dispose()
+		root.Runtime().enableBootRecording()
+		var fail error
+		res := NewResource(ctx, func(context.Context) (int, error) { return 1, fail },
+			WithKey[int]("k"), WithTypedCodec[int](bootTestTyped{}), WithKeepOnError[int]())
+		synctest.Wait()
+		if got := string(root.Runtime().drainBootRecords()["k"]); got != "t" {
+			t.Fatalf("boot value after a load got %q, want %q", got, "t")
+		}
+		res.Refetch()
+		synctest.Wait()
+		fail = errors.New("load failed")
+		res.Refetch()
+		synctest.Wait()
+		if _, ok := res.Data(Untracked()); !ok {
+			t.Fatal("Data after the failure got no value, want the kept one")
+		}
+		if got, ok := root.Runtime().drainBootRecords()["k"]; ok {
+			t.Fatalf("boot value after a failure got %q, want none", got)
+		}
+	})
 }

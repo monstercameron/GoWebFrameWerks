@@ -124,3 +124,11 @@ describe("parseResult", () => {
     assert.match(bridge.parseResult("{nope").error, /malformed/);
   });
 });
+
+describe("highlightOwnerExpr", () => {
+  test("takes only a literal owner and clears with 0", () => {
+    assert.match(bridge.highlightOwnerExpr(42), /dt\.highlight\(el\)/);
+    assert.throws(() => bridge.highlightOwnerExpr({}), TypeError);
+    assert.throws(() => bridge.highlightOwnerExpr(NaN), TypeError);
+  });
+});

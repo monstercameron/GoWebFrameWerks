@@ -16,6 +16,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/builder"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/proctree"
 )
 
@@ -97,6 +98,25 @@ func removeBinary(path string) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// serverBuildError is a failed compile of the app server.
+type serverBuildError struct {
+	err   error
+	diags []diag.Diagnostic
+}
+
+func (e *serverBuildError) Error() string { return e.err.Error() }
+func (e *serverBuildError) Unwrap() error { return e.err }
+
+// upstreamDiagnostics returns the diagnostics for an error of StartOrRestart.
+// The caller adds one for an error that has none.
+func upstreamDiagnostics(err error) []diag.Diagnostic {
+	var be *serverBuildError
+	if errors.As(err, &be) {
+		return be.diags
+	}
+	return []diag.Diagnostic{{Code: serverStartCode, Severity: "error", Message: err.Error()}}
 }
 
 func newUpstreamManager(projectDir, serverPkg string) *upstreamManager {
@@ -220,7 +240,15 @@ func (u *upstreamManager) startOrRestart(ctx context.Context) error {
 	buildCmd.Dir = u.projectDir
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		_ = os.Remove(nextBin)
-		return fmt.Errorf("build upstream server %s: %w: %s", u.serverPkg, err, strings.TrimSpace(string(out)))
+		text := diag.GoBuildText(out)
+		diags := diag.ParseGoBuildJSON(out, u.projectDir)
+		if len(diags) == 0 && text != "" {
+			diags = []diag.Diagnostic{{Code: "FW-BUILD-TYPE", Severity: "error", Message: text}}
+		}
+		return &serverBuildError{
+			err:   fmt.Errorf("build upstream server %s: %w: %s", u.serverPkg, err, text),
+			diags: diags,
+		}
 	}
 
 	port, err := reserveLoopbackPort()

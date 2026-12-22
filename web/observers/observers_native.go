@@ -16,6 +16,7 @@ type Mocks struct {
 	mu              sync.Mutex
 	intersections   map[any][]*rx.Signal[IntersectionEntry]
 	resizes         map[any][]*rx.Signal[SizeEntry]
+	resizeGroups    map[*ResizeGroup]struct{}
 	mutations       map[any]map[uint64]func()
 	nextMutID       uint64
 	mediaState      map[string]bool
@@ -75,9 +76,16 @@ func (m *Mocks) TriggerIntersection(el any, entry IntersectionEntry) {
 func (m *Mocks) TriggerResize(el any, entry SizeEntry) {
 	m.mu.Lock()
 	sigs := append([]*rx.Signal[SizeEntry](nil), m.resizes[el]...)
+	groups := make([]*ResizeGroup, 0, len(m.resizeGroups))
+	for g := range m.resizeGroups {
+		groups = append(groups, g)
+	}
 	m.mu.Unlock()
 	for _, sig := range sigs {
 		sig.Set(entry)
+	}
+	for _, g := range groups {
+		g.trigger(el, entry)
 	}
 }
 

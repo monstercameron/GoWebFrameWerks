@@ -123,12 +123,18 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 		err        error
 	}
 	ch := make(chan xhrResult, 1)
+	// The task is made where the request is sent. The progress callback and the
+	// completion run in it, so their async stacks show the upload.
+	var task *devhook.Task
+	if devhook.Enabled && devhook.TasksEnabled() {
+		task = devhook.Schedule("rpc", "upload")
+	}
 
 	onProg := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) > 0 && args[0].Get("lengthComputable").Bool() {
 			loaded := int64(args[0].Get("loaded").Float())
 			total := int64(args[0].Get("total").Float())
-			onProgress(loaded, total)
+			task.Run(func() { onProgress(loaded, total) })
 		}
 		return nil
 	})
@@ -143,30 +149,37 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 				js.CopyBytesToGo(body, u8)
 			}
 		}
-		select {
-		case ch <- xhrResult{
+		res := xhrResult{
 			status:     status,
 			build:      readXHRHeader(xhr, HeaderFWBuild),
 			reloadMax:  readXHRHeader(xhr, HeaderFWReloadMax),
 			revalidate: readXHRHeader(xhr, HeaderRevalidateTags),
 			body:       body,
-		}:
-		default:
 		}
+		task.Run(func() {
+			select {
+			case ch <- res:
+			default:
+			}
+		})
 		return nil
 	})
 	onError := js.FuncOf(func(_ js.Value, _ []js.Value) any {
-		select {
-		case ch <- xhrResult{err: errcode.New(errcode.RPCInternal, "upload network error", nil)}:
-		default:
-		}
+		task.Run(func() {
+			select {
+			case ch <- xhrResult{err: errcode.New(errcode.RPCInternal, "upload network error", nil)}:
+			default:
+			}
+		})
 		return nil
 	})
 	onAbort := js.FuncOf(func(_ js.Value, _ []js.Value) any {
-		select {
-		case ch <- xhrResult{err: errcode.New(errcode.RPCInternal, "upload aborted", nil)}:
-		default:
-		}
+		task.Run(func() {
+			select {
+			case ch <- xhrResult{err: errcode.New(errcode.RPCInternal, "upload aborted", nil)}:
+			default:
+			}
+		})
 		return nil
 	})
 

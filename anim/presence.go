@@ -59,6 +59,13 @@ type Transition struct {
 	ExitDuration time.Duration
 	// ExitEasing, when not empty, is the exit animation CSS easing.
 	ExitEasing string
+	// Delay, when positive, is the wait before the enter animation. The element
+	// shows the first Enter keyframe meanwhile. Presence and ForFLIP honour it,
+	// and Replay waits without changing the element.
+	Delay time.Duration
+	// ExitDelay, when positive, is the wait before the exit animation. Unlike
+	// ExitDuration it does not fall back to Delay.
+	ExitDelay time.Duration
 }
 
 type presenceState struct {
@@ -265,7 +272,8 @@ func (st *presenceState) startEnter() {
 	anim := graphics.Animate(el, st.tr.Enter, graphics.AnimOptions{
 		Duration: st.tr.enterTiming().duration,
 		Easing:   st.tr.enterTiming().easing,
-		Fill:     "none",
+		Fill:     st.tr.enterTiming().enterFill("none"),
+		Delay:    st.tr.Delay,
 	})
 
 	st.mu.Lock()
@@ -314,6 +322,7 @@ func (st *presenceState) startExit() bool {
 		Duration: st.tr.exitTiming().duration,
 		Easing:   st.tr.exitTiming().easing,
 		Fill:     "forwards",
+		Delay:    st.tr.ExitDelay,
 	})
 
 	st.mu.Lock()

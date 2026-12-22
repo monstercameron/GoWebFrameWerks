@@ -25,7 +25,7 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | Command | Purpose & Common Flags |
 | --- | --- |
 | `fw new <name>` | Scaffold a new GoWebFrameWerks workspace (`fw.json`, shared UI, Wasm client, SSR server, tests). |
-| `fw dev` | Run the in-process dev server with `fsnotify` debounced rebuilds, in-flight cancel, and 3-step `.wasm` hot swap (`__FW_HOTSWAP__`). |
+| `fw dev` | Run the in-process dev server with `fsnotify` debounced rebuilds, in-flight cancel, and 3-step `.wasm` hot swap (`__FW_HOTSWAP__`). A failed build is printed as `fw build` prints it; see [Failed builds under `fw dev`](#failed-builds-under-fw-dev). |
 | `fw browser open\|close\|list` | Start, stop or list the headless browsers of the running `fw dev` (`--url`, `--viewport`, `--locale`, `--color-scheme`, `--reduced-motion`, `--timeout`). `fw dev --browser` opens one at start. |
 | `fw debug test\|replay` | Step through a test or a `.fwreplay.json` session with Delve (`-run`, `--break`, `--app-factory`, `--import`, `--pkg`, `--vscode`, `--dry-run`). |
 | `fw build` | Build client `.wasm` bundle (`--profile` `dev` / `release` / `tinygo`, `--fast-no-dwarf`, `--simd`, `--out`). |
@@ -48,9 +48,29 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw migrate` | Review an offline plan or explicitly apply a migration history. |
 | `fw mcp` | Start the hardened stdio / loopback MCP server for AI coding agents. |
 
+### Failed builds under `fw dev`
+
+- **Terminal.** Every failed build is printed on stderr in the format of `fw build`: `[CODE] file:line: message`. This covers the client, the app server, invalid `css/tw` classes, and errors outside the source, such as a full disk or a missing `TMPDIR`. A server that builds but does not start is reported as `[FW-DEV-SERVER]`. The first good build after a failure prints `fw dev: build ok`.
+- **Page.** While no app server is up, pages answer `500` with the error and load the app once it builds. If an earlier build still runs, it keeps serving and the page shows the error over it.
+- **JSON.** `fw dev --json` writes one JSON event per line on stdout (`build-start`, `build-error` with `diagnostics`, `build-ok` and others).
+- **What starts a build.** Go and HTML files, C and assembly sources, `fw.json`, `go.mod`, `go.sum`, `go.work`, and every file that a `//go:embed` pattern names, also when the pattern matched nothing before. After a failed build, a stylesheet or a source picture of the `images` section starts one too.
+- **What does not.** `.git`, `.fw` and `app.outDir` are never watched. Directories named `dist`, `node_modules` or `vendor` are watched only where a `//go:embed` pattern reaches into them.
+
 ---
 
-## Migrating to v1.20.0
+## Migrating to v1.21.0
+
+Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
+
+- **Names in tests.** `testkit` role and label queries leave out hidden text, as browsers do. A button drawn as `More` plus an `aria-hidden` arrow is now found by `"More"` and no longer by `"More▾"`. Remove decoration from the names in your tests.
+- **Page functions.** `rc.PathValue`, `rc.Query` and `rc.QueryAll` read while a page is being built return the values of that page. Before, they returned those of the page being left first and then ran again.
+- **Notifications.** Set `device.NotificationOptions.URL` for what a press opens. A press without a usable address focuses the open window where it is.
+- **`fw dev`.** A page asked for while no app server is up answers `500`, not `200`. `--json` writes one event per line.
+- **Failed refetches.** `rx.WithKeepPrevious` still drops the value when a refetch fails. Add `rx.WithKeepOnError` to keep it next to the error.
+
+---
+
+## Migrating to v1.20.0 <!-- fw:history -->
 
 Application code builds as before: no exported symbol was removed or changed. The changes below alter what a running application sends, or how a tool or test behaves, so check them before upgrading.
 
@@ -114,6 +134,7 @@ Nothing to change: every addition is opt-in and existing code builds as before. 
 Nothing to change: every addition is opt-in and existing code builds and behaves as before.
 
 - **Image previews.** Show a dropped, pasted or chosen file before upload with `file.PreviewURL(ctx)` (an `h.EventFile` or `device.File`) and `h.ImagePreview(p, alt)` or `h.SrcPreview(p)`. The URL is revoked when the owner of `ctx` is disposed. Browsers block `blob:` images under the default strict CSP, so add `app.WithImagePreviews()` to the handler options, or add `img-src 'self' blob:` to a CSP you write yourself. String `blob:` and `data:` URLs are still rejected by `sanitize.URL`.
+- **Large photos.** `small, err := file.Shrink(ctx, device.ShrinkOptions{MaxEdge: 2000})` makes a `device.File` smaller in the browser, turned upright, before its bytes enter Wasm memory. Call it from `app.Go`, then use `small.Bytes`, `small.JSBlob` or `small.PreviewURL`. A picture that is small enough already comes back as it is, with its metadata, such as the place a photo was taken; so `Shrink` is not a way to remove metadata. `Type` and `Quality` are optional. Read the type from `small.Type`: a browser that cannot write WebP gives a JPEG, or a PNG when the picture has transparent pixels. The error matches `device.ErrUnsupportedType` when the browser cannot read the picture. `Shrink` needs no extra CSP source; only showing the result does.
 - **Typing and composition.** `h.Event.InputData()` and `h.Event.InputType()` read a `beforeinput` or `input` event's text and kind, and `IsComposing()` tells an IME composition apart. A filter that refuses characters should skip composing events. In tests, set them with `testkit.EventData{InputData: ..., InputType: ...}`.
 - **Clipboard.** `device.ClipboardWriteTextAsync` is the portable way to copy text; its callback receives `device.ErrPermissionDenied` or `device.ErrUnavailable`, and `device.Mock` records writes in tests.
 - **Routed gRPC-WebSocket proxy.** Pass server options such as `WithDeliveryCheck`, `WithBuildPolicy`, `WithQueueBudget` and the queue and message limits to `NewRoutedUpstreamProxy` with `grpcws.WithProxyServerOptions(...)`. Routes, admission and completion work as before.
@@ -462,9 +483,54 @@ package example
 
 Without the constraint, `GOOS=js GOARCH=wasm go vet ./...` still passes, but `go test` under the Wasm runner fails at the first call. Shared test helpers that only build a view tree can stay untagged.
 
+### Testing an App That Starts in the Browser
+
+`HydrateSSR` renders on the server first. An app that is only served as static files, or a page that loads from a local store, has no server HTML to match. Start it with `MountApp` instead:
+
+```go
+package example_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/testkit"
+)
+
+func TestEventsPage(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/events", func(_ context.Context, rc *router.Context) h.Node {
+		return h.Main(h.T("edit " + rc.PeekQuery("edit")))
+	})
+	mux.Handle("/about", func(context.Context, *router.Context) h.Node {
+		return h.Main(h.T("about"))
+	})
+
+	env := testkit.New(t, testkit.WithApp(app.New(mux)), testkit.InitialURL("/events?edit=new"))
+	defer env.AssertNoLeaks()
+
+	dom := env.MountApp()
+	if got := dom.Text(); got != "edit new" {
+		t.Fatalf("got %q, want %q", got, "edit new")
+	}
+	dom.Router().Navigate("/about")
+	if got := dom.Text(); got != "about" {
+		t.Fatalf("got %q, want %q", got, "about")
+	}
+	dom.Router().Back()
+}
+```
+
+`MountApp` runs the same start code as `App.Mount` in a browser: it binds the locale, the flags and the setup values, follows guards and redirects, and mounts the page, the not-found page or the error page. A navigation that commits another route disposes the old page and replaces it in the `TestDOM`. Without `testkit.WithLocale`, the app starts in its own default locale. A guard that redirects the first load to another site mounts nothing. To check such a target, call `a.Mux().Resolve(env.Ctx(), url)` and read `Redirect`.
+
+`HydrateSSR` does not replace the page on navigation. Use `MountApp` to test one.
+
 ### Additional `testkit` Capabilities
 
-- **Accessible queries:** `ByRole(role, name...)`, `ByLabel`, `ByText`, `ByTestID`, `QueryAll`.
+- **Accessible queries:** `ByRole(role, name...)`, `ByLabel`, `ByText`, `ByTestID`, `QueryAll`. Names in `ByRole` and `FindByRole`, and label text in `ByLabel`, are what a screen reader gets: text inside `aria-hidden="true"`, `hidden` or `inert` is left out, so `<button>More<span aria-hidden="true">▾</span></button>` is found by `"More"`. `aria-labelledby` is followed, also to a hidden element, and an `aria-label` inside the content replaces the text it labels. `ByText` still matches all text. Hiding done by CSS is not seen, and `title`, `placeholder` and the `alt` of an image inside another element are not used as names.
 - **Deterministic async fakes:** `testkit.MockQuery`, `testkit.DeferredQuery`, `testkit.DeferredAction`, `testkit.MockTask`, `testkit.DeferredTask`, `env.Clock()` (`FakeClock`), `env.Storage()`, `env.Observers()`, `env.SetOnline(bool)`, `env.SetReducedMotion(bool)`.
 - **Hydration mismatch testing:** `testkit.RoundTripHydrateMismatch(t, a, path, mutateHTML)`.
 - **Real `js/wasm` execution via `tools/gowasmexec`:** A pure-stdlib, shell-free `go test -exec` runner that works cleanly on Windows and Unix without shell-escaping bugs.

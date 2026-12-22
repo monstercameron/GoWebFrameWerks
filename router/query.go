@@ -6,11 +6,9 @@ import (
 
 // PeekQuery returns the first value for query parameter k (untracked).
 func (c *Context) PeekQuery(k string) string {
+	c = c.reader(rx.Untracked())
 	if c == nil || k == "" {
 		return ""
-	}
-	if c.live != nil && c.committed.Load() {
-		return c.live.PeekQuery(k)
 	}
 	vals := parseQuery(c.locSig.Peek().RawQuery)
 	if len(vals[k]) == 0 {
@@ -21,7 +19,6 @@ func (c *Context) PeekQuery(k string) string {
 
 // queryRead returns a reactive read-only signal for the first value of query parameter k.
 func (c *Context) queryRead(k string) rx.Read[string] {
-	c = c.target()
 	if c == nil {
 		return nil
 	}
@@ -46,7 +43,7 @@ func (c *Context) queryRead(k string) rx.Read[string] {
 
 // Query returns the first value of query parameter k.
 func (c *Context) Query(t *rx.Track, k string) string {
-	r := c.queryRead(k)
+	r := c.reader(t).queryRead(k)
 	if r == nil {
 		return ""
 	}
@@ -55,7 +52,6 @@ func (c *Context) Query(t *rx.Track, k string) string {
 
 // queryAllRead returns a reactive read-only signal for all values of query parameter k.
 func (c *Context) queryAllRead(k string) rx.Read[[]string] {
-	c = c.target()
 	if c == nil {
 		return nil
 	}
@@ -77,7 +73,7 @@ func (c *Context) queryAllRead(k string) rx.Read[[]string] {
 
 // QueryAll returns all values of query parameter k.
 func (c *Context) QueryAll(t *rx.Track, k string) []string {
-	r := c.queryAllRead(k)
+	r := c.reader(t).queryAllRead(k)
 	if r == nil {
 		return nil
 	}

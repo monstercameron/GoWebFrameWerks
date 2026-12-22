@@ -167,8 +167,8 @@ func TestWasmHistoryDisposeScrollAndState(t *testing.T) {
 		commits := 0
 		hc := newHistoryController(mux, rc, context.Background(), func(*MatchResult, h.Node) { commits++ })
 
-		if len(env.listeners) != 2 {
-			t.Fatalf("initial listeners = %v, want %v (popstate + hashchange)", len(env.listeners), 2)
+		if len(env.listeners) != 3 {
+			t.Fatalf("initial listeners = %v, want %v (popstate, hashchange and open requests)", len(env.listeners), 3)
 		}
 		hc.dispose()
 		hc.dispose() // idempotent

@@ -132,6 +132,8 @@ func WithAsyncEqual[T any](eq func(a, b T) bool) AsyncMemoOption[T] {
 
 // WithAsyncKeepPrevious controls whether the previous resolved value stays ready
 // during subsequent refetches (default true so refetches do not flash blank).
+// Unlike WithKeepPrevious on a Resource, it also keeps the value when a refetch
+// fails: IsReady stays true next to Err.
 func WithAsyncKeepPrevious[T any](keep bool) AsyncMemoOption[T] {
 	return asyncMemoOptionFn[T](func(c *asyncMemoConfig[T]) {
 		c.keepPrevious = keep

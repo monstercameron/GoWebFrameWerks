@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"strconv"
+	"strings"
 	"syscall/js"
 	"time"
 
@@ -29,6 +30,7 @@ type pong struct {
 var (
 	pingQuery = rpc.Query[struct{}, pong](rpc.NewRegistry(), "fixture.ping")
 	slowQuery = rpc.Query[struct{}, pong](rpc.NewRegistry(), "fixture.slow")
+	ticks     = rpc.Stream[struct{}, pong](rpc.NewRegistry(), "fixture.ticks")
 )
 
 // probe calls the page's __asyncProbe, when the page defines it. It schedules a timer that
@@ -84,6 +86,18 @@ func root(ctx context.Context) h.Node {
 		h.Button(h.ID("rpc-slow"), h.Click(func() {
 			go func() { _, _ = slowQuery.Call(context.Background(), struct{}{}) }()
 		}), h.T("slow rpc")),
+		// A subscription: its message callback runs after each read of the stream settles.
+		h.Button(h.ID("rpc-stream"), h.Click(func() {
+			ticks.Subscribe(context.Background(), struct{}{}, func(pong) { probe("stream") }, nil)
+		}), h.T("rpc stream")),
+		// An upload that reports progress, which uses XMLHttpRequest and not fetch.
+		h.Button(h.ID("rpc-upload"), h.Click(func() {
+			go func() {
+				files := []rpc.MultipartFile{{Field: "f", Filename: "a.txt", Body: strings.NewReader("hello")}}
+				_, _ = rpc.Upload[pong](context.Background(), "/upload", nil, files, func(_, _ int64) { probe("progress") })
+				probe("uploaded")
+			}()
+		}), h.T("rpc upload")),
 		h.Span(h.ID("count"), h.Text(func(t *rx.Track) string { return strconv.Itoa(count.Get(t)) })),
 		h.Span(h.ID("status"), h.Text(func(t *rx.Track) string { return status.Get(t) })),
 		h.Ul(h.For(items, func(rowCtx context.Context, item rx.Read[row], _ rx.Read[int]) h.Node {

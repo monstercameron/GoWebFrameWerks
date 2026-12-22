@@ -2,7 +2,11 @@
 
 package h
 
-import "syscall/js"
+import (
+	"syscall/js"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/wasmel"
+)
 
 func eventFiles(e Event) []EventFile {
 	ev, ok := e.Raw()
@@ -33,11 +37,13 @@ func eventFiles(e Event) []EventFile {
 		if item.Type() != js.TypeObject {
 			continue
 		}
+		// A custom element can expose a files list of its own objects, which
+		// need not have every File property. A missing one stays zero.
 		out = append(out, EventFile{
-			Name:         item.Get("name").String(),
-			Type:         item.Get("type").String(),
-			Size:         int64(item.Get("size").Float()),
-			LastModified: int64(item.Get("lastModified").Float()),
+			Name:         wasmel.JSString(item.Get("name")),
+			Type:         wasmel.JSString(item.Get("type")),
+			Size:         int64(wasmel.JSFloat(item.Get("size"))),
+			LastModified: int64(wasmel.JSFloat(item.Get("lastModified"))),
 			blob:         item,
 		})
 	}

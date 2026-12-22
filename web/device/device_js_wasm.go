@@ -27,6 +27,7 @@ type Mock struct {
 	Notifications       []ShownNotification
 	NotificationOptions []NotificationOptions
 	ClosedNotifications int
+	OpenedURLs          []string
 	BadgeCount          int
 	BadgeSet            bool
 	BadgeErr            error
@@ -50,8 +51,17 @@ type Mock struct {
 	Languages           []string
 	VibrateSupported    bool
 	Vibrations          [][]int
+	OpenErr             error
+	OpenedBlobs         []OpenedBlob
 	DownloadErr         error
 	Downloads           []DownloadedBlob
+
+	// PrintErr is returned by Print. Prints records the options of every call
+	// that succeeded. OnPrint runs during each of them, when pending updates
+	// have been applied, so a test can check what the page held.
+	PrintErr error
+	Prints   []PrintOptions
+	OnPrint  func(PrintOptions)
 }
 
 // NewMock creates a new Mock handle for API parity with native builds.

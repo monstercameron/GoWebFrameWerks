@@ -132,7 +132,7 @@ jobs:
           done
           go run ./scripts/ci sbom --out="$OUT_DIR/sbom.cdx.json"
           # The DevTools extension store package: checked by scripts/check.mjs, whose
-          # manifest version must equal VERSION. Nothing is uploaded to a store here.
+          # manifest version must equal VERSION. The chrome-web-store job uploads it.
           (cd devtools-extension && node scripts/pack.mjs "$OUT_DIR/gowebframewerks-devtools-extension.zip")
           (cd "$OUT_DIR" && LC_ALL=C sha256sum fw-* sbom.cdx.json gowebframewerks-devtools-extension.zip > SHA256SUMS.txt)
           cat "$OUT_DIR/SHA256SUMS.txt"
@@ -151,3 +151,71 @@ jobs:
         with:
           files: dist-release/*
           generate_release_notes: true
+
+  # Uploads the released extension zip to the Chrome Web Store and submits it for review.
+  # Without the CWS_* repository secrets every step after the first is skipped. A store
+  # error shows on this job only: the release above is already published, and
+  # continue-on-error keeps the workflow green. Setup: docs/devtools-extension-store.md
+  chrome-web-store:
+    name: Submit the DevTools extension to the Chrome Web Store
+    needs:
+      - release
+    continue-on-error: true
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check for the store secrets
+        id: store
+        env:
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ secrets.CWS_ITEM_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: |
+          missing=""
+          for name in CWS_PUBLISHER_ID CWS_ITEM_ID CWS_CLIENT_ID CWS_CLIENT_SECRET CWS_REFRESH_TOKEN; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice title=Chrome Web Store::Skipped. Repository secrets not set:$missing"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.store.outputs.ready == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        if: steps.store.outputs.ready == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Download the released zip and check its SHA-256
+        if: steps.store.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/store"
+          cd "$RUNNER_TEMP/store"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern gowebframewerks-devtools-extension.zip --pattern SHA256SUMS.txt
+          grep ' gowebframewerks-devtools-extension.zip$' SHA256SUMS.txt | sha256sum --check --strict
+
+      - name: Upload and submit for review
+        if: steps.store.outputs.ready == 'true'
+        env:
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ secrets.CWS_ITEM_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: node devtools-extension/scripts/store-publish.mjs "$RUNNER_TEMP/store/gowebframewerks-devtools-extension.zip"

@@ -189,3 +189,35 @@ func TestElementSize(t *testing.T) {
 		t.Fatalf("expected no ElementSize updates after owner dispose, got %+v", got)
 	}
 }
+
+func TestResizeGroup(t *testing.T) {
+	ctx, m, owner := testObserverCtx(t)
+	var got []ResizeGroupEntry
+	g := ObserveResizeGroup(ctx, func(changes []ResizeGroupEntry) { got = append(got, changes...) })
+	if id := g.Observe(nil); id != 0 {
+		t.Fatalf("Observe(nil): got %d, want 0", id)
+	}
+	if isWasmTarget() {
+		return // Real elements are covered by tests/browser/virtual-measure.test.mjs.
+	}
+	a, b := g.Observe("a"), g.Observe("b")
+	if a == 0 || a == b {
+		t.Fatalf("IDs: got %d and %d, want two different ones", a, b)
+	}
+	m.TriggerResize("b", SizeEntry{Width: 3, Height: 4})
+	g.Unobserve(b)
+	g.Unobserve(b)
+	m.TriggerResize("b", SizeEntry{Width: 5, Height: 6})
+	if len(got) != 1 || got[0] != (ResizeGroupEntry{ID: b, Size: SizeEntry{Width: 3, Height: 4}}) {
+		t.Fatalf("changes: got %+v, want one for ID %d", got, b)
+	}
+
+	owner.Dispose()
+	m.TriggerResize("a", SizeEntry{Width: 1, Height: 1})
+	if len(got) != 1 {
+		t.Fatalf("changes after disposal: got %+v", got)
+	}
+	if id := g.Observe("c"); id != 0 {
+		t.Fatalf("Observe after disposal: got %d, want 0", id)
+	}
+}

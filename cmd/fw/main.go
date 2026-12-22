@@ -127,22 +127,17 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 				Warnings:      warns,
 			}
 			enc := json.NewEncoder(stdout)
-			enc.SetIndent("", "  ")
+			// fw dev streams one JSON value per line, so its envelope is one line too.
+			if cmdName != "dev" {
+				enc.SetIndent("", "  ")
+			}
 			_ = enc.Encode(env)
 		} else {
 			for _, w := range warns {
 				fmt.Fprintf(stderr, "warning: %s\n", w)
 			}
 			for _, d := range diags {
-				loc := d.File
-				if d.Line > 0 {
-					loc = fmt.Sprintf("%s:%d", d.File, d.Line)
-				}
-				if loc != "" {
-					fmt.Fprintf(stderr, "[%s] %s: %s\n", d.Code, loc, d.Message)
-				} else {
-					fmt.Fprintf(stderr, "[%s] %s\n", d.Code, d.Message)
-				}
+				fmt.Fprintln(stderr, diag.FormatLine(d))
 			}
 		}
 		return code
@@ -404,7 +399,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			OutDir:       outDir,
 		})
 		if err != nil {
-			return emit(exitFailure, res, res.Diagnostics, res.Warnings)
+			return emit(exitFailure, res, builder.FailureDiagnostics(res.Diagnostics, err), res.Warnings)
 		}
 		if elementTag != "" {
 			targetOut := outDir
@@ -447,7 +442,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			BinaryOut:    outBin,
 		})
 		if err != nil {
-			return emit(exitFailure, res, res.Wasm.Diagnostics, res.Wasm.Warnings)
+			return emit(exitFailure, res, builder.FailureDiagnostics(res.Wasm.Diagnostics, err), res.Wasm.Warnings)
 		}
 		report, reportWarns, repErr := builder.ReportRelease(res.Wasm.OutDir)
 		warns := append(res.Wasm.Warnings, reportWarns...)
@@ -741,7 +736,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if errMsg != "" {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
-		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut, ProdParity: devOpts.prodParity, PreviewAddr: devOpts.previewAddr, OpenBrowser: devOpts.browser})
+		events := devserver.NewEventPrinter(stdout, stderr, jsonOut)
+		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut, OnEvent: events.Print, ProdParity: devOpts.prodParity, PreviewAddr: devOpts.previewAddr, OpenBrowser: devOpts.browser})
 		if errors.Is(err, devserver.ErrPortOrLockConflict) {
 			return emit(exitConflict, nil, []diag.Diagnostic{{Code: "FW-DEV-CONFLICT", Severity: "error", Message: err.Error()}}, nil)
 		}

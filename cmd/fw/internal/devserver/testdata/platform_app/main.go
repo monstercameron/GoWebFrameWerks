@@ -6,8 +6,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"syscall/js"
 	"time"
 
@@ -113,6 +118,12 @@ func main() {
 		})
 		return outcome(err), nil
 	})
+	// passkeyPRF registers a passkey and signs in with it, both with PRF
+	// inputs, and reports what each step gave. No result leaves the page: the
+	// report has lengths and comparisons only.
+	export(fx, "passkeyPRF", func() (string, error) {
+		return passkeyPRF(context.Background())
+	})
 	export(fx, "clipboard", func() (string, error) {
 		_, err := device.ClipboardReadText(context.Background())
 		if errors.Is(err, device.ErrPermissionDenied) {
@@ -124,6 +135,87 @@ func main() {
 	js.Global().Set("fx", fx)
 	println("APP ready")
 	select {}
+}
+
+type prfReport struct {
+	Enabled       bool `json:"enabled"`       // PRFEnabled after creation
+	Created       bool `json:"created"`       // results at creation
+	SignedIn      bool `json:"signedIn"`      // results at sign-in
+	SameAsCreated bool `json:"sameAsCreated"` // both gave the same First
+	Stable        bool `json:"stable"`        // a second sign-in gives the same results
+	SaltMatters   bool `json:"saltMatters"`   // First and Second differ
+	ByCredential  bool `json:"byCredential"`  // PRFByCredential wins over PRF
+	Unasked       bool `json:"unasked"`       // a sign-in without PRF gave results
+	Leaked        bool `json:"leaked"`        // results are in text or JSON output
+}
+
+func passkeyPRF(ctx context.Context) (string, error) {
+	inputs := &auth.PasskeyPRF{First: []byte("salt one"), Second: []byte("salt two")}
+	made, err := auth.CreatePasskey(ctx, auth.PasskeyCreateOptions{
+		RP:               auth.PasskeyRP{Name: "fx"},
+		User:             auth.PasskeyUser{ID: []byte("user-prf"), Name: "grace"},
+		Challenge:        []byte("0123456789abcdef0123456789abcdef"),
+		ResidentKey:      "required",
+		UserVerification: "required",
+		TimeoutMS:        5000,
+		PRF:              inputs,
+	})
+	if err != nil {
+		return "", err
+	}
+	signIn := func(prf *auth.PasskeyPRF, by map[string]auth.PasskeyPRF) (*auth.PasskeyAssertion, error) {
+		return auth.RequestPasskey(ctx, auth.PasskeyRequestOptions{
+			Challenge:        []byte("fedcba9876543210fedcba9876543210"),
+			AllowCredentials: []auth.PasskeyDescriptor{{ID: made.RawID}},
+			UserVerification: "required",
+			TimeoutMS:        5000,
+			PRF:              prf,
+			PRFByCredential:  by,
+		})
+	}
+	one, err := signIn(inputs, nil)
+	if err != nil {
+		return "", err
+	}
+	two, err := signIn(inputs, nil)
+	if err != nil {
+		return "", err
+	}
+	swapped, err := signIn(inputs, map[string]auth.PasskeyPRF{made.ID: {First: inputs.Second}})
+	if err != nil {
+		return "", err
+	}
+	plain, err := signIn(nil, nil)
+	if err != nil {
+		return "", err
+	}
+	rep := prfReport{
+		Enabled:  made.PRFEnabled,
+		Created:  made.PRF != nil,
+		SignedIn: one.PRFEnabled && one.PRF != nil && len(one.PRF.First) == 32 && len(one.PRF.Second) == 32,
+		Unasked:  plain.PRFEnabled || plain.PRF != nil,
+	}
+	if rep.SignedIn && two.PRF != nil && swapped.PRF != nil {
+		rep.SameAsCreated = rep.Created && bytes.Equal(made.PRF.First, one.PRF.First)
+		rep.Stable = bytes.Equal(one.PRF.First, two.PRF.First) && bytes.Equal(one.PRF.Second, two.PRF.Second)
+		rep.SaltMatters = !bytes.Equal(one.PRF.First, one.PRF.Second)
+		rep.ByCredential = bytes.Equal(swapped.PRF.First, one.PRF.Second) && swapped.PRF.Second == nil
+		payload, err := json.Marshal(one)
+		if err != nil {
+			return "", err
+		}
+		_, direct := json.Marshal(one.PRF)
+		text := string(payload) + fmt.Sprintf("%v %+v %#v %x", one.PRF, *one, one.PRF, one.PRF) + fmt.Sprint(direct)
+		rep.Leaked = direct == nil
+		for _, form := range []string{
+			auth.EncodeBase64URL(one.PRF.First), base64.StdEncoding.EncodeToString(one.PRF.First),
+			fmt.Sprintf("%x", one.PRF.First), fmt.Sprint(one.PRF.First), string(one.PRF.First),
+		} {
+			rep.Leaked = rep.Leaked || strings.Contains(text, form)
+		}
+	}
+	out, err := json.Marshal(rep)
+	return string(out), err
 }
 
 func outcome(err error) string {

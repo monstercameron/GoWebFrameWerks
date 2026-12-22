@@ -14,9 +14,9 @@ func TestTransitionTiming(t *testing.T) {
 		wantIn  timing
 		wantOut timing
 	}{
-		{"single timing applies to both", Transition{Duration: 200 * ms, Easing: "linear"}, timing{200 * ms, "linear"}, timing{200 * ms, "linear"}},
-		{"exit overrides", Transition{Duration: 240 * ms, Easing: "ease-out", ExitDuration: 120 * ms, ExitEasing: "ease-in"}, timing{240 * ms, "ease-out"}, timing{120 * ms, "ease-in"}},
-		{"exit duration only", Transition{Duration: 240 * ms, Easing: "ease-out", ExitDuration: 120 * ms}, timing{240 * ms, "ease-out"}, timing{120 * ms, "ease-out"}},
+		{"single timing applies to both", Transition{Duration: 200 * ms, Easing: "linear"}, timing{200 * ms, "linear", 0}, timing{200 * ms, "linear", 0}},
+		{"exit overrides", Transition{Duration: 240 * ms, Easing: "ease-out", ExitDuration: 120 * ms, ExitEasing: "ease-in"}, timing{240 * ms, "ease-out", 0}, timing{120 * ms, "ease-in", 0}},
+		{"exit duration only", Transition{Duration: 240 * ms, Easing: "ease-out", ExitDuration: 120 * ms}, timing{240 * ms, "ease-out", 0}, timing{120 * ms, "ease-out", 0}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -32,7 +32,7 @@ func TestTransitionTiming(t *testing.T) {
 
 func TestPresetExitOptions(t *testing.T) {
 	tr := Fade(WithDuration(240*time.Millisecond), WithEasing("ease-out"), WithExitDuration(120*time.Millisecond), WithExitEasing("ease-in"))
-	if tr.exitTiming() != (timing{120 * time.Millisecond, "ease-in"}) || tr.enterTiming() != (timing{240 * time.Millisecond, "ease-out"}) {
+	if tr.exitTiming() != (timing{120 * time.Millisecond, "ease-in", 0}) || tr.enterTiming() != (timing{240 * time.Millisecond, "ease-out", 0}) {
 		t.Fatalf("Fade exit options: got %+v", tr)
 	}
 	ignored := Scale(WithExitDuration(0), WithExitEasing(""))
@@ -51,10 +51,10 @@ func TestCombineInOut(t *testing.T) {
 		wantIn      timing
 		wantOut     timing
 	}{
-		{"independent", fadeIn, fadeOut, timing{240 * ms, "ease-out"}, timing{120 * ms, "ease-in"}},
-		{"enter unset uses exit for both", Transition{Enter: fadeIn.Enter}, fadeOut, timing{120 * ms, "ease-in"}, timing{120 * ms, "ease-in"}},
-		{"exit unset uses enter for both", fadeIn, Transition{Exit: fadeOut.Exit}, timing{240 * ms, "ease-out"}, timing{240 * ms, "ease-out"}},
-		{"exit option timing", Fade(WithDuration(240*ms), WithExitDuration(100*ms)), Transition{Exit: fadeOut.Exit}, timing{240 * ms, defaultPresetEasing}, timing{100 * ms, defaultPresetEasing}},
+		{"independent", fadeIn, fadeOut, timing{240 * ms, "ease-out", 0}, timing{120 * ms, "ease-in", 0}},
+		{"enter unset uses exit for both", Transition{Enter: fadeIn.Enter}, fadeOut, timing{120 * ms, "ease-in", 0}, timing{120 * ms, "ease-in", 0}},
+		{"exit unset uses enter for both", fadeIn, Transition{Exit: fadeOut.Exit}, timing{240 * ms, "ease-out", 0}, timing{240 * ms, "ease-out", 0}},
+		{"exit option timing", Fade(WithDuration(240*ms), WithExitDuration(100*ms)), Transition{Exit: fadeOut.Exit}, timing{240 * ms, defaultPresetEasing, 0}, timing{100 * ms, defaultPresetEasing, 0}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

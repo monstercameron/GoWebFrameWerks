@@ -96,6 +96,9 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 
 		if parentRC != nil {
 			rc = parentRC.newRequestScope(loc)
+			if a, ok := ctx.Value(arrivalKey{}).(Arrival); ok {
+				rc.setArrival(a)
+			}
 		} else {
 			rc.setLocation(loc)
 		}
@@ -234,4 +237,22 @@ func (m *Mux) Bind(ctx context.Context, initialURL string, onCommit func(res *Ma
 		rc.dispose()
 	})
 	return rc
+}
+
+// ReplaceRedirect makes the current history entry show res.Location when guards
+// redirected res locally. It does nothing for any other result. A redirect
+// during a navigation does this itself, so only code that resolves the first
+// URL on its own, as app.Mount does, needs to call it. It renders nothing, runs
+// no leave guards and does not scroll.
+func (c *Context) ReplaceRedirect(res *MatchResult) {
+	c = c.target()
+	if c == nil || res == nil || !res.Redirected || res.Redirect != nil {
+		return
+	}
+	c.mu.Lock()
+	hc := c.history
+	c.mu.Unlock()
+	if hc != nil {
+		hc.recordQueryOnly(res.Location, navConfig{replace: true, hasScroll: true})
+	}
 }

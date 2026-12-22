@@ -20,3 +20,11 @@ func readClientHeight(_ *h.ElRef) float64 {
 }
 
 func writeScrollTop(_ *h.ElRef, _ float64) {}
+
+// rowsInUse reports no rows off the browser, which has no focus or selection.
+func rowsInUse(_ *h.ElRef) func(row *h.ElRef) bool { return nil }
+
+// newFrames runs fn at once: nothing is painted off the browser.
+func newFrames() (next func(fn func()), stop func()) {
+	return func(fn func()) { fn() }, func() {}
+}

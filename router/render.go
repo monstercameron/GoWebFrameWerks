@@ -117,6 +117,7 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 		rc.mu.Lock()
 		rc.rendering = true
 		rc.renderOwner = po
+		rc.scopeOwner = po
 		rc.renderKeepAlive = isKA
 		rc.renderLC = nil
 		rc.mu.Unlock()

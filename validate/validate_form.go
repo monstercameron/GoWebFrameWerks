@@ -73,9 +73,10 @@ func (f *Form[T]) ensureAsyncLocked() *AsyncValidator {
 }
 
 func (f *Form[T]) applyAsyncResult(field, msg string) {
-	f.opMu.Lock()
-	defer f.opMu.Unlock()
+	batchOp(f.ctx, &f.opMu, func() { f.applyAsyncResultLocked(field, msg) })
+}
 
+func (f *Form[T]) applyAsyncResultLocked(field, msg string) {
 	f.mu.Lock()
 	fs := f.ensureFieldLocked(field)
 	fs.asyncErr = msg
@@ -286,14 +287,15 @@ func (f *Form[T]) IsFieldTouched(t *rx.Track, name string) bool {
 // AsyncRule is registered for name, a debounced async validation check is
 // scheduled automatically.
 func (f *Form[T]) SetField(name, value string) {
-	f.opMu.Lock()
-	f.mu.Lock()
-	fs := f.ensureFieldLocked(name)
-	fs.dirty = true
-	av := f.async
-	f.mu.Unlock()
-	fs.value.Set(value)
-	f.opMu.Unlock()
+	var av *AsyncValidator
+	batchOp(f.ctx, &f.opMu, func() {
+		f.mu.Lock()
+		fs := f.ensureFieldLocked(name)
+		fs.dirty = true
+		av = f.async
+		f.mu.Unlock()
+		fs.value.Set(value)
+	})
 
 	if av != nil && av.HasRule(name) {
 		av.Check(name, value)
@@ -302,13 +304,12 @@ func (f *Form[T]) SetField(name, value string) {
 
 // TouchField marks the named field as touched.
 func (f *Form[T]) TouchField(name string) {
-	f.opMu.Lock()
-	defer f.opMu.Unlock()
-
-	f.mu.Lock()
-	fs := f.ensureFieldLocked(name)
-	f.mu.Unlock()
-	fs.touched.Set(true)
+	batchOp(f.ctx, &f.opMu, func() {
+		f.mu.Lock()
+		fs := f.ensureFieldLocked(name)
+		f.mu.Unlock()
+		fs.touched.Set(true)
+	})
 }
 
 // IsValid returns whether the form currently has zero validation errors.
@@ -329,9 +330,12 @@ type fieldSnapshot struct {
 // any async check is still pending, because a pending check has not yet
 // vouched for the current value; the field error signals still update.
 func (f *Form[T]) Validate() bool {
-	f.opMu.Lock()
-	defer f.opMu.Unlock()
+	var ok bool
+	batchOp(f.ctx, &f.opMu, func() { ok = f.validateLocked() })
+	return ok
+}
 
+func (f *Form[T]) validateLocked() bool {
 	f.mu.Lock()
 	schema := f.schema
 	initial := f.initial
@@ -411,9 +415,10 @@ func (f *Form[T]) Validate() bool {
 // Reset restores all fields to their initial values, cancels any in-flight
 // async checks, and clears touched and error states.
 func (f *Form[T]) Reset() {
-	f.opMu.Lock()
-	defer f.opMu.Unlock()
+	batchOp(f.ctx, &f.opMu, f.resetLocked)
+}
 
+func (f *Form[T]) resetLocked() {
 	f.mu.Lock()
 	snapshot := make([]*fieldState, 0, len(f.fields))
 	for _, fs := range f.fields {
@@ -467,10 +472,10 @@ func (f *Form[T]) ApplyRPCError(err error) {
 		return
 	}
 	fieldErrs := provider.FieldErrors()
+	batchOp(f.ctx, &f.opMu, func() { f.applyFieldErrorsLocked(fieldErrs) })
+}
 
-	f.opMu.Lock()
-	defer f.opMu.Unlock()
-
+func (f *Form[T]) applyFieldErrorsLocked(fieldErrs map[string]string) {
 	f.mu.Lock()
 	for _, fs := range f.fields {
 		fs.serverErr = ""

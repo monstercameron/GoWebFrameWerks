@@ -87,6 +87,34 @@ type SymbolMap struct {
 // into structured Diagnostic values with FW-BUILD-TYPE.
 func ParseGoBuildJSON(raw []byte, workDir string) []Diagnostic {
 	var diags []Diagnostic
+	for _, l := range strings.Split(GoBuildText(raw), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "# ") {
+			continue
+		}
+		if d, ok := parseCompilerLine(l, workDir); ok {
+			diags = append(diags, d)
+		}
+	}
+	return diags
+}
+
+// FormatLine renders d as the one entry the CLI prints for it:
+// "[CODE] file:line: message", without the location when d has none.
+func FormatLine(d Diagnostic) string {
+	loc := d.File
+	if d.Line > 0 {
+		loc = fmt.Sprintf("%s:%d", d.File, d.Line)
+	}
+	if loc != "" {
+		return fmt.Sprintf("[%s] %s: %s", d.Code, loc, d.Message)
+	}
+	return fmt.Sprintf("[%s] %s", d.Code, d.Message)
+}
+
+// GoBuildText returns the plain text of `go build -json` output: the text of
+// its build-output events and any line that is not a build event, trimmed.
+func GoBuildText(raw []byte) string {
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
@@ -106,17 +134,7 @@ func ParseGoBuildJSON(raw []byte, workDir string) []Diagnostic {
 		textChunks = append(textChunks, line+"\n")
 	}
 
-	combined := strings.Join(textChunks, "")
-	for _, l := range strings.Split(combined, "\n") {
-		l = strings.TrimSpace(l)
-		if l == "" || strings.HasPrefix(l, "# ") {
-			continue
-		}
-		if d, ok := parseCompilerLine(l, workDir); ok {
-			diags = append(diags, d)
-		}
-	}
-	return diags
+	return strings.TrimSpace(strings.Join(textChunks, ""))
 }
 
 func parseCompilerLine(line, workDir string) (Diagnostic, bool) {

@@ -86,6 +86,18 @@ func TestEventFilesWasm(t *testing.T) {
 			}
 		})
 	}
+	t.Run("custom element list without File properties", func(t *testing.T) {
+		item := js.Global().Get("Object").New()
+		item.Set("name", "remote.txt")
+		target := js.Global().Get("Object").New()
+		target.Set("files", fakeList(item))
+		ev := js.Global().Get("Object").New()
+		ev.Set("target", target)
+		got := h.NewEvent(view.EventData{RawVal: ev}).Files()
+		if len(got) != 1 || got[0].Name != "remote.txt" || got[0].Type != "" || got[0].Size != 0 || got[0].LastModified != 0 {
+			t.Errorf("Files() = %+v, want one entry with only the name set", got)
+		}
+	})
 	if got := h.NewEvent(view.EventData{}).Files(); got != nil {
 		t.Errorf("Files() without payload = %v, want nil", got)
 	}

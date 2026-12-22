@@ -136,7 +136,7 @@ func TestStartupFailureHandlerServes500WithFailure(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("next handler ran; a page request must get the failure instead")
 	})
-	h := s.startupFailureHandler(next)
+	h := s.buildFailureHandler(next, "", "")
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

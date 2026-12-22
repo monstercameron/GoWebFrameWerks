@@ -103,14 +103,16 @@ func (r *ElRef) scrollHandle() view.ScrollHandle {
 	return sh
 }
 
-// ShowModal opens a <dialog> element as a modal if mounted.
+// ShowModal opens a <dialog> element as a modal if mounted. It does nothing on
+// any other element.
 func (r *ElRef) ShowModal() {
 	if h := r.getHandle(); h != nil {
 		h.ShowModal()
 	}
 }
 
-// Close closes a <dialog> element if mounted.
+// Close closes a <dialog> element if mounted. It does nothing on any other
+// element.
 func (r *ElRef) Close() {
 	if h := r.getHandle(); h != nil {
 		h.Close()
@@ -118,6 +120,7 @@ func (r *ElRef) Close() {
 }
 
 // Select selects all text inside an <input> or <textarea> element if mounted.
+// It does nothing on any other element, such as a contenteditable <div>.
 func (r *ElRef) Select() {
 	if h := r.getHandle(); h != nil {
 		h.Select()

@@ -19,10 +19,6 @@ func queryStringGetter(ctx context.Context, key string) rx.Getter[string] {
 		if t == nil {
 			t = rx.Untracked()
 		}
-		if rc.live != nil && !rc.committed.Load() {
-			_ = sig(t)
-			return rc.PeekQuery(key)
-		}
 		return sig(t)
 	}
 }

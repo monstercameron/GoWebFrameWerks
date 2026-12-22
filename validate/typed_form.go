@@ -24,9 +24,10 @@ type typedFieldEntry interface {
 
 // TypedForm wraps a reactive *rx.Store[T] with lens-based typed fields,
 // validation rules, dirty/submitting/valid state, reset, RPC error mapping,
-// and a Submit handler compatible with h.Submit.
+// and a Submit handler compatible with h.Submit. Its methods can be called from
+// an effect that watches the form.
 type TypedForm[T any] struct {
-	opMu        sync.Mutex
+	opMu        sync.Mutex // serializes Validate, Reset and ApplyRPCError; taken by batchOp
 	mu          sync.Mutex
 	ctx         context.Context
 	store       *rx.Store[T]
@@ -192,15 +193,29 @@ func (f *TypedForm[T]) recomputeValid() bool {
 	return allValid
 }
 
+// batchOp runs fn with mu held inside a batch of ctx's runtime. Effects woken
+// by the signals fn writes run when the batch ends, after mu is released, so
+// they can call methods that take mu again.
+func batchOp(ctx context.Context, mu *sync.Mutex, fn func()) {
+	rx.Batch(ctx, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		fn()
+	})
+}
+
 // Validate runs all rules on all registered fields, updates error signals and
 // Valid(), and returns true if every field is valid.
 func (f *TypedForm[T]) Validate() bool {
 	if f == nil {
 		return true
 	}
-	f.opMu.Lock()
-	defer f.opMu.Unlock()
+	var ok bool
+	batchOp(f.ctx, &f.opMu, func() { ok = f.validateLocked() })
+	return ok
+}
 
+func (f *TypedForm[T]) validateLocked() bool {
 	f.mu.Lock()
 	entries := make([]typedFieldEntry, len(f.fields))
 	copy(entries, f.fields)
@@ -222,9 +237,10 @@ func (f *TypedForm[T]) Reset() {
 	if f == nil {
 		return
 	}
-	f.opMu.Lock()
-	defer f.opMu.Unlock()
+	batchOp(f.ctx, &f.opMu, f.resetLocked)
+}
 
+func (f *TypedForm[T]) resetLocked() {
 	f.mu.Lock()
 	entries := make([]typedFieldEntry, len(f.fields))
 	copy(entries, f.fields)
@@ -259,9 +275,12 @@ func (f *TypedForm[T]) applyRPCError(err error) bool {
 		return false
 	}
 
-	f.opMu.Lock()
-	defer f.opMu.Unlock()
+	var applied bool
+	batchOp(f.ctx, &f.opMu, func() { applied = f.applyFieldErrorsLocked(fieldErrs) })
+	return applied
+}
 
+func (f *TypedForm[T]) applyFieldErrorsLocked(fieldErrs map[string]string) bool {
 	f.mu.Lock()
 	var targets []struct {
 		entry typedFieldEntry

@@ -19,8 +19,12 @@ func serveFallbackWith(t *testing.T, projectDir string, status buildStatusFunc) 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	serveLocalDevFallback(rec, req, projectDir, "", builder.DevOutDir(projectDir), "tok", "localhost", true, false, "", status)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d, want 200", rec.Code)
+	want := http.StatusOK
+	if state, _ := status(); state == "error" {
+		want = http.StatusInternalServerError
+	}
+	if rec.Code != want {
+		t.Fatalf("status %d, want %d", rec.Code, want)
 	}
 	return rec.Body.String()
 }

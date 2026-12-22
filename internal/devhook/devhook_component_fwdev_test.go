@@ -3,7 +3,10 @@
 package devhook
 
 import (
+	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -223,6 +226,34 @@ func TestCallerLocation(t *testing.T) {
 	}
 	if f, l := CallerLocation(-3); f == "" || l <= 0 {
 		t.Errorf("CallerLocation(-3) = %q:%d, want a clamped skip to still resolve", f, l)
+	}
+}
+
+func TestSourcePath(t *testing.T) {
+	file, line := CallerLocation(0)
+	_, want, _, _ := runtime.Caller(0)
+	want = strings.ReplaceAll(want, "\\", "/")
+	if !filepath.IsAbs(filepath.FromSlash(want)) {
+		want = "" // a -trimpath test binary has no absolute path
+	}
+	if got := SourcePath(file, line); got != want {
+		t.Errorf("SourcePath(%q, %d) = %q, want %q", file, line, got, want)
+	}
+
+	recordSource(`C:\work\shop\ui\app.go`, 7)
+	if got := SourcePath("ui/app.go", 7); got != "C:/work/shop/ui/app.go" {
+		t.Errorf("SourcePath() of a Windows path = %q, want C:/work/shop/ui/app.go", got)
+	}
+	recordSource("/other/ui/app.go", 7)
+	if got := SourcePath("ui/app.go", 7); got != "" {
+		t.Errorf("SourcePath() of a location two files share = %q, want none", got)
+	}
+	recordSource("example.com/shop/ui/page.go", 9)
+	if got := SourcePath("ui/page.go", 9); got != "" {
+		t.Errorf("SourcePath() of a -trimpath location = %q, want none", got)
+	}
+	if got := SourcePath("ui/missing.go", 1); got != "" {
+		t.Errorf("SourcePath() of an unknown location = %q, want none", got)
 	}
 }
 

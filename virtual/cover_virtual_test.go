@@ -266,10 +266,11 @@ func TestCoverParsePxLength(t *testing.T) {
 func TestCoverScrollControllerAndListLifecycle(t *testing.T) {
 	t.Run("nil and unbound controller are safe no-ops", func(t *testing.T) {
 		var nilCtrl *ScrollController
-		nilCtrl.bind(nil, nil)
+		nilCtrl.bind(scrollTargets{})
 		nilCtrl.unbind()
 		nilCtrl.ScrollToOffset(100)
 		nilCtrl.ScrollToTop()
+		nilCtrl.ScrollToEnd()
 		nilCtrl.ScrollToIndex(3)
 
 		ctrl := NewScrollController()
@@ -318,9 +319,8 @@ func TestCoverScrollControllerAndListLifecycle(t *testing.T) {
 		}
 
 		// Verify ScrollToIndex clamps negative and out-of-range indices on fixed list.
-		ctrl.bind(func(px float64) {
-			scrollOffsets = append(scrollOffsets, px)
-		}, st.offsetForIndex)
+		record := func(px float64) { scrollOffsets = append(scrollOffsets, px) }
+		ctrl.bind(scrollTargets{offset: record, row: func(i int) { record(st.offsetForIndex(i)) }})
 		ctrl.ScrollToIndex(-5)
 		ctrl.ScrollToIndex(2)
 		ctrl.ScrollToIndex(99)
