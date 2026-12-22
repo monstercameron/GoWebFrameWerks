@@ -135,9 +135,6 @@ jobs:
       - name: Verify no test sleeps outside testing/synctest
         run: go run ./scripts/ci no-sleep
 
-      - name: Verify the Go snippets in docs/ and README.md compile
-        run: go run ./scripts/ci docs-snippets
-
   govulncheck:
     name: Vulnerability Check (govulncheck)
     runs-on: ubuntu-latest

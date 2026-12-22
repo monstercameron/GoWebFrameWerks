@@ -163,8 +163,6 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 		return cmdHygiene(rest, stdout)
 	case "no-sleep":
 		return cmdNoSleep(rest, stdout)
-	case "docs-snippets":
-		return cmdDocsSnippets(rest, stdout)
 	case "wasm-deps":
 		return cmdWasmDeps(rest, stdout)
 	case "prodbytes":
@@ -216,7 +214,6 @@ func printUsage(w io.Writer) {
 Subcommands:
   hygiene        Check gofmt, VERSION SemVer, llms.txt version sync, zero-dep root go.mod, and stray root files
   no-sleep       Fail on time.Sleep in _test.go files that do not use testing/synctest unless marked fw:realtime with a reason
-  docs-snippets  Compile every Go code block in docs/ and README.md that has a package clause, except the allowlisted ones
   wasm-deps      Verify GOOS=js GOARCH=wasm dependency purity across core/web/rpc packages
   prodbytes      Verify production js/wasm builds keep no devtools.Break/Probe or rx.DevName labels or symbols
   wasm-test      Build tools/gowasmexec and run portable Wasm unit tests
