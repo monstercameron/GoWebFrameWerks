@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -56,17 +57,39 @@ func waitForPendingSettled(t *testing.T, ctx context.Context, pending rx.Getter[
 	}
 }
 
+// assertDerivedMatchesRef waits until gotList holds want, in order. On native
+// builds a transition finishes on its own goroutine, so an update started just
+// before the call can still be running.
 func assertDerivedMatchesRef(t *testing.T, gotList *rx.KeyedList[int, Product], want []Product) {
 	t.Helper()
-	got := gotList.PeekAll()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(10 * time.Second)
+	for {
+		problem := derivedMismatch(gotList.PeekAll(), want)
+		if problem == "" {
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatal(problem)
+		}
+	}
+}
+
+// derivedMismatch describes the first difference between got and want, or
+// returns "" when they are equal.
+func derivedMismatch(got, want []Product) string {
 	if len(got) != len(want) {
-		t.Fatalf("derived list len = %d, want %d", len(got), len(want))
+		return fmt.Sprintf("derived list len = %d, want %d", len(got), len(want))
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Fatalf("derived[%d] = %+v, want %+v", i, got[i], want[i])
+			return fmt.Sprintf("derived[%d] = %+v, want %+v", i, got[i], want[i])
 		}
 	}
+	return ""
 }
 
 func TestDerivedListFilterSortMatchesReference(t *testing.T) {

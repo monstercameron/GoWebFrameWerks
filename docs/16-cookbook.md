@@ -752,42 +752,78 @@ func TestDraftSimulationAndBlockedStorage(t *testing.T) {
 Native server builds only (`!js || !wasm`). Passwords are hashed with Argon2id (RFC 9106) in a PHC string, which carries its own salt and parameters, so a stored hash keeps working after the defaults change. The TOTP helpers implement RFC 6238 with a one-step skew and replay protection. Keep the last accepted step per user; it is what stops a code from being used twice.
 
 ```go
-// Sign-up: store the whole encoded string.
-enc, err := auth.HashPassword(password)
-if err != nil {
-	return err
-}
-store.SetPasswordHash(userID, enc)
+package example
 
-// Sign-in: verify, then upgrade the hash if the stored parameters are weaker
-// than the current defaults.
-ok, rehash, err := auth.VerifyPassword(store.PasswordHash(userID), password)
-if err != nil {
-	return err // malformed stored hash; do not sign in
+import (
+	"errors"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/auth"
+)
+
+// userStore is your own database layer.
+type userStore interface {
+	PasswordHash(userID string) string
+	SetPasswordHash(userID, encoded string) error
+	TOTPSecret(userID string) string
+	// ClaimTOTPStep stores step only when it is greater than the stored one and
+	// reports whether it did, in one atomic update, so that two requests with
+	// the same code cannot both pass.
+	ClaimTOTPStep(userID string, step int64) (bool, error)
+	TOTPLastStep(userID string) int64
 }
-if !ok {
-	return errBadLogin
-}
-if rehash {
-	enc, err := auth.HashPassword(password)
-	if err == nil {
-		store.SetPasswordHash(userID, enc)
+
+var errBadLogin = errors.New("wrong email, password or code")
+
+// signUp stores the whole encoded string.
+func signUp(store userStore, userID, password string) error {
+	encoded, err := auth.HashPassword(password)
+	if err != nil {
+		return err
 	}
+	return store.SetPasswordHash(userID, encoded)
 }
 
-// Enrol a TOTP second factor: show the URI as a QR code.
-secret, err := auth.NewTOTPSecret() // 160 bits, base32
-if err != nil {
-	return err
+// signIn verifies the password, then upgrades a hash whose stored parameters
+// are weaker than the current defaults.
+func signIn(store userStore, userID, password string) error {
+	ok, rehash, err := auth.VerifyPassword(store.PasswordHash(userID), password)
+	if err != nil {
+		return err // malformed stored hash; do not sign in
+	}
+	if !ok {
+		return errBadLogin
+	}
+	if rehash {
+		return signUp(store, userID, password)
+	}
+	return nil
 }
-uri := auth.TOTPURI(secret, "Acme", "alice@example.com")
 
-// Second step: accept a code once, and remember the step it was accepted at.
-step, ok := auth.VerifyTOTP(store.TOTPSecret(userID), code, time.Now(), store.TOTPLastStep(userID))
-if !ok {
-	return errBadCode
+// enrolTOTP returns a secret to store and a URI to show as a QR code.
+func enrolTOTP(account string) (secret, uri string, err error) {
+	secret, err = auth.NewTOTPSecret() // 160 bits, base32
+	if err != nil {
+		return "", "", err
+	}
+	return secret, auth.TOTPURI(secret, "Acme", account), nil
 }
-store.SetTOTPLastStep(userID, step)
+
+// checkTOTP accepts a code once and records the step it was accepted at.
+func checkTOTP(store userStore, userID, code string) error {
+	step, ok := auth.VerifyTOTP(store.TOTPSecret(userID), code, time.Now(), store.TOTPLastStep(userID))
+	if !ok {
+		return errBadLogin
+	}
+	claimed, err := store.ClaimTOTPStep(userID, step)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return errBadLogin
+	}
+	return nil
+}
 ```
 
 Defaults and limits:
