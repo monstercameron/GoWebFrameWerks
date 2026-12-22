@@ -4,8 +4,8 @@ import "fmt"
 
 const (
 	feedWidgetsVersion = "v0.15.3"
-	feedWireVersion    = "v0.1.0-draft.3"
-	feedSQLVersion     = "v0.0.0-20261220192544-f058f8c33d8f"
+	feedWireVersion    = "v0.3.0"
+	feedSQLVersion     = "v0.3.0"
 )
 
 func feedTemplateFiles(modName string) map[string]string {
@@ -148,8 +148,8 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	"github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/postgres"
+	"github.com/monstercameron/GoWebFrameWire/wire"
 
 	assets "%s"
 	"%s/shared"

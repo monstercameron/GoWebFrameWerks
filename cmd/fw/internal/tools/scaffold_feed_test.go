@@ -67,6 +67,17 @@ func TestScaffoldFeedTemplateBuildsNativeAndWasm(t *testing.T) {
 		}
 	}
 	goCmd("mod", "tidy")
+	// Tidy must keep the published pins. A rewritten requirement means the
+	// generated app would depend on a revision that no release names.
+	tidied, err := os.ReadFile(filepath.Join(result.ProjectDir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"GoWebFrameWire " + feedWireVersion + "\n", "GoWebFrameWire/providers/sql " + feedSQLVersion + "\n"} {
+		if !strings.Contains(string(tidied), want) {
+			t.Errorf("go mod tidy rewrote the feed pin; go.mod lacks %q:\n%s", want, tidied)
+		}
+	}
 	goCmd("build", "./...")
 	cmd := exec.Command("go", "build", "-o", filepath.Join(t.TempDir(), "feed.wasm"), "./cmd/client")
 	cmd.Dir = result.ProjectDir
