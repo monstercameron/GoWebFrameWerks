@@ -48,6 +48,15 @@ func TestParseJSONDocumentValues(t *testing.T) {
 	}
 }
 
+// TestParseJSONDocumentSiblingNesting checks that depth is released when a
+// nested container closes, so many shallow siblings are not counted as deep.
+func TestParseJSONDocumentSiblingNesting(t *testing.T) {
+	doc := "[" + strings.Repeat("[1],", 200) + "[]]"
+	if _, err := parseJSONDocument([]byte(doc)); err != nil {
+		t.Fatalf("200 sibling arrays: %v, want them to parse", err)
+	}
+}
+
 // TestParseJSONDocumentDepthLimit checks the nesting limit at its edge: the
 // deepest allowed document parses, and one level more is rejected.
 func TestParseJSONDocumentDepthLimit(t *testing.T) {
