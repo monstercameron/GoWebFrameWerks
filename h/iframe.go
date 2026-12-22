@@ -232,13 +232,16 @@ func iframeSrc(raw string) (string, bool) {
 	return raw, true
 }
 
-// iframeURLCharsOK rejects control characters, spaces, backslashes, percent
-// signs and non-ASCII bytes. A backslash is read as a slash by browsers, and a
-// percent sign can hide the host, so neither is allowed in a frame URL.
+// iframeURLCharsOK rejects control characters, spaces, backslashes and non-ASCII
+// bytes anywhere in s. A backslash is read as a slash by browsers, so it is
+// refused everywhere. Percent signs are allowed here: query strings and paths
+// legitimately carry them (origin=https%3A%2F%2F..., Google Maps "pb="). The
+// authority is checked separately, where a percent sign can only be a host
+// or userinfo trick and fails the host and userinfo checks.
 func iframeURLCharsOK(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if c <= 0x20 || c == 0x7f || c >= 0x80 || c == '\\' || c == '%' {
+		if c <= 0x20 || c == 0x7f || c >= 0x80 || c == '\\' {
 			return false
 		}
 	}
