@@ -237,6 +237,7 @@ Reported only: `session.Get()` and `session.Track(t)` in files that import `auth
 - `FW-VET-RAW-CSS` — audited call to `css.RawDecl` or `css.UnsafeExternalClass`.
 - `FW-VET-TABLE-TBODY` — `h.Tr` directly inside `h.Table` without `h.Tbody` (prevents hydration mismatch with HTML5 implicit `<tbody>`).
 - `FW-VET-BANNED-WASM-IMPORT` — banned heavy imports (`reflect`, `fmt`, `regexp`, `net/http`, `encoding/json`, `html/template`, `log/slog`, `database/sql`) in core Wasm targets.
+  Why dev Wasm still links `encoding/json/v2`, `reflect` and `fmt`: they come in only with the `fwdev` build tag, which `fw dev` sets. Under that tag `internal/devhook` imports `reflect` and `encoding/json`, `fwlog` imports `fmt`, and `app` and `devtools` import `encoding/json`, which Go 1.27 implements on `encoding/json/v2`. Production builds (no `fwdev` tag) link none of them; `fw size` names these owners when it reports them as heavy imports.
 - `FW-VET-PARALLEL-CLOSURE` — `parallel.Define` task closure capturing mutable external state that will not transfer to Web Workers.
 - `FW-VET-INIT-DOM` — DOM manipulation inside package `init()`.
 - `FW-VET-CSP-WILDCARD` — a `app.CSPSources` source that is a bare scheme (`https:`, `data:`, `blob:`) or `*`, which allows every host of that scheme. Name the hosts instead, or add `//fw:ignore FW-VET-CSP-WILDCARD <reason>` above the line.
