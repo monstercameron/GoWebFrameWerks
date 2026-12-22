@@ -77,7 +77,7 @@ func ExampleText() {
 	node := h.Span(h.Text(msg.Get))
 	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
 	// Output:
-	// <span><!--$0-->Ready<!--/0--></span>
+	// <span><!--$0-->Ready</span>
 }
 
 func ExampleBindValue() {
@@ -164,7 +164,7 @@ func ExampleForEach() {
 	)
 	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
 	// Output:
-	// <ul><!--$0--><!--$0:K:go--><li><!--$0:K:go.0-->go<!--/0:K:go.0--></li><!--/0:K--><!--$0:K:wasm--><li><!--$0:K:wasm.0-->wasm<!--/0:K:wasm.0--></li><!--/0:K--><!--/0--></ul>
+	// <ul><!--$0--><!--$0:K:go--><li><!--$0:K:go.0-->go</li><!--/0:K--><!--$0:K:wasm--><li><!--$0:K:wasm.0-->wasm</li><!--/0:K--><!--/0--></ul>
 }
 
 func ExampleForValues() {
@@ -196,7 +196,7 @@ func ExampleMaybe() {
 	)
 	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
 	// Output:
-	// <div><!--$0--><span><!--$0.0-->Grace<!--/0.0--></span><!--/0--></div>
+	// <div><!--$0--><span><!--$0.0-->Grace</span><!--/0--></div>
 }
 
 func ExampleKey() {

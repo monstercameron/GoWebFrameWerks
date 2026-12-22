@@ -760,8 +760,8 @@ func TestHydrationBindAndCondMismatches(t *testing.T) {
 
 	// Text/int value mismatch without removing markers
 	_, warnsVal := testkit.RoundTripHydrateMismatch(t, a, "/items/7", func(raw string) string {
-		raw = strings.Replace(raw, "<!--$0-->0<!--/0-->", "<!--$0-->999<!--/0-->", 1)
-		raw = strings.Replace(raw, "<!--$5--><!--/5-->", "<!--$5-->stale<!--/5-->", 1)
+		raw = strings.Replace(raw, "<!--$0-->0<", "<!--$0-->999<", 1)
+		raw = strings.Replace(raw, "<!--$5--><", "<!--$5-->stale<", 1)
 		return raw
 	})
 	if len(warnsVal) < 2 {

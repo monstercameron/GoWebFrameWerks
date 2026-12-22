@@ -64,6 +64,22 @@ func searchBox(_ context.Context) h.Node {
   A source the manifest does not list renders as a plain `<img>`. `ImageEntry.Negotiate(accept, width)` picks one variant from an `Accept` header for servers that serve one URL per picture. Such responses must send `Vary: Accept`. See the `fw.json` section of the deployment guide.
 - **Embeds (`h.IFrame`):** `h.IFrame(h.IFrameOpts{...}, items...)` is the typed way to put an `<iframe>` on a page; `h.Elem("iframe")` stays blocked. `Src` must be an absolute http or https URL whose scheme, host and port equal one entry of `Origins`. The match is on the parsed parts, so `https://good.com.evil.com` and `https://good.com@evil.com` fail against `https://good.com`. Relative, protocol-relative, `data:`, `javascript:` and `about:` URLs are rejected. `Title` is required. `Sandbox` and `Allow` accept only the known tokens, and a nil `Sandbox` emits `sandbox=""`. Extra items may not set `src`, `srcdoc` or a frame-owned attribute. A dev build panics with `FW-SEC-UNSAFE-URL`, `FW-SEC-UNSAFE-ATTR` or `FW-IFRAME-INVALID`, and production renders nothing. `h.On` and `h.Ref` work on the frame.
 - **Raw fragments (`h.RawFragment`):** `h.RawFragment(safe sanitize.SafeHTML)` inserts sanitized markup into the parent element with no wrapper, so `[data-prose] > *` styles reach its nodes directly. It takes the same `sanitize.SafeHTML` as `h.RawHTML`. The server writes the markup between `<!--fw:rf-->` and `<!--/fw:rf-->`, and If, For and keyed moves replace or remove the run. A fragment whose markup could break its markers is rejected with `FW-SEC-UNSAFE-ATTR`. See [XSS_SAFETY_PROOF.md](XSS_SAFETY_PROOF.md).
+- **Repeated icons (`h.NewSVGSymbol`):** define a shape once and draw it with `<use>` wherever it repeats. `h.SVGSprite` writes the hidden definitions; put it once per page, outside lists and conditionals that could remove it. `Use` draws a decorative icon (`aria-hidden`), `UseLabelled` one with an accessible name. Both are `1em` square unless you set a size, and a shape with `fill="currentColor"` takes the color of the text around it. This changes nothing you did not opt into: `h.Svg` renders as before.
+
+  ```go
+  var checkIcon = h.NewSVGSymbol("icon-check", "0 0 24 24",
+  	h.Path(h.Attr("d", "M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"), h.Attr("fill", "currentColor")))
+
+  func Done(items []string) h.Node {
+  	rows := []h.Item{}
+  	for _, it := range items {
+  		rows = append(rows, h.Li(checkIcon.Use(), h.T(it)))
+  	}
+  	return h.Div(h.SVGSprite([]h.SVGSymbol{checkIcon}), h.Ul(rows...))
+  }
+  ```
+
+  The id is a page-wide HTML id: it starts with a letter and holds letters, digits, `_`, `.` and `-`, and another value panics with `FW-SEC-UNSAFE-ATTR` in a dev build and draws nothing in production. Gradients, masks and clip paths defined inside a hidden sprite are not painted by browsers, and `<use>` does not reach into or out of a shadow root; draw such an icon with `h.Svg`.
 - **Modal dialogs (`h.ModalDialog`):** `h.ModalDialog(open, items...)` is a `<dialog>` whose modal state is the `*rx.Signal[bool]` `open`. True calls `showModal()`, false calls `close()`, and the signal is written back on Escape (`cancel` then `close`), on a `method="dialog"` form and on `ref.Close()`. The server renders a closed dialog. Use `h.ModalBody(open, fn)` for contents that should be out of the DOM while closed. A dialog unmounted while open clears its signal. To stop the page scrolling behind an open modal, add `css.Global(css.LayerBase, ":root:has(dialog[open])", css.Decls("overflow: hidden"))` to a global stylesheet. The browser's modal dialog supplies focus trapping, the inert page and focus return.
 
 ---

@@ -4,6 +4,7 @@ package testkit
 
 import (
 	"context"
+	"slices"
 
 	"strconv"
 
@@ -320,6 +321,29 @@ func (hy *hydrator) hydratePortal(ctx context.Context, n *view.PortalNode) {
 			}
 		})
 	}
+}
+
+// bindSlot returns the text node of the bound value at scope, creating it when
+// the server rendered an empty value, or nil when the markers do not fit. A
+// value that is the only child of its element has an opening marker alone: at
+// most its text follows.
+func (h *hydrator) bindSlot(scope string) *domNode {
+	openM, closeM := h.idx.openMarkers[scope], h.idx.closeMarkers[scope]
+	if openM == nil || openM.parent == nil {
+		return nil
+	}
+	if closeM != nil {
+		if closeM.parent != openM.parent {
+			return nil
+		}
+		return h.ensureTextBetween(openM, closeM)
+	}
+	siblings := openM.parent.children
+	rest := siblings[slices.Index(siblings, openM)+1:]
+	if len(rest) > 1 || (len(rest) == 1 && rest[0].kind != kindText) {
+		return nil
+	}
+	return h.ensureTextBetween(openM, nil)
 }
 
 func (h *hydrator) ensureTextBetween(openM, closeM *domNode) *domNode {

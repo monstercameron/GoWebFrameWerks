@@ -1310,12 +1310,48 @@ func isLFDroppedAfterStartTag(tag string) bool {
 // renderElementContent writes the content of an element: its children, then
 // the bound value of a childless textarea.
 func (r *ssrRenderer) renderElementContent(ctx context.Context, b *strings.Builder, tag string, children []view.Node, hasBindVal bool, bindVal string) {
+	if len(children) == 1 && !r.inRawText && r.renderSoleBind(b, children[0]) {
+		return
+	}
 	for _, child := range children {
 		r.renderNode(ctx, b, child)
 	}
 	if hasBindVal && strings.EqualFold(tag, "textarea") && len(children) == 0 {
 		writeFastEscapedAttr(b, bindVal)
 	}
+}
+
+// renderSoleBind writes a bound text or int that is the only child of its
+// element, and reports whether node is one. The element's end tag closes the
+// slot, so only the opening marker is written: hydration needs it to find the
+// slot by scope, and needs no closing marker to tell where the text stops.
+func (r *ssrRenderer) renderSoleBind(b *strings.Builder, node view.Node) bool {
+	var val string
+	switch n := node.(type) {
+	case *view.BindTextNode:
+		if n == nil {
+			return false
+		}
+		if n.Eval != nil {
+			val = n.Eval(rx.Untracked())
+		}
+	case *view.BindIntNode:
+		if n == nil {
+			return false
+		}
+		var v int
+		if n.Eval != nil {
+			v = n.Eval(rx.Untracked())
+		}
+		val = strconv.Itoa(v)
+	default:
+		return false
+	}
+	b.WriteString("<!--$")
+	b.WriteString(r.nextScope())
+	b.WriteString("-->")
+	writeFastEscapedAttr(b, val)
+	return true
 }
 
 // boundOptionSelected reports whether an <option> is the one selected by a

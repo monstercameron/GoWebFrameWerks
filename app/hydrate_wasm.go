@@ -825,36 +825,38 @@ func (sc *scopeCursor) resolveBindSlot(scope string, kindLabel string, isLast bo
 			if jsString(sc.cur.Get("nodeValue")) == wantOpen && jsInt(sc.cur.Get("nodeType")) == 8 {
 				openC := sc.cur
 				sib := openC.Get("nextSibling")
-				if !jsNil(sib) {
-					nv := sib.Get("nodeValue")
-					if nv.Type() == js.TypeString {
-						s := nv.String()
-						if s == wantClose && jsInt(sib.Get("nodeType")) == 8 {
-							// Empty SSR slot: <!--$scope--><!--/scope-->
-							tn = sc.rt.js.newText("")
-							p := sc.parentEl
-							if jsNil(p) {
-								p = sib.Get("parentNode")
-							}
-							if !jsNil(p) {
-								p.Call("insertBefore", tn, sib)
-							}
-							if !isLast {
-								sc.cur = sib.Get("nextSibling")
-							}
-							return tn, "", nil
+				if jsNil(sib) {
+					// An empty slot that is the only child of its element.
+					return sc.appendBindText(openC), "", nil
+				}
+				nv := sib.Get("nodeValue")
+				if nv.Type() == js.TypeString {
+					s := nv.String()
+					if s == wantClose && jsInt(sib.Get("nodeType")) == 8 {
+						// Empty SSR slot: <!--$scope--><!--/scope-->
+						tn = sc.rt.js.newText("")
+						p := sc.parentEl
+						if jsNil(p) {
+							p = sib.Get("parentNode")
 						}
-						if (len(s) == 0 || (s[0] != '$' && s[0] != '/')) || jsInt(sib.Get("nodeType")) == 3 {
-							if !isLast {
-								closeC := sib.Get("nextSibling")
-								if !jsNil(closeC) && jsString(closeC.Get("nodeValue")) == wantClose && jsInt(closeC.Get("nodeType")) == 8 {
-									sc.cur = closeC.Get("nextSibling")
-								} else {
-									sc.cursorValid = false
-								}
-							}
-							return sib, s, nil
+						if !jsNil(p) {
+							p.Call("insertBefore", tn, sib)
 						}
+						if !isLast {
+							sc.cur = sib.Get("nextSibling")
+						}
+						return tn, "", nil
+					}
+					if (len(s) == 0 || (s[0] != '$' && s[0] != '/')) || jsInt(sib.Get("nodeType")) == 3 {
+						if !isLast {
+							closeC := sib.Get("nextSibling")
+							if !jsNil(closeC) && jsString(closeC.Get("nodeValue")) == wantClose && jsInt(closeC.Get("nodeType")) == 8 {
+								sc.cur = closeC.Get("nextSibling")
+							} else {
+								sc.cursorValid = false
+							}
+						}
+						return sib, s, nil
 					}
 				}
 			}
@@ -865,6 +867,17 @@ func (sc *scopeCursor) resolveBindSlot(scope string, kindLabel string, isLast bo
 	idx := sc.sess.ensureIndex()
 	openC, ok1 := idx.openMarkers[scope]
 	closeC, ok2 := idx.closeMarkers[scope]
+	if ok1 && !ok2 {
+		// A sole child has no closing marker: after the opening one comes at
+		// most its text, and then the element ends. Anything else is a mismatch.
+		sib := openC.Get("nextSibling")
+		if jsNil(sib) {
+			return sc.appendBindText(openC), "", nil
+		}
+		if jsInt(sib.Get("nodeType")) == 3 && jsNil(sib.Get("nextSibling")) {
+			return sib, jsString(sib.Get("nodeValue")), nil
+		}
+	}
 	if !ok1 || !ok2 {
 		return js.Undefined(), "", newHydrateMismatch(scope, kindLabel+"-markers", "missing", "missing "+kindLabel+" hydration markers at scope "+scope)
 	}
@@ -893,6 +906,15 @@ func (sc *scopeCursor) resolveBindSlot(scope string, kindLabel string, isLast bo
 		p.Call("insertBefore", tn, closeC)
 	}
 	return tn, "", nil
+}
+
+// appendBindText adds the text node of an empty sole-child slot after openC.
+func (sc *scopeCursor) appendBindText(openC js.Value) js.Value {
+	tn := sc.rt.js.newText("")
+	if p := openC.Get("parentNode"); !jsNil(p) {
+		p.Call("appendChild", tn)
+	}
+	return tn
 }
 
 func (sc *scopeCursor) hydrateBindText(ctx context.Context, n *view.BindTextNode, isLast bool) error {
@@ -1605,6 +1627,11 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 			sc.cursorValid = !jsNil(sc.cur)
 			sc.sawText = false
 		} else {
+			// The element was not located (the cursor is lost after a filled
+			// conditional or list, and a static wrapper has no scope to look up).
+			// Its descendants must not take the outer element for their parent:
+			// they read the real one from their own markers.
+			sc.parentEl = js.Undefined()
 			sc.cursorValid = false
 			sc.sawText = false
 		}
@@ -2619,15 +2646,23 @@ func (s *htmlRowScanner) scanBindRawSlot() (rawText string, scopeIdx int32, adv 
 		return "", 0, 0, false
 	}
 	rawText = s.html[s.pos : s.pos+closeRel]
-	afterClose, ok := matchScopeCommentPrefix(s.html, s.pos+closeRel, s.endPos, '/', s.rowPrefix, scopeIdx)
-	if !ok {
+	// adv counts the DOM nodes of the slot: the opening comment, the text if
+	// there is one, and the closing comment unless the slot is a sole child,
+	// which the element's end tag follows directly.
+	adv = 1
+	if len(rawText) > 0 {
+		adv++
+	}
+	end := s.pos + closeRel
+	if afterClose, closed := matchScopeCommentPrefix(s.html, end, s.endPos, '/', s.rowPrefix, scopeIdx); closed {
+		s.pos = afterClose
+		return rawText, scopeIdx, adv + 1, true
+	}
+	if !strings.HasPrefix(s.html[end:s.endPos], "</") {
 		return "", 0, 0, false
 	}
-	s.pos = afterClose
-	if len(rawText) > 0 {
-		return rawText, scopeIdx, 3, true
-	}
-	return rawText, scopeIdx, 2, true
+	s.pos = end
+	return rawText, scopeIdx, adv, true
 }
 
 func (s *htmlRowScanner) scanBindTextSlot(n *view.BindTextNode, openChildIdx int) (int, bool) {
