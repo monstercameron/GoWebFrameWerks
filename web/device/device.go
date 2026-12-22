@@ -2,8 +2,8 @@
 // APIs (File/FileList, Clipboard text & images, Geolocation get/watch,
 // Notifications & Badging, PointerLock, Share, Fullscreen, WakeLock,
 // Permissions, Gamepad, NetworkInfo, ScreenOrientation, HardwareConcurrency,
-// PreferredLanguages, Vibrate, DownloadBlob, and Print) with context-injectable
-// native fallbacks.
+// PreferredLanguages, Vibrate, DownloadBlob, PreviewBytes, OpenBlob, and Print)
+// with context-injectable native fallbacks.
 package device
 
 import (
@@ -41,7 +41,8 @@ type File struct {
 	native filePlatform
 }
 
-// NewMemoryFile constructs an in-memory File for native tests and SSR fixtures.
+// NewMemoryFile constructs a File from bytes the app already holds. It has no
+// browser Blob, so JSBlob reports false; PreviewURL still works for pictures.
 func NewMemoryFile(name, contentType string, data []byte) File {
 	var copied []byte
 	if len(data) > 0 {
@@ -313,6 +314,13 @@ func bindCleanup(ctx context.Context, fn func()) func() {
 }
 
 // PreviewURL creates a short-lived preview URL of the file, owned by the
-// rx.Owner in ctx and revoked when it is disposed. It is the zero value on
-// native targets and for a file with no browser Blob. See h.PreviewURL.
-func (f File) PreviewURL(ctx context.Context) h.PreviewURL { return h.NewPreviewURL(ctx, f) }
+// rx.Owner in ctx and revoked when it is disposed. A memory file goes through
+// PreviewBytes, so it needs one of the picture types listed there. The result
+// is the zero value on native targets and for a file that cannot be shown. See
+// h.PreviewURL.
+func (f File) PreviewURL(ctx context.Context) h.PreviewURL {
+	if f.native.hasJS() {
+		return h.NewPreviewURL(ctx, f)
+	}
+	return PreviewBytes(ctx, f.Type, f.data)
+}

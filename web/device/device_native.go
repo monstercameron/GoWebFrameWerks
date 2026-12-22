@@ -70,6 +70,10 @@ type Mock struct {
 	VibrateSupported bool
 	Vibrations       [][]int
 
+	// OpenErr is what OpenBlob returns. OpenedBlobs records its calls.
+	OpenErr     error
+	OpenedBlobs []OpenedBlob
+
 	DownloadErr error
 	Downloads   []DownloadedBlob
 

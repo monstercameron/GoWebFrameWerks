@@ -47,6 +47,8 @@ func mountScenario() bool {
 		mountPreview()
 	case "shrink":
 		mountShrink()
+	case "open-blob":
+		mountOpenBlob()
 	case "wheel":
 		mountWheel()
 	case "print":

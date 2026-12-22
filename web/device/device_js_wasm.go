@@ -50,6 +50,8 @@ type Mock struct {
 	Languages           []string
 	VibrateSupported    bool
 	Vibrations          [][]int
+	OpenErr             error
+	OpenedBlobs         []OpenedBlob
 	DownloadErr         error
 	Downloads           []DownloadedBlob
 
