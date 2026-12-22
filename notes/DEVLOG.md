@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.21.0 — Rows Measured After Drawing, Reads During a Build, And Tests That Judge Growth (`2026-12-22`)
+
+- Measured rows (#213). Holding the top visible row still jumped by about 20 px, because that row can be unmeasured. The list holds the first visible row that is already measured. In Chrome, no visible row moved more than 1 px over 350 painted frames with 1,200 rows. The option is chosen at run time, so every app that uses `virtual.List` grows: example 07 went from 1,367,612 to 1,411,622 bytes gzipped (3%).
+- Location reads during a build (#224). The live context still holds the page being left, so page functions read their own request scope, and nobody listened to that scope. Readers now subscribe to the scope, and the live context passes later locations on. Tracking the live context instead would have run every reader twice per navigation.
+- Keeping a value after an error (#212) is a new option, not a change of `WithKeepPrevious`: a page that tests `Data` before `Err` reaches its error branch only because `ok` is false.
+- `noopener` hides a blocked tab (#218). `window.open` returns null both ways, so `OpenBlob` opens an empty tab, cuts its opener and then loads the file.
+- CI timing. A linear Markdown test failed its 5 s limit under `-race` with coverage, so it now compares growth between two sizes. Brotli at its best level took most of the 599 s that the builder tests needed under `-race`; tests use the fastest level there.
+
+---
+
 ## v1.20.0 — Go Lines From Wasm, Without DWARF (#145, `2026-12-22`)
 
 - Precision. Go's own line table (`pclntab`) maps a Wasm function and offset to `file:line`, on `-s -w` builds too. It is exact at a call, because a call resumes from its own position, and block-granular elsewhere. In the measured builds about two thirds of calls were exact, calls were about 1% of instructions, and about three quarters of the other instructions sat in a block of one line; the rest held up to 15. It holds no variable names, types or locations. The `funcdata` pointer maps say which words of a frame are live pointers at a call, not which variables they are. The numbers and method are in `docs/wasm-line-mapping.md`.

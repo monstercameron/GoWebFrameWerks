@@ -58,7 +58,19 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.20.0
+## Migrating to v1.21.0
+
+Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
+
+- **Names in tests.** `testkit` role and label queries leave out hidden text, as browsers do. A button drawn as `More` plus an `aria-hidden` arrow is now found by `"More"` and no longer by `"More▾"`. Remove decoration from the names in your tests.
+- **Page functions.** `rc.PathValue`, `rc.Query` and `rc.QueryAll` read while a page is being built return the values of that page. Before, they returned those of the page being left first and then ran again.
+- **Notifications.** Set `device.NotificationOptions.URL` for what a press opens. A press without a usable address focuses the open window where it is.
+- **`fw dev`.** A page asked for while no app server is up answers `500`, not `200`. `--json` writes one event per line.
+- **Failed refetches.** `rx.WithKeepPrevious` still drops the value when a refetch fails. Add `rx.WithKeepOnError` to keep it next to the error.
+
+---
+
+## Migrating to v1.20.0 <!-- fw:history -->
 
 Application code builds as before: no exported symbol was removed or changed. The changes below alter what a running application sends, or how a tool or test behaves, so check them before upgrading.
 

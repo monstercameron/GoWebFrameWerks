@@ -6,6 +6,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.21.0] - 2026-12-22
+
+Passkeys that can unlock encrypted data, lists whose row heights are only known once drawn, printing, photo shrinking and safe previews of held bytes, notifications that open an address, a testkit mount without server HTML, and a `fw dev` that never fails a build silently. `testkit` names now match the browser's, so read [Migrating to v1.21.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1210) if your tests write decoration into a name.
+
+### Added
+
+- `auth`: passkeys support the WebAuthn `prf` extension, so a passkey can unlock data encrypted on the device: `PasskeyPRF`, `PRF` on the create and request options, `PRFByCredential` for inputs per passkey, and `PRFEnabled` and `PRF` on both results. Results are key material and stay out of JSON and printed output. `fw_webauthn` takes `prf: none|signin|create` (#222).
+- `virtual`: `Options.Measure` lays out rows whose height is only known once drawn. It measures them with one `ResizeObserver` and corrects the scroll offset before paint, so visible rows do not jump. `StickToEnd` follows the end of chats and logs, and `ScrollController.ScrollToEnd` scrolls to the last row (#213).
+- `web/observers`: `ObserveResizeGroup` watches many elements with one observer (#213).
+- `rx`: `WithKeepOnError`, and `rpc.WithKeepDataOnError` for `rpc.UseQuery`, keep the last value next to `Err` after a failed refetch, for the same source key only. `WithKeepPrevious` still drops it, and its documentation now says so (#212).
+- `testkit`: `Env.MountApp()` starts an `*app.App` at `InitialURL` the way `App.Mount` does in a browser, without server HTML. `TestDOM.Router()` gives a test `Navigate`, `Back` and `Forward` (#211).
+- `web/device`: `Print` and `PrintWithOptions` open the print window once pending renders are in the DOM and return when it closes. `Title` names the saved PDF (#221).
+- `web/device`: `File.Shrink` makes a picture smaller and turns it upright in the browser, before its bytes enter Wasm memory (#219).
+- `web/device`: `PreviewBytes` and `OpenBlob` show a picture or a PDF the app holds as bytes, in the page or in a new tab. Only PNG, JPEG, GIF, WebP, AVIF and, for `OpenBlob`, PDF are accepted, with an exact type and matching first bytes (#218).
+- `web/device` and `web/pwa`: `NotificationOptions.URL` is the address that a press opens, through the `Notification` constructor and through the service worker, also when the page has been closed. The generated service worker reuses an open window through its router and accepts only addresses of its own origin (#217).
+- `router`: `(*Context).ReplaceRedirect` puts the target of a redirect in the address bar, for code that resolves the first URL itself (#225).
+- DevTools: the in-page dev overlay (Ctrl+Shift+D) has Signals, Tree and Why tabs. The release workflow submits the extension to the Chrome Web Store once the store secrets are set; see [docs/devtools-extension-store.md](docs/devtools-extension-store.md) (#146).
+
+### Changed
+
+- `testkit`: names match the browser's, which can change what existing tests match. `ByRole`, `FindByRole`, `TryFindByRole` and `ByLabel` leave out text inside `aria-hidden="true"`, `hidden` or `inert`, follow `aria-labelledby` and nested `aria-label`, and treat runs of white space as one space. The dev client's page-built snapshot and the focus order of `fw_a11y_audit` follow the same rules (#220).
+- `router`: `PathValue`, `Query` and `QueryAll` read in a page function return the values of the page being built, not those of the page being left (#224).
+- `web/pwa`: a press on a notification without a usable address focuses the open window where it is, instead of opening a second one at `/` (#217).
+- `fw dev`: while no app server is up, pages answer `500` with the reason instead of `200`. `fw dev --json` writes one event per line (#214).
+- DevTools panel: selecting a component keeps the panel in view. **Show in Elements** or a double click reveals the element (#146).
+
+### Fixed
+
+- `router`: a guard redirect on the first page load replaces the old address with the target, including its query and fragment, on client-rendered and hydrated pages (#225).
+- `router`: `Location(t)`, `Path(t)`, `IsModal(t)` and `ModalBackgroundPath(t)` are tracked when read while the page is being built, so `rx.NewResourceSource` over them loads again after a same-route navigation (#224).
+- `app`: a bound text or number that follows an `h.Key`, `h.If` or other block without an element of its own, or a bound text that starts empty, updates in place on client-mounted pages. A development build hydrates a branch that ends in a static element after a reactive block. The `h.Key` redraw after a full load, fixed in v1.20.0, now has real-browser tests (#223).
+- `a11y`: a dialog or focus trap whose `InitialFocus` is a `div` with `tabindex="-1"`, a link or an SVG element no longer stops the app. The same kind of panic is fixed for popups inside an SVG `foreignObject`, `ElRef` methods on elements without them, `Event.Files` and `device.BindFiles` on custom elements, a replaced `window.confirm`, and a `fetch` that rejects with a value that is not an Error (#216).
+- `web/device`: `PreviewURL` of a `NewMemoryFile` picture is no longer empty (#218).
+- `fw dev`: every failed build is printed on the terminal as `fw build` prints it, including errors of the machine such as a full disk. A file that only a `//go:embed` pattern names starts a build, also when the pattern matched nothing before. `fw build` and `fw release` no longer fail without a reason. New codes: `FW-BUILD-FAILED`, `FW-DEV-SERVER` (#214).
+- `rx`: a `Resource` load that a newer one replaced no longer briefly publishes `context.Canceled` as a failure (#212).
+- `testkit`: `HydrateSSR` binds the app's feature flags (#211).
+- DevTools panel: source links open the file in the editor (#146).
+
 ## [1.20.0] - 2026-12-22
 
 Smaller pages and safer responses by default (gzip, SSR security headers, ETags for public files), control over when the Wasm download starts, a per-path Content-Security-Policy, request reads during SSR, new components (modal dialogs, iframes, responsive images), Markdown content, and a managed-browser test lane. Some defaults changed, so read [Behaviour changes](#behaviour-changes) before upgrading. See the [migration notes](docs/07-cli-mcp-testing-security.md#migrating-to-v1200), the [API changelog](docs/api-changelog.json) and the [debugging guide](docs/14-devtools-and-debugging.md).
