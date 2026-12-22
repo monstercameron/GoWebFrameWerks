@@ -51,7 +51,6 @@ func searchBox(_ context.Context) h.Node {
 > **Root Event Delegation:** The Wasm runtime registers at most **one** `js.FuncOf` per bubbling event type on `document` — never one closure per list row or button. Always wrap table rows in `h.Tbody` inside `h.Table` (`FW-VET-TABLE-TBODY`) so SSR HTML matches the browser HTML5 parser's implicit `<tbody>`.
 
 - **Image loading:** `h.Image` defaults to `loading="lazy"` and `decoding="async"`. `h.ImageEager()`, `h.ImageFetchPriority("high")` and `h.ImageDecoding("async")` set the three attributes one at a time. `h.ImagePriority()` is the shortcut for eager, `decoding="sync"` and `fetchpriority="high"`, and options given after it override its values. `h.ImageAboveFold(i)` suits a grid of same-size images: item 0 is `fetchpriority="high"`, items 1 to 3 are eager, and the rest are lazy. Unknown `fetchpriority` and `decoding` tokens are ignored.
-- **Image loading:** `h.Image` defaults to `loading="lazy"` and `decoding="async"`. `h.ImageEager()`, `h.ImageFetchPriority("high")` and `h.ImageDecoding("async")` set the three attributes one at a time. `h.ImagePriority()` is the shortcut for eager, `decoding="sync"` and `fetchpriority="high"`, and options given after it override its values. `h.ImageAboveFold(i)` suits a grid of same-size images: item 0 is `fetchpriority="high"`, items 1 to 3 are eager, and the rest are lazy. Unknown `fetchpriority` and `decoding` tokens are ignored.
 
 ---
 
