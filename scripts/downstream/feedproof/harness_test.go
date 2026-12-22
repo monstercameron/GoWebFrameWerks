@@ -131,6 +131,9 @@ func generate(t *testing.T) builds {
 		edit := []string{"mod", "edit", "-require=" + modWire + "/mcp@" + wireVersion, "-require=google.golang.org/grpc@" + grpcVersion}
 		if variant == "current" {
 			edit = append(edit, "-replace="+modWerks+"="+root)
+		} else {
+			// The template pins the release being made, which has no tag yet.
+			edit = append(edit, "-require="+modWerks+"@"+previousWerks)
 		}
 		run(t, app, nil, "go", edit...)
 		run(t, app, nil, "go", "mod", "tidy")
