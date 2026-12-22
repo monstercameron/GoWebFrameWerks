@@ -88,13 +88,15 @@ func TestSecretZeroizationCookieCodecRoundTrip(t *testing.T) {
 		t.Fatalf("rotated mismatch: got %+v, want %+v", rotated, orig)
 	}
 
-	// Tampered token rejection
-	tampered := tok[:len(tok)-1]
-	if tok[len(tok)-1] == 'A' {
-		tampered += "B"
-	} else {
-		tampered += "A"
+	// Tampered token rejection. The change is in the middle, because the last
+	// character may carry unused bits, and setting those makes the token
+	// malformed (ErrInvalidToken) before its signature is checked.
+	mid := len(tok) / 2
+	swap := "A"
+	if tok[mid] == 'A' {
+		swap = "B"
 	}
+	tampered := tok[:mid] + swap + tok[mid+1:]
 	if _, err := currCodec.Decode(tampered); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("tampered Decode err = %v, want ErrInvalidSignature", err)
 	}
