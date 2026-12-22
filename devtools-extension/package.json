@@ -8,7 +8,8 @@
     "test": "node --test test/unit/*.test.mjs",
     "test:e2e": "node --test test/e2e/*.test.mjs",
     "check": "node scripts/check.mjs",
-    "pack": "node scripts/pack.mjs"
+    "pack": "node scripts/pack.mjs",
+    "store-images": "node scripts/store-images.mjs"
   },
   "engines": {
     "node": ">=22"

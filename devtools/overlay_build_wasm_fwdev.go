@@ -115,16 +115,11 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 		{"background", "#111c33"},
 		{"border-bottom", "1px solid #1e293b"},
 	})
-	tabInsp := createOverlayTabButton(doc, "Inspector")
-	tabProf := createOverlayTabButton(doc, "Profiler")
-	tabScale := createOverlayTabButton(doc, "Scale")
-	tabLife := createOverlayTabButton(doc, "Lifetimes")
-	tabStore := createOverlayTabButton(doc, "Stores")
-	tabs.Call("appendChild", tabInsp)
-	tabs.Call("appendChild", tabProf)
-	tabs.Call("appendChild", tabScale)
-	tabs.Call("appendChild", tabLife)
-	tabs.Call("appendChild", tabStore)
+	buttons := make([]js.Value, len(overlayTabs))
+	for i, tab := range overlayTabs {
+		buttons[i] = createOverlayTabButton(doc, tab.label)
+		tabs.Call("appendChild", buttons[i])
+	}
 	body.Call("appendChild", tabs)
 
 	// Scrollable content area
@@ -180,11 +175,7 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 	ov.bodyEl = body
 	ov.contentEl = content
 	ov.collapseB = collapseBtn
-	ov.tabInspB = tabInsp
-	ov.tabProfB = tabProf
-	ov.tabScaleB = tabScale
-	ov.tabLifeB = tabLife
-	ov.tabStoreB = tabStore
+	ov.tabButtons = buttons
 
 	ov.addListener(collapseBtn, "click", func(_ js.Value, _ []js.Value) any {
 		ov.toggleCollapsed()
@@ -198,26 +189,13 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 		ov.setVisible(false)
 		return nil
 	})
-	ov.addListener(tabInsp, "click", func(_ js.Value, _ []js.Value) any {
-		ov.setTab("inspector")
-		return nil
-	})
-	ov.addListener(tabProf, "click", func(_ js.Value, _ []js.Value) any {
-		ov.setTab("profiler")
-		return nil
-	})
-	ov.addListener(tabScale, "click", func(_ js.Value, _ []js.Value) any {
-		ov.setTab("scale")
-		return nil
-	})
-	ov.addListener(tabLife, "click", func(_ js.Value, _ []js.Value) any {
-		ov.setTab("lifetimes")
-		return nil
-	})
-	ov.addListener(tabStore, "click", func(_ js.Value, _ []js.Value) any {
-		ov.setTab("stores")
-		return nil
-	})
+	for i, tab := range overlayTabs {
+		ov.addListener(buttons[i], "click", func(_ js.Value, _ []js.Value) any {
+			ov.setTab(tab.name)
+			return nil
+		})
+	}
+	ov.listenContent(content)
 	ov.addListener(refreshBtn, "click", func(_ js.Value, _ []js.Value) any {
 		ov.render()
 		return nil

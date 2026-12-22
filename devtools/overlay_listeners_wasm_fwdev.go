@@ -74,6 +74,7 @@ func (ov *devOverlay) toggleVisible() bool {
 		setStyleProp(root, "display", "flex")
 		ov.render()
 	} else {
+		ov.outline.clearHighlight()
 		setStyleProp(root, "display", "none")
 	}
 	return vis
@@ -93,6 +94,7 @@ func (ov *devOverlay) setVisible(vis bool) {
 		setStyleProp(root, "display", "flex")
 		ov.render()
 	} else {
+		ov.outline.clearHighlight()
 		setStyleProp(root, "display", "none")
 	}
 }
@@ -150,7 +152,7 @@ func (ov *devOverlay) runLoop(ctx context.Context) {
 			shouldRender := !ov.closed && ov.visible && !ov.collapsed
 			ov.mu.Unlock()
 			if shouldRender {
-				ov.render()
+				ov.refresh()
 			}
 		}
 	}

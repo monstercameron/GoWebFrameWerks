@@ -183,10 +183,12 @@ if (!chromeBin) {
       assert.equal(await panelEval("window.__pwned"), undefined, "the markup handler did not run in the panel");
     });
 
-    test("selecting a component reveals its element in Elements (panel to Elements)", async () => {
+    test("Show in Elements reveals the selected component's element (panel to Elements)", async () => {
       const owner = await panelEval('Array.from(document.querySelectorAll("#tree button")).find((b) => b.textContent.includes("key 42")).dataset.owner');
       await panelEval(`Array.from(document.querySelectorAll("#tree button")).find((b) => b.textContent.includes("key 42")).click()`);
       await until(() => panelEval('document.querySelector("#detail h2") && document.querySelector("#detail h2").textContent === "CartRow"'), "the CartRow details");
+      assert.equal(inspected.length, 0, "selecting alone does not switch DevTools to Elements");
+      await panelEval('document.getElementById("reveal").click()');
       // Overlay.inspectNodeRequested is the DevTools side of inspect(el). The node must be key 42's row.
       await until(() => inspected.length > 0, "Elements to receive the inspect request");
       const described = await cdp.send("DOM.describeNode", { objectId: inspected[inspected.length - 1] }, fixtureSession);
@@ -239,6 +241,18 @@ if (!chromeBin) {
       assert.equal(autoEditable, false, "an auto-named read has no input");
     });
 
+    test("a refused edit in the details says so in the details", async () => {
+      await panelEval(`(function () {
+        var li = Array.from(document.querySelectorAll("#detail li")).find((x) => x.textContent.includes("fixture.count"));
+        var input = li.querySelector("input");
+        input.focus();
+        input.value = '"text"';
+        li.querySelector("button").click();
+      })()`);
+      await until(() => panelEval('(document.getElementById("detail-note") || {}).textContent?.startsWith("Not updated")'), "the refusal in the details");
+      await panelEval("document.activeElement.blur()");
+    });
+
     test("invalid JSON and a type mismatch are refused with a visible message", async () => {
       await panelEval(`(function () {
         var row = Array.from(document.querySelectorAll("#signal-rows tr")).find((r) => r.querySelector("code").textContent === "fixture.count");
@@ -287,9 +301,17 @@ if (!chromeBin) {
       await panelEval(`(function () {
         var li = Array.from(document.querySelectorAll("#break-points li")).find((x) => x.textContent.includes("fixture.inc"));
         var select = li.querySelector("select");
+        select.focus();
         select.value = "record";
-        li.querySelector("button").click();
+        window.__select = select;
+        window.__polls = 0;
+        var evaluate = chrome.devtools.inspectedWindow.eval;
+        chrome.devtools.inspectedWindow.eval = function (e, cb) { if (e.includes("breakPoints")) window.__polls++; return evaluate(e, cb); };
       })()`);
+      // Two polls pass. They must not reset the mode that is being chosen.
+      await until(() => panelEval("window.__polls >= 3"), "the panel to poll");
+      assert.equal(await panelEval('window.__select.isConnected && window.__select.value'), "record");
+      await panelEval('window.__select.closest("li").querySelector("button").click()');
       await until(() => panelEval('!!Array.from(document.querySelectorAll("#break-points li")).find((x) => x.textContent.includes("fixture.inc") && x.textContent.includes("record"))'), "the record mode to apply");
       await evalFixture('document.getElementById("inc").click()');
       await until(() => panelEval('!!Array.from(document.querySelectorAll("#break-snaps li")).find((x) => x.textContent.includes("fixture.inc"))'), "a break snapshot");
@@ -313,7 +335,9 @@ if (!chromeBin) {
       await panelEval(`Array.from(document.querySelectorAll("#tree button")).find((b) => b.textContent.includes("key 42")).click()`);
       await until(() => panelEval('document.querySelector("#detail h2") && document.querySelector("#detail h2").textContent === "CartRow"'), "CartRow details");
       const good = await panelEval('document.querySelector("#detail a") ? document.querySelector("#detail a").getAttribute("href") : ""');
-      assert.match(good, /^vscode:\/\/file\//, "the default template yields a vscode link");
+      // An editor can open only an absolute path, so the link must name the real file.
+      const main = path.join(repo, "devtools-extension", "test", "fixture", "main.go").split(path.sep).join("/").replace(/^\//, "");
+      assert.ok(decodeURI(good).startsWith("vscode://file/" + main + ":"), "the default link is the absolute path: " + good);
       await panelEval(`(function () {
         var e = document.getElementById("editor");
         e.value = "javascript:alert(document.cookie)//{file}:{line}";
@@ -322,7 +346,7 @@ if (!chromeBin) {
       await until(() => panelEval('!document.querySelector("#detail a") && document.getElementById("detail").textContent.includes("no safe editor link")'), "the unsafe template to be refused");
       await panelEval(`(function () {
         var e = document.getElementById("editor");
-        e.value = "vscode://file/{file}:{line}";
+        e.value = "vscode://file/{path}:{line}";
         e.dispatchEvent(new Event("change"));
       })()`);
       await until(() => panelEval('!!document.querySelector("#detail a")'), "the default link to return");

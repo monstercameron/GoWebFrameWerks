@@ -82,6 +82,8 @@ func componentInfoToJS(objCtor js.Value, c devhook.ComponentInfo) js.Value {
 	item.Set("route", c.Route)
 	item.Set("file", c.File)
 	item.Set("line", c.Line)
+	// path is the absolute path for an editor link, "" when the build has none.
+	item.Set("path", devhook.SourcePath(c.File, c.Line))
 	item.Set("hasKey", c.HasKey)
 	if c.HasKey {
 		item.Set("key", c.Key)

@@ -201,21 +201,39 @@ export function probeRows(records) {
 // including javascript:, data:, file: and https:, is refused.
 export const SAFE_SOURCE_SCHEMES = Object.freeze(["vscode:", "vscode-insiders:", "cursor:", "zed:"]);
 
-export const DEFAULT_EDITOR_TEMPLATE = "vscode://file/{file}:{line}";
+export const DEFAULT_EDITOR_TEMPLATE = "vscode://file/{path}:{line}";
 
-// sourceHref builds the editor link for a Go source location, or returns null when
-// the template, the file or the resulting scheme is not safe. {file} is the path
-// relative to the project and is percent-encoded per segment; {line} is an integer.
-export function sourceHref(template, file, line) {
-  if (typeof template !== "string" || typeof file !== "string" || !file) return null;
-  if (/[\u0000-\u001f\u007f\s]/.test(template)) return null;
-  // A leading slash makes an absolute path; only an empty segment after it is refused.
+// OLD_DEFAULT_EDITOR_TEMPLATE was the default in v1.20.0. {file} is only the last folder
+// and the file name, so no editor could open it.
+export const OLD_DEFAULT_EDITOR_TEMPLATE = "vscode://file/{file}:{line}";
+
+// encodePath percent-encodes a path per segment, or returns null when it is not a plain
+// path. A Windows drive keeps its colon, as editors expect.
+function encodePath(file) {
+  if (typeof file !== "string" || !file) return null;
   const parts = file.split("/");
   if (parts.some((p, i) => p === ".." || (p === "" && i > 0))) return null;
-  const encFile = parts.map(encodeURIComponent).join("/");
+  return parts.map((p, i) => (i === 0 && /^[A-Za-z]:$/.test(p) ? p : encodeURIComponent(p))).join("/");
+}
+
+// sourceHref builds the editor link for a Go source location, or returns null when
+// the template, the file or the resulting scheme is not safe. {file} is the short name
+// that the page shows ("ui/app.go"), {path} is the absolute path without its leading
+// slash, and {line} is an integer. A template that uses {path} gives no link when the
+// build does not know the absolute path.
+export function sourceHref(template, file, line, path) {
+  if (typeof template !== "string") return null;
+  if (/[\u0000-\u001f\u007f\s]/.test(template)) return null;
+  const encFile = encodePath(file);
+  if (encFile === null) return null;
+  const encPath = encodePath(path);
+  if (template.includes("{path}") && encPath === null) return null;
   const n = Number(line) || 0;
   if (!Number.isInteger(n) || n < 0) return null;
-  const href = template.split("{file}").join(encFile).split("{line}").join(String(n));
+  const href = template
+    .split("{file}").join(encFile)
+    .split("{path}").join((encPath || "").replace(/^\//, ""))
+    .split("{line}").join(String(n));
   let url;
   try {
     url = new URL(href);

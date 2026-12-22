@@ -4,37 +4,39 @@ The extension in `devtools-extension/` adds a **GoWebFrameWerks** panel to Chrom
 
 It reads the same `window.__FW_DEVTOOLS__` object that the `fw mcp` tools read, so the panel and an agent see the same state. It works with any build made with `-tags fwdev`, with or without `fw dev`. A page without that build shows "No __FW_DEVTOOLS__ on this page" in the status line.
 
-## Install (developer)
+## Install
 
-Build the store package, then load the folder it produces:
+**From a release.**
+
+1. Download `gowebframewerks-devtools-extension.zip` from a [GitHub release](https://github.com/monstercameron/GoWebFrameWerks/releases) and unzip it.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Choose **Load unpacked** and pick the unzipped folder.
+4. Open DevTools on a page built with `-tags fwdev` (`fw dev` does this) and choose the **GoWebFrameWerks** tab. It may be behind the **>>** button.
+
+The SHA-256 of the zip is in the release's `SHA256SUMS.txt`, and it has a SLSA build attestation like the `fw` binaries. The extension version is the repository `VERSION`, and `npm run check` fails if they differ.
+
+**From source.** Choose the `devtools-extension/` folder itself in step 3. To build the zip, which leaves the tests out:
 
 ```sh
 cd devtools-extension
-npm run check
-npm run pack          # writes dist/gowebframewerks-devtools.zip
+npm run pack          # checks, then writes dist/gowebframewerks-devtools.zip
 ```
 
-Unzip it, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the unzipped folder. Open DevTools on a `-tags fwdev` page and use the **GoWebFrameWerks** tab.
+**Chrome Web Store.** The extension is not in the store yet. The release workflow submits each release to the store once the owner has set up the store account and its repository secrets, and skips that job until then. [Publishing the DevTools extension](devtools-extension-store.md) has the setup, the listing text and the answers for the store's forms. The [privacy policy](devtools-extension-privacy.md) says what the extension reads: it collects nothing and makes no network requests.
 
-To load the source folder directly, choose `devtools-extension/` instead. It also contains the tests, so the packed zip is the clean copy.
-
-**Release artifact.** Each GitHub release built from a `v` tag attaches the same zip, `gowebframewerks-devtools-extension.zip`, next to the `fw` binaries. Its SHA-256 is in `SHA256SUMS.txt`, and it has a SLSA build attestation like the binaries. The extension version is the repository `VERSION`, and `npm run check` fails if they differ. The release job only packs the zip; it uploads nothing to a store.
-
-The CI workflow `.github/workflows/devtools-extension.yml` runs the unit tests, the static checks and the real-Chrome tests on every pull request, then uploads the zip as the workflow artifact `gowebframewerks-devtools-extension`. CI publishes nothing and has no secrets.
-
-**Chrome Web Store publishing is not automated.** It needs the owner's developer account and a listing, so a person uploads the artifact. The store listing also needs screenshots and a privacy statement: the extension collects nothing and makes no network requests.
+The CI workflow `.github/workflows/devtools-extension.yml` runs the unit tests, the static checks and the real-Chrome tests on every pull request, then uploads the zip as the workflow artifact `gowebframewerks-devtools-extension`. It has no secrets and publishes nothing.
 
 ## The panel
 
 The panel is in the DevTools tab bar. Every view polls the page once a second, and **Pause** stops the polling.
 
-- **Components.** The component tree with names, keys, route and source line. Selecting a component reveals its element in Elements. Selecting an element in Elements selects its component here. The details list the owner, kind, source link, the signals it reads, its effects and the causal events that name it or one of its reads.
-- **Signals.** Every registered signal with its value. Only dev-keyed signals (`DevKey`) can be edited, as JSON. The write goes through the same `restoreSignals` path that `fw_signal_set` uses, so an int signal receives an int. A value of the wrong type is refused with a message. The component details also edit the dev-keyed signals a component reads.
+- **Components.** The component tree with names, keys, route and source line. Pointing at a component outlines its element in the page. Selecting it shows its details. **Show in Elements**, or a double click on the component, selects its element in Elements. That is a separate step because DevTools always switches to the Elements panel when an extension selects a node there, which would hide the details. Selecting an element in Elements selects its component here. The details list the owner, kind, source link, the signals it reads, its effects and the causal events that name it or one of its reads.
+- **Signals.** Every registered signal with its value. Only dev-keyed signals (`DevKey`) can be edited, as JSON. A refused edit says why next to the field. The write goes through the same `restoreSignals` path that `fw_signal_set` uses, so an int signal receives an int. A value of the wrong type is refused with a message. The component details also edit the dev-keyed signals a component reads.
 - **Causality.** The causal ring as a timeline, oldest first. The checkbox turns on the Performance tracks (`__FW_DEVTOOLS__.perfTracks`), so the same events appear on the Chrome Performance timeline.
-- **Breaks.** Break points from `devtools.Break` with an **off**, **record** or **pause** switch for each, and the recorded snapshots: fields, Go stack and the causal events around them.
+- **Breaks.** Break points from `devtools.Break` with an **off**, **record** or **pause** switch for each, and the recorded snapshots: fields, the Go stack (folded) and the causal events around them.
 - **Probes.** Enable and disable probe patterns such as `cart.*`, and read the probe records.
 
-**Source links.** The component details link to the Go source with an editor template, set in the **Editor link** box in the header. The default is `vscode://file/{file}:{line}`. `{file}` is the path as the framework recorded it, and `{line}` is the line. The template is kept in the panel's own storage, not in `fw.json`. Allowed schemes are `vscode`, `vscode-insiders`, `cursor` and `zed`. Any other scheme, a path with `..`, or a template with whitespace gets no link, and the location is shown as text.
+**Source links.** The component details link to the Go source with an editor template, set in the **Editor link** box in the header. The default is `vscode://file/{path}:{line}`. `{path}` is the absolute path of the file on the machine that built the page, without its first slash. `{file}` is the short name the panel shows, such as `ui/app.go`, and `{line}` is the line. A build made with `-trimpath` has no absolute paths, so it gets no link with the default template; a template such as `vscode://file/home/me/{file}` can still work there. The stack frames of a break snapshot are linked too. The template is kept in the panel's own storage, not in `fw.json`. Allowed schemes are `vscode`, `vscode-insiders`, `cursor` and `zed`. Any other scheme, a path with `..`, or a template with whitespace gets no link, and the location is shown as text.
 
 ## Async stacks
 
@@ -43,7 +45,8 @@ With `-tags fwdev`, the framework's scheduled work runs inside `console.createTa
 - `event:<type>` for an event handler, run at once;
 - `event:<type>` for a debounced or throttled handler, created by the event and run when its timer fires;
 - `effect` for an `rx.Effect`, run at once;
-- `rpc:awaitPromise` for the completion of an RPC `fetch`, created when the request is sent and run when the browser settles it.
+- `rpc:awaitPromise` for the completion of an RPC `fetch`, created when the request is sent and run when the browser settles it. A subscription uses one for the request and one for each read of the stream, so its message callback has them as async parents;
+- `rpc:upload` for the progress callback and the completion of an upload that reports progress.
 
 A task created inside another records the outer task as its async parent. For example, an effect's timer that a click caused shows, in its async stack, `setTimeout`, then `effect`, then `event:click`. A debounced handler's timer shows `setTimeout`, then `event:click`. An RPC completion shows `setTimeout`, then `rpc:awaitPromise`, then the click that made the request.
 
@@ -52,10 +55,10 @@ A task created inside another records the outer task as its async parent. For ex
 - Setting `window.__FW_ASYNC_STACKS = false` before the app starts turns the wrapping off, so you can compare with and without.
 - Only the non-blocking part of an RPC completion runs in its task: the send to the waiting goroutine. The wait for the response is outside it, so a request that never settles does not block the page. The browser test `a pending RPC does not stop the page` checks this.
 - `rx` timers (`After`, debounce, throttle, `Debouncer`, `Throttler`) and the RPC batch flush timer are wrapped the same way as the event timers. `app/after.go` is native-only (`//go:build !js || !wasm`), so it runs on the server and has no browser async stack.
-- `web/scheduler`, the Resource and Action goroutines in `rx/async.go`, and the RPC upload and subscription paths are **not** wrapped.
+- `web/scheduler` and the Resource and Action goroutines in `rx/async.go` are **not** wrapped.
 - A timer a page script creates inside an effect is covered, because it is created inside the effect's task.
 
-The browser tests `devtools-extension/test/e2e/async-stacks.e2e.test.mjs` prove each chain with the Debugger domain (`Debugger.setAsyncCallStackDepth`) on an exception thrown by a probe timer: the effect, the debounced timer and the RPC completion each list their scheduling task. With the hooks turned off, the three chain tests fail, and the pending-RPC test still passes. Every wait is bounded (20 seconds). Run that negative check with `FW_ASYNC_HOOKS_OFF=1`, through `gw env` so the variable is not dropped.
+The browser tests `devtools-extension/test/e2e/async-stacks.e2e.test.mjs` prove each chain with the Debugger domain (`Debugger.setAsyncCallStackDepth`) on an exception thrown by a probe timer: the effect, the debounced timer, the RPC completion, the subscription message and the upload callbacks each list their scheduling task. With the hooks turned off, these chain tests fail, and the pending-RPC test still passes. Every wait is bounded (20 seconds). Run that negative check with `FW_ASYNC_HOOKS_OFF=1`, through `gw env` so the variable is not dropped.
 
 **Cost (headless Chrome, `devtools-extension/test/bench/async-cost.mjs`).** Measured with DevTools **closed** (headless, no DevTools panel or window open). Per click of a fixture button whose handler and effect run in the tasks, with the probe timer replaced by a no-op. The latest run, after the console lookup was cached, gave a median of 359 µs per click with the hooks on and 290 µs off, over 5 rounds (rounds on: 345 to 402 µs; off: 279 to 329 µs). The rounds overlap, so the difference is roughly 0.05 to 0.07 ms per click on this machine. Earlier runs on a more loaded machine gave 1119 µs on and 562 µs off (5 rounds) and 1402 µs on and 962 µs off (9 rounds), a gap of 0.4 to 0.6 ms. Those figures are older and do not reflect the current code.
 
@@ -70,6 +73,16 @@ With DevTools closed the cost is paid, because `createTask` records a stack for 
 | `performance.measure` alone | 2.4 µs | 2.3 µs |
 
 The 9-round rerun gave 271, 240, 0.095, 1.7 and 3.2 µs. `timeStamp` is cheaper per call, but the full path costs 100 times more, and most of that is on the Go side, not in either browser call. Moving the tracks would save about 2 µs of roughly 180 µs per span and would drop the `performance.measure` entries that the tracks also create. So the tracks are **not moved**. The Go-side cost of the span path is a separate question, and it is not explained here.
+
+## The dev overlay, without an extension
+
+A `-tags fwdev` page also has an overlay drawn in the page itself. It needs no install and no permission, so it works in any browser. **Ctrl+Shift+D** shows and hides it. Its first three tabs answer the same questions as the panel, from the same registry:
+
+- **Signals:** live values. A signal named with `DevKey` has a field: type a JSON value and press Enter or **Set**. Escape puts the current value back.
+- **Tree:** the components with keys and source lines. Pointing at one outlines its element.
+- **Why:** the last update of the component selected in Tree. It lists the newest writes to the signals the component reads, then its computations, latest run first. A derived value has no name in the causal ring, so for a component that reads one the tab also lists the other recent events, where the write behind it is.
+
+The other tabs (Profiler, Scale, Lifetimes, Stores) are described in the [debugging guide](14-devtools-and-debugging.md). The overlay is Go code and the panel is JavaScript, so they share the data and not the drawing code: an extension may not run code from the page, and the overlay may not depend on an extension.
 
 ## Recorder export (`.fwreplay.json`)
 
@@ -110,16 +123,22 @@ Run from `devtools-extension/`:
 npm test                                         # unit tests, node:test, no dependencies
 npm run check                                    # manifest, CSP, sinks, remote code, parse
 node --test test/e2e/replay-run.e2e.test.mjs     # builds fw, runs fw replay run on the export
-FW_CHROME=/usr/bin/google-chrome node --test test/e2e/panel.e2e.test.mjs
+export FW_CHROME=/usr/bin/google-chrome          # the tests below need Chrome
+node --test test/e2e/panel.e2e.test.mjs          # every panel feature, chrome.devtools stubbed
+node --test test/e2e/real-devtools.e2e.test.mjs  # the panel in Chrome's own DevTools
+node --test test/e2e/overlay.e2e.test.mjs        # the in-page dev overlay
+node --test test/e2e/async-stacks.e2e.test.mjs   # async stacks
 ```
 
-The real-Chrome test loads the staged extension with `Extensions.loadUnpacked` over `--remote-debugging-pipe` and `--enable-unsafe-extension-debugging`, in a temporary profile. The inspected page is a `-tags fwdev` fixture (`devtools-extension/test/fixture`), with a dev-keyed counter, an unkeyed signal, a keyed list of named rows, a component named with markup, a `devtools.Break` and a `devtools.Probe`.
+`real-devtools.e2e.test.mjs` mocks nothing. It opens Chrome's own DevTools on the fixture with the CDP method `Target.openDevTools`, shows the extension's panel there, and checks the component tree, the Elements selection in both directions, a signal edit, and that the registered Recorder plugin turns the test recording into the file that `replay-run.e2e.test.mjs` plays with `fw replay run`. The Recorder part reads a module of DevTools itself, and is skipped if a Chrome release moves it.
 
-What is mocked, stated exactly: the only mock is `window.chrome.devtools` in the panel page, injected before the page loads. Its `inspectedWindow.eval` forwards each expression to the fixture over CDP `Runtime.evaluate` with the command-line API, so `$0` and `inspect()` are real. `panels.elements.onSelectionChanged` fires when the test calls the mock, after the test sets `$0` with `DOM.setInspectedNode`. The Recorder API is a stub: the export is tested by converting the recording in the unit tests and by running the result through `fw replay run`. Clicks are DOM `click()` calls, not mouse events.
+`panel.e2e.test.mjs` covers the rest. It loads the staged extension with `Extensions.loadUnpacked` over `--remote-debugging-pipe` and `--enable-unsafe-extension-debugging`, in a temporary profile. The inspected page is a `-tags fwdev` fixture (`devtools-extension/test/fixture`), with a dev-keyed counter, an unkeyed signal, a keyed list of named rows, a component named with markup, a `devtools.Break` and a `devtools.Probe`.
+
+What it mocks, stated exactly: the only mock is `window.chrome.devtools` in the panel page, injected before the page loads. Its `inspectedWindow.eval` forwards each expression to the fixture over CDP `Runtime.evaluate` with the command-line API, so `$0` and `inspect()` are real. `panels.elements.onSelectionChanged` fires when the test calls the mock, after the test sets `$0` with `DOM.setInspectedNode`. The Recorder API is a stub. Clicks are DOM `click()` calls, not mouse events.
 
 ## Not done
 
-- **Async stacks for `web/scheduler`, `rx/async.go` goroutines, and RPC upload and subscription paths.** Only the timers and the RPC completion listed under Async stacks are wrapped.
+- **Async stacks for `web/scheduler` and `rx/async.go` goroutines.** Only the work listed under Async stacks is wrapped.
 - **Go language plugin for Sources (left out on purpose).** The Go line table maps Wasm offsets to Go lines
   (see [Wasm line mapping](wasm-line-mapping.md)), but only per block, and it holds no variable names or locations. A
   plugin would have to parse the module again in JavaScript, and its breakpoints and stepping show only in the DevTools

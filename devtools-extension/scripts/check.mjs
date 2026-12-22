@@ -25,6 +25,9 @@ for (const need of ["default-src 'none'", "script-src 'self'", "object-src 'none
   if (!csp.includes(need)) fail("content_security_policy must contain " + JSON.stringify(need));
 }
 if (/unsafe-eval|unsafe-inline|https?:|\*/.test(csp)) fail("content_security_policy must not allow eval, inline, remote or wildcard sources");
+// The Chrome Web Store refuses a longer name or summary.
+if (manifest.name.length > 75) fail("name must have at most 75 characters");
+if (manifest.description.length > 132) fail("description must have at most 132 characters");
 if (!manifest.devtools_page) fail("devtools_page is required");
 // The store version follows the repository release: a release that ships the zip must
 // carry the same version as VERSION, so the extension and fw never drift apart.

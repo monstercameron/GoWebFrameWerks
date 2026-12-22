@@ -19,11 +19,7 @@ func (ov *devOverlay) render() {
 	doc := ov.doc
 	badge := ov.badgeEl
 	content := ov.contentEl
-	tabInsp := ov.tabInspB
-	tabProf := ov.tabProfB
-	tabScale := ov.tabScaleB
-	tabLife := ov.tabLifeB
-	tabStore := ov.tabStoreB
+	buttons := ov.tabButtons
 	ov.mu.Unlock()
 
 	sigs := Signals()
@@ -32,93 +28,40 @@ func (ov *devOverlay) render() {
 
 	badge.Set("textContent", "Sigs: "+strconv.Itoa(len(sigs))+" · Owners: "+strconv.Itoa(stats.ActiveOwners))
 
-	applyTabStyle(tabInsp, tab == "inspector")
-	applyTabStyle(tabProf, tab == "profiler")
-	applyTabStyle(tabScale, tab == "scale")
-	applyTabStyle(tabLife, tab == "lifetimes")
-	applyTabStyle(tabStore, tab == "stores")
+	for i, btn := range buttons {
+		applyTabStyle(btn, overlayTabs[i].name == tab)
+	}
+	if tab != "tree" {
+		ov.outline.clearHighlight()
+	}
 
+	// The render replaces the content, so scrolling and row focus are put back after it.
+	scroll := content.Get("scrollTop")
+	focused := ov.focusedRow(content)
 	ov.clearStoreListeners()
 	clearChildren(content)
-	if tab == "profiler" {
+	switch tab {
+	case "tree":
+		ov.renderTreeTab(doc, content)
+	case "why":
+		ov.renderWhyTab(doc, content)
+	case "profiler":
 		ov.renderProfilerTab(doc, content, stats)
-		return
-	}
-	if tab == "scale" {
+	case "scale":
 		ov.renderScaleTab(doc, content, ScaleProfile())
-		return
-	}
-	if tab == "lifetimes" {
+	case "lifetimes":
 		ov.renderLifetimesTab(doc, content, OwnerLifetimes())
-		return
-	}
-	if tab == "stores" {
+	case "stores":
 		ov.renderStoresTab(doc, content, StoreTimelines())
-		return
+	default:
+		ov.renderSignalsTab(doc, content, sigs, stats, mem)
 	}
-	ov.renderInspectorTab(doc, content, sigs, stats, mem)
-}
-
-func (ov *devOverlay) renderInspectorTab(doc, content js.Value, sigs []SignalSnapshot, stats ProfilerStats, mem MemoryStats) {
-	grid := createMetricGrid(doc)
-	grid.Call("appendChild", createMetricCard(doc, "Signals", strconv.Itoa(len(sigs)), "#38bdf8"))
-	grid.Call("appendChild", createMetricCard(doc, "rx.Owners", strconv.Itoa(stats.ActiveOwners), "#f59e0b"))
-	grid.Call("appendChild", createMetricCard(doc, "Heap", formatBytesMB(float64(mem.HeapAllocBytes))+" MB", "#34d399"))
-	grid.Call("appendChild", createMetricCard(doc, "GC Runs", "#"+strconv.FormatUint(uint64(mem.NumGC), 10), "#a78bfa"))
-	content.Call("appendChild", grid)
-
-	secTitle := createSectionTitle(doc, "Live Signals ("+strconv.Itoa(len(sigs))+")")
-	content.Call("appendChild", secTitle)
-
-	if len(sigs) == 0 {
-		content.Call("appendChild", createEmptyNote(doc, "No dev-keyed signals registered."))
-		return
-	}
-
-	list := doc.Call("createElement", "div")
-	setStyles(list, [][2]string{
-		{"display", "flex"},
-		{"flex-direction", "column"},
-		{"gap", "4px"},
-	})
-	for _, sig := range sigs {
-		row := doc.Call("createElement", "div")
-		setStyles(row, [][2]string{
-			{"display", "flex"},
-			{"justify-content", "space-between"},
-			{"align-items", "baseline"},
-			{"gap", "8px"},
-			{"padding", "4px 6px"},
-			{"background", "#1e293b"},
-			{"border-radius", "6px"},
-		})
-
-		left := doc.Call("createElement", "span")
-		keyLabel := sig.Key
-		if sig.TypeTag != "" {
-			keyLabel += " (" + sig.TypeTag + ")"
+	content.Set("scrollTop", scroll)
+	if focused != "" {
+		if el := content.Call("querySelector", focused); isJSObject(el) {
+			el.Call("focus", map[string]any{"preventScroll": true})
 		}
-		left.Set("textContent", keyLabel)
-		setStyles(left, [][2]string{
-			{"color", "#c084fc"},
-			{"overflow", "hidden"},
-			{"text-overflow", "ellipsis"},
-			{"white-space", "nowrap"},
-		})
-
-		right := doc.Call("createElement", "span")
-		right.Set("textContent", formatOverlayValue(sig.Value))
-		setStyles(right, [][2]string{
-			{"color", "#f8fafc"},
-			{"text-align", "right"},
-			{"word-break", "break-all"},
-		})
-
-		row.Call("appendChild", left)
-		row.Call("appendChild", right)
-		list.Call("appendChild", row)
 	}
-	content.Call("appendChild", list)
 }
 
 func (ov *devOverlay) renderProfilerTab(doc, content js.Value, stats ProfilerStats) {

@@ -3,7 +3,6 @@
 package devtools
 
 import (
-	"encoding/json"
 	"strconv"
 	"syscall/js"
 )
@@ -23,21 +22,6 @@ func appendTableCell(doc, tr js.Value, text, color string, nowrap bool) {
 	}
 	setStyles(td, styles)
 	tr.Call("appendChild", td)
-}
-
-func formatAgeMS(ms int64) string {
-	if ms < 0 {
-		ms = 0
-	}
-	if ms < 1000 {
-		return strconv.FormatInt(ms, 10) + "ms"
-	}
-	if ms < 60000 {
-		return strconv.FormatFloat(float64(ms)/1000.0, 'f', 1, 64) + "s"
-	}
-	mins := ms / 60000
-	secs := (ms % 60000) / 1000
-	return strconv.FormatInt(mins, 10) + "m " + strconv.FormatInt(secs, 10) + "s"
 }
 
 func createOverlayButton(doc js.Value, label, title string) js.Value {
@@ -75,6 +59,7 @@ func createOverlayTabButton(doc js.Value, label string) js.Value {
 }
 
 func applyTabStyle(btn js.Value, active bool) {
+	btn.Call("setAttribute", "aria-pressed", strconv.FormatBool(active))
 	if active {
 		setStyles(btn, [][2]string{
 			{"background", "#0ea5e9"},
@@ -218,50 +203,4 @@ func clearChildren(el js.Value) {
 		}
 		el.Call("removeChild", child)
 	}
-}
-
-func formatOverlayValue(v any) string {
-	var s string
-	switch x := v.(type) {
-	case nil:
-		s = "nil"
-	case string:
-		s = strconv.Quote(x)
-	case bool:
-		s = strconv.FormatBool(x)
-	case int:
-		s = strconv.Itoa(x)
-	case int8:
-		s = strconv.FormatInt(int64(x), 10)
-	case int16:
-		s = strconv.FormatInt(int64(x), 10)
-	case int32:
-		s = strconv.FormatInt(int64(x), 10)
-	case int64:
-		s = strconv.FormatInt(x, 10)
-	case uint:
-		s = strconv.FormatUint(uint64(x), 10)
-	case uint8:
-		s = strconv.FormatUint(uint64(x), 10)
-	case uint16:
-		s = strconv.FormatUint(uint64(x), 10)
-	case uint32:
-		s = strconv.FormatUint(uint64(x), 10)
-	case uint64:
-		s = strconv.FormatUint(x, 10)
-	case float32:
-		s = strconv.FormatFloat(float64(x), 'g', 6, 32)
-	case float64:
-		s = strconv.FormatFloat(x, 'g', 6, 64)
-	default:
-		if b, err := json.Marshal(v); err == nil {
-			s = string(b)
-		} else {
-			s = "<value>"
-		}
-	}
-	if len(s) > overlayMaxValueLen {
-		return s[:overlayMaxValueLen-3] + "..."
-	}
-	return s
 }

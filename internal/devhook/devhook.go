@@ -216,6 +216,9 @@ func FuncLocation(fn any) FuncLoc { return FuncLoc{} }
 // CallerLocation returns the "pkg/file.go" and line skip frames above its caller (empty when !fwdev).
 func CallerLocation(skip int) (file string, line int) { return "", 0 }
 
+// SourcePath returns the absolute path of a recorded source location (always empty when !fwdev).
+func SourcePath(file string, line int) string { return "" }
+
 // HasStyle reports whether class is in the dev class map (always false when !fwdev).
 func HasStyle(class string) bool { return false }
 

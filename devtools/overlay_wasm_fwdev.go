@@ -11,16 +11,24 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-const (
-	overlayRefreshInterval = 1000 * time.Millisecond
-	overlayMaxValueLen     = 96
-)
+const overlayRefreshInterval = 1000 * time.Millisecond
 
 var (
 	overlayMu     sync.Mutex
 	activeOverlay *devOverlay
 	sessionHotkey bool
 )
+
+// overlayTabs are the tabs in display order. The first one opens with the overlay.
+var overlayTabs = [...]struct{ name, label string }{
+	{"signals", "Signals"},
+	{"tree", "Tree"},
+	{"why", "Why"},
+	{"profiler", "Profiler"},
+	{"scale", "Scale"},
+	{"lifetimes", "Lifetimes"},
+	{"stores", "Stores"},
+}
 
 type domListener struct {
 	target js.Value
@@ -33,7 +41,12 @@ type devOverlay struct {
 	closed    bool
 	visible   bool
 	collapsed bool
-	activeTab string // "inspector", "profiler", "scale", "lifetimes", or "stores"
+	activeTab string // the name of one of overlayTabs
+
+	selected uint64            // owner ID of the component the Why tab explains
+	drafts   map[string]string // signal values typed but not written, by key
+	editNote string            // why the last signal edit was refused
+	outline  *wasmSession      // draws the outline of the component pointed at
 
 	cancel         context.CancelFunc
 	cleanOnce      sync.Once
@@ -45,17 +58,13 @@ type devOverlay struct {
 	bodyEl         js.Value
 	contentEl      js.Value
 	collapseB      js.Value
-	tabInspB       js.Value
-	tabProfB       js.Value
-	tabScaleB      js.Value
-	tabLifeB       js.Value
-	tabStoreB      js.Value
+	tabButtons     []js.Value // one for each of overlayTabs
 	listeners      []domListener
 	storeListeners []domListener
 }
 
-// MountOverlay mounts the CSP-safe, collapsible in-page DevTools Signal/Owner/Profiler
-// floating panel on document.body (or documentElement) in js/wasm -tags fwdev builds.
+// MountOverlay mounts the CSP-safe, collapsible in-page DevTools panel (signals,
+// component tree, why-chain, profiler) on document.body (or documentElement) in js/wasm -tags fwdev builds.
 // All DOM nodes, js.Func closures, event listeners, and timers are cleaned up when ctx
 // is cancelled or its rx.Owner is disposed.
 func MountOverlay(ctx context.Context) {
@@ -97,7 +106,9 @@ func MountOverlay(ctx context.Context) {
 	ov := &devOverlay{
 		visible:   true,
 		collapsed: false,
-		activeTab: "inspector",
+		activeTab: overlayTabs[0].name,
+		drafts:    make(map[string]string),
+		outline:   &wasmSession{global: global, win: win},
 		cancel:    cancel,
 		global:    global,
 		win:       win,
@@ -166,11 +177,7 @@ func (ov *devOverlay) cleanup() {
 		ov.bodyEl = js.Undefined()
 		ov.contentEl = js.Undefined()
 		ov.collapseB = js.Undefined()
-		ov.tabInspB = js.Undefined()
-		ov.tabProfB = js.Undefined()
-		ov.tabScaleB = js.Undefined()
-		ov.tabLifeB = js.Undefined()
-		ov.tabStoreB = js.Undefined()
+		ov.tabButtons = nil
 		ov.mu.Unlock()
 
 		overlayMu.Lock()
@@ -192,6 +199,7 @@ func (ov *devOverlay) cleanup() {
 			l.fn.Release()
 		}
 
+		ov.outline.clearHighlight()
 		removeDOMNode(root)
 	})
 }

@@ -7,6 +7,7 @@ import {
   componentExpr,
   componentsExpr,
   configureBreakExpr,
+  highlightOwnerExpr,
   parseResult,
   perfTracksExpr,
   probeDisableExpr,
@@ -20,6 +21,7 @@ import {
 } from "./lib/bridge.js";
 import {
   DEFAULT_EDITOR_TEMPLATE,
+  OLD_DEFAULT_EDITOR_TEMPLATE,
   breakRows,
   buildComponentTree,
   causalForComponent,
@@ -44,7 +46,8 @@ const state = {
   ownerId: 0,
   tree: [],
   signals: [],
-  filter: ""
+  filter: "",
+  detailNote: ""
 };
 
 const $ = (id) => document.getElementById(id);
@@ -101,7 +104,12 @@ function renderTree() {
         role: "option",
         "aria-selected": n.ownerId === state.ownerId ? "true" : "false",
         "data-owner": n.ownerId,
-        onclick: () => selectOwner(n.ownerId)
+        onclick: () => selectOwner(n.ownerId),
+        ondblclick: () => revealOwner(n.ownerId),
+        onmouseenter: () => outlineOwner(n.ownerId),
+        onmouseleave: () => outlineOwner(0),
+        onfocus: () => outlineOwner(n.ownerId),
+        onblur: () => outlineOwner(0)
       },
       n.name || "(unnamed)",
       n.key ? el("span", { class: "key" }, "key " + n.key) : null,
@@ -117,20 +125,38 @@ function renderTree() {
   }
 }
 
-// selectOwner selects a component in the panel, reveals its element in Elements and
-// loads its details. The reveal is one-way from the panel; the Elements selection
-// listener below handles the other direction.
+// markSelected moves the selection mark in the tree. It keeps the rows, so the focused row
+// keeps focus and a double click stays on one row.
+function markSelected() {
+  for (const b of $("tree").querySelectorAll("[data-owner]")) {
+    b.setAttribute("aria-selected", String(Number(b.dataset.owner) === state.ownerId));
+  }
+}
+
+// selectOwner selects a component in the panel and loads its details. It does not touch
+// Elements: DevTools switches to the Elements panel whenever a node is revealed there, so
+// the details would be out of sight. "Show in Elements" and a double click do that.
 async function selectOwner(ownerId) {
   state.ownerId = ownerId;
-  renderTree();
-  const reveal = $("detail");
-  try {
-    await bridge(revealOwnerExpr(ownerId));
-  } catch (err) {
-    fill(reveal, [errorLine(err)]);
-    return;
-  }
+  state.detailNote = "";
+  markSelected();
   await renderDetail();
+}
+
+// revealOwner selects the component's element in Elements, which DevTools then shows.
+async function revealOwner(ownerId) {
+  try {
+    const { revealed } = await bridge(revealOwnerExpr(ownerId));
+    if (!revealed) setStatus("That component has no element on the page", true);
+  } catch (err) {
+    setStatus(err.message, true);
+  }
+}
+
+// outlineOwner outlines the component in the page while the pointer or focus is on its
+// row. Owner 0 clears the outline.
+function outlineOwner(ownerId) {
+  bridge(highlightOwnerExpr(ownerId)).catch(() => {});
 }
 
 async function renderDetail() {
@@ -156,14 +182,12 @@ async function renderDetail() {
   const reads = normalizeReads(c.reads);
   const effects = normalizeEffects(c.effects);
   const events = causalForComponent(causalRows(await causalEvents()), c);
-  const href = sourceHref(editorTemplate(), c.file, c.line);
   const source = c.file
-    ? href
-      ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, c.file + (c.line ? ":" + c.line : ""))
-      : el("span", null, c.file + (c.line ? ":" + c.line : "") + " (no safe editor link)")
+    ? sourceNode(c.file, c.line, c.path, " (no safe editor link)")
     : el("span", { class: "muted" }, "no source location");
   fill(detail, [
     el("h2", null, c.name || "(unnamed)"),
+    el("button", { id: "reveal", type: "button", onclick: () => revealOwner(c.ownerId) }, "Show in Elements"),
     el("dl", null,
       el("dt", null, "owner"), el("dd", null, String(c.ownerId)),
       el("dt", null, "kind"), el("dd", null, c.kind || ""),
@@ -172,6 +196,7 @@ async function renderDetail() {
       el("dt", null, "route"), el("dd", null, c.route || "none")
     ),
     el("h3", null, "Signals read"),
+    el("p", { id: "detail-note", class: "error", role: "status" }, state.detailNote),
     reads.length
       ? el("ul", { class: "rows" }, reads.map((r) => readRow(r, editable)))
       : el("p", { class: "muted" }, "No signal reads recorded."),
@@ -187,6 +212,16 @@ async function renderDetail() {
   ]);
 }
 
+// sourceNode links a Go source location to the editor. Without a safe link it is text,
+// followed by note.
+function sourceNode(file, line, path, note) {
+  const text = file + (line ? ":" + line : "");
+  const href = sourceHref(editorTemplate(), file, line, path);
+  return href
+    ? el("a", { href, target: "_blank", rel: "noopener noreferrer" }, text)
+    : el("span", null, text + (note || ""));
+}
+
 // editableKeys returns the keys of the dev-keyed signals, which are the only ones that can be written.
 async function editableKeys() {
   const value = await bridge(signalsExpr());
@@ -199,7 +234,7 @@ function readRow(r, editable) {
   const value = r.hasValue ? " = " + r.value : "";
   if (!editable.has(r.key)) return el("li", null, label, " ", r.kind, value);
   const input = el("input", { type: "text", spellcheck: "false", "aria-label": "New JSON value for " + r.key });
-  const save = el("button", { type: "button", onclick: () => saveSignal(r.key, input) }, "Save");
+  const save = el("button", { type: "button", onclick: () => saveSignal(r.key, input, "detail-note") }, "Save");
   return el("li", null, label, " ", r.kind, value, " ", input, " ", save);
 }
 
@@ -215,7 +250,8 @@ async function onElementSelected() {
   const ownerId = Number(value.ownerId) || 0;
   if (ownerId === state.ownerId) return;
   state.ownerId = ownerId;
-  renderTree();
+  state.detailNote = "";
+  markSelected();
   if (state.tab === "components") await renderDetail();
 }
 
@@ -229,7 +265,7 @@ async function refreshSignals(force = false) {
   if (!force && busy($("signal-rows"))) return;
   const rows = state.signals.map((s) => {
     const input = el("input", { type: "text", spellcheck: "false", "aria-label": "New JSON value for " + s.key, value: "" });
-    const save = el("button", { type: "button", onclick: () => saveSignal(s.key, input) }, "Save");
+    const save = el("button", { type: "button", onclick: () => saveSignal(s.key, input, "signal-note") }, "Save");
     return el("tr", null,
       el("td", null, el("code", null, s.key || "(auto)")),
       el("td", null, s.typeTag),
@@ -237,33 +273,43 @@ async function refreshSignals(force = false) {
       el("td", null, s.editable ? el("span", { class: "inline" }, input, save) : el("span", { class: "muted" }, "auto-named: not editable")));
   });
   fill($("signal-rows"), rows);
+  // A refused edit stays readable until the next edit.
+  if ($("signal-note").className === "error") return;
   $("signal-note").textContent = state.signals.length
     ? "Only dev-keyed signals (DevKey) are editable. Edits go through the same signalSet path as fw_signal_set."
     : "No signals registered.";
 }
 
-async function saveSignal(key, input) {
+// saveSignal writes the JSON in input to a signal. A refusal is shown in the note element
+// noteId, next to the input.
+async function saveSignal(key, input, noteId) {
+  const refuse = (text) => {
+    if (noteId === "detail-note") state.detailNote = text;
+    const note = $(noteId);
+    if (!note) return;
+    note.textContent = text;
+    note.className = "error";
+  };
   let parsed;
   try {
     parsed = JSON.parse(input.value);
   } catch {
-    $("signal-note").textContent = "Not valid JSON: " + JSON.stringify(input.value.slice(0, 40));
-    $("signal-note").className = "error";
+    refuse("Not valid JSON: " + JSON.stringify(input.value.slice(0, 40)));
     return;
   }
   try {
     const res = await bridge(signalSetExpr(key, parsed));
     if (!res.updated) {
-      $("signal-note").textContent = "Not updated: the value does not fit the signal's type, or the key is gone.";
-      $("signal-note").className = "error";
+      refuse("Not updated: the value does not fit the signal's type, or the key is gone.");
       return;
     }
+    refuse("");
     $("signal-note").className = "muted";
     input.value = "";
     if (state.tab === "signals") await refreshSignals(true);
     if (state.tab === "components") await renderDetail();
   } catch (err) {
-    fill($("signal-note"), [err.message]);
+    refuse(err.message);
   }
 }
 
@@ -284,10 +330,28 @@ async function refreshCausality() {
 
 // ---- breaks -------------------------------------------------------------------
 
-async function refreshBreaks() {
+// openStacks holds the snapshots whose stack is unfolded, so that the poll keeps them so.
+const openStacks = new Set();
+
+function stackNode(snap) {
+  const id = snap.label + " " + snap.seq;
+  const node = el("details", { open: openStacks.has(id) },
+    el("summary", null, "Go stack (" + snap.frames.length + " frames)"),
+    el("ol", { class: "frames" }, snap.frames.map((f) =>
+      el("li", null, f.function, " ", f.file ? sourceNode(f.file, f.line, f.file) : null))));
+  node.addEventListener("toggle", () => {
+    if (node.open) openStacks.add(id);
+    else openStacks.delete(id);
+  });
+  return node;
+}
+
+// refreshBreaks rebuilds the switches and the snapshots. The poll passes force=false and
+// leaves the switches alone while one is in use, so a mode being chosen is not reset.
+async function refreshBreaks(force = false) {
   const value = await bridge(breaksExpr());
   const { snaps, switches } = breakRows(value.breaks, value.points);
-  fill($("break-points"), switches.length
+  if (force || !busy($("break-points"))) fill($("break-points"), switches.length
     ? switches.map((p) => {
         const select = el("select", { "aria-label": "Mode for " + p.label },
           ["off", "record", "pause"].map((m) => el("option", { value: m, selected: m === p.mode }, m)));
@@ -300,7 +364,7 @@ async function refreshBreaks() {
             } catch (err) {
               setStatus(err.message, true);
             }
-            await refreshBreaks();
+            await refreshBreaks(true);
           }
         }, "Apply");
         return el("li", null, el("code", null, p.label), " ", select, " hits ", String(p.hits), " ", apply);
@@ -310,7 +374,7 @@ async function refreshBreaks() {
     ? snaps.map((b) => el("li", null,
         el("strong", null, b.label), " ", b.mode, " hit ", String(b.hit), b.paused ? " (paused)" : "",
         b.fields.length ? el("div", null, b.fields.join("  ")) : null,
-        b.frames.length ? el("pre", null, b.frames.map((f) => f.function + " " + f.file + ":" + f.line).join("\n")) : null,
+        b.frames.length ? stackNode(b) : null,
         b.causal.length ? el("div", { class: "muted" }, b.causal.join(" | ")) : null))
     : [el("li", { class: "muted" }, "No snapshots recorded.")]);
 }
@@ -338,9 +402,9 @@ const REFRESH = {
     await refreshTree();
     if (state.ownerId && !busy($("detail"))) await renderDetail();
   },
-  signals: refreshSignals,
+  signals: () => refreshSignals(),
   causality: refreshCausality,
-  breaks: refreshBreaks,
+  breaks: () => refreshBreaks(),
   probes: async () => {
     await refreshProbes();
     await probeRecords();
@@ -348,6 +412,7 @@ const REFRESH = {
 };
 
 function showTab(name) {
+  outlineOwner(0);
   state.tab = name;
   for (const b of document.querySelectorAll(".tabs button")) {
     b.setAttribute("aria-selected", String(b.dataset.tab === name));
@@ -370,7 +435,8 @@ async function refreshNow() {
 }
 
 function editorTemplate() {
-  return localStorage.getItem(EDITOR_KEY) || DEFAULT_EDITOR_TEMPLATE;
+  const saved = localStorage.getItem(EDITOR_KEY);
+  return saved && saved !== OLD_DEFAULT_EDITOR_TEMPLATE ? saved : DEFAULT_EDITOR_TEMPLATE;
 }
 
 function wire() {

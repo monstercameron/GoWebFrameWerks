@@ -4,7 +4,8 @@
 // (Debugger.setAsyncCallStackDepth) lists the tasks that led to it:
 //   - an effect, run by a click (the click handler is the outer task);
 //   - a debounced handler, whose timer was set by the click;
-//   - an RPC completion, whose request was made by the click.
+//   - an RPC completion, whose request was made by the click;
+//   - a subscription's message callback, and an upload's progress callback and completion.
 // A blocked RPC must not stop the page (its wait is outside the task).
 //
 // FW_ASYNC_HOOKS_OFF=1 sets window.__FW_ASYNC_STACKS=false before the app starts. The
@@ -19,7 +20,7 @@ import { findChrome, launchChrome, until } from "./cdp.mjs";
 
 const chromeBin = findChrome();
 const hooksOff = process.env.FW_ASYNC_HOOKS_OFF === "1";
-const skip = !chromeBin && "no Chrome (set FW_CHROME)";
+const skip = !chromeBin && process.env.FW_DEVTOOLS_E2E_REQUIRED !== "1" && "no Chrome (set FW_CHROME)";
 const WAIT = 20000;
 
 // openPage starts the fixture in a fresh Chrome and returns helpers. Every wait is bounded
@@ -112,6 +113,32 @@ test("an RPC completion's async stack includes the request that started it", { s
     const parents = await page.waitThrow("async probe rpc");
     t.diagnostic("rpc parents=" + JSON.stringify(parents));
     assert.ok(parents.includes("rpc:awaitPromise"), "the request that started the RPC is an async parent: " + JSON.stringify(parents));
+  } finally {
+    await page.close();
+  }
+}));
+
+test("a subscription's message callback includes the request in its async stack", { skip, timeout: 600000 }, withTmp(async (t, tmp) => {
+  const page = await openPage(tmp);
+  try {
+    await page.click("rpc-stream");
+    const parents = await page.waitThrow("async probe stream");
+    t.diagnostic("stream parents=" + JSON.stringify(parents));
+    assert.ok(parents.includes("rpc:awaitPromise"), "the read that delivered the message is an async parent: " + JSON.stringify(parents));
+  } finally {
+    await page.close();
+  }
+}));
+
+test("an upload's progress callback and completion include the upload in their async stacks", { skip, timeout: 600000 }, withTmp(async (t, tmp) => {
+  const page = await openPage(tmp);
+  try {
+    await page.click("rpc-upload");
+    for (const probe of ["progress", "uploaded"]) {
+      const parents = await page.waitThrow("async probe " + probe);
+      t.diagnostic(probe + " parents=" + JSON.stringify(parents));
+      assert.ok(parents.includes("rpc:upload"), "the upload is an async parent of " + probe + ": " + JSON.stringify(parents));
+    }
   } finally {
     await page.close();
   }

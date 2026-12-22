@@ -2,7 +2,7 @@ name: DevTools extension
 
 # Builds, tests and packs the Chrome DevTools extension in devtools-extension/. The job
 # publishes nothing and needs no secrets: the store package is uploaded as a workflow
-# artifact, and a person uploads it to the Chrome Web Store with the owner's account.
+# artifact. The release workflow submits the released zip to the Chrome Web Store.
 
 on:
   pull_request:
@@ -62,6 +62,15 @@ jobs:
           FW_CHROME: /usr/bin/google-chrome
           FW_DEVTOOLS_E2E_REQUIRED: "1"
         run: node --test test/e2e/panel.e2e.test.mjs
+
+      - name: Real-Chrome tests of the panel in Chrome's own DevTools, the dev overlay and async stacks
+        working-directory: devtools-extension
+        env:
+          FW_CHROME: /usr/bin/google-chrome
+          FW_DEVTOOLS_E2E_REQUIRED: "1"
+        run: |
+          node --test --test-concurrency=1 test/e2e/real-devtools.e2e.test.mjs \
+            test/e2e/overlay.e2e.test.mjs test/e2e/async-stacks.e2e.test.mjs
 
       - name: Pack the store package and check its contents
         working-directory: devtools-extension

@@ -60,8 +60,13 @@ func (s *wasmSession) highlightElement(el js.Value) bool {
 	if el.Get("getBoundingClientRect").Type() != js.TypeFunction {
 		return false
 	}
+	return s.highlightRect(el.Call("getBoundingClientRect"))
+}
+
+// highlightRect outlines a viewport box that has left, top, width and height.
+func (s *wasmSession) highlightRect(rect js.Value) bool {
 	doc := s.global.Get("document")
-	if !isJSObject(doc) {
+	if !isJSObject(doc) || !isJSObject(rect) {
 		return false
 	}
 	host := doc.Get("body")
@@ -69,11 +74,6 @@ func (s *wasmSession) highlightElement(el js.Value) bool {
 		host = doc.Get("documentElement")
 	}
 	if !isJSObject(host) {
-		return false
-	}
-
-	rect := el.Call("getBoundingClientRect")
-	if !isJSObject(rect) {
 		return false
 	}
 
