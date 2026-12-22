@@ -278,6 +278,8 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 			rt.js.win.Get("location").Call("replace", res.Redirect.Target)
 			return nil
 		}
+		// Before the render, so that page code reads the target's address.
+		rc.ReplaceRedirect(res)
 		po := rootOwner.NewChild()
 		pageCtx := rx.WithOwner(rootCtx, po)
 		var renderErr error
