@@ -232,7 +232,9 @@ func (c *Collector) writeLinks(b *strings.Builder) {
 		writeOptionalAttr(b, "hreflang", t.Hreflang)
 		writeOptionalAttr(b, "media", t.Media)
 		writeOptionalAttr(b, "sizes", t.Sizes)
-		b.WriteString(` data-fw-head>`)
+		// data-fw-link marks the node as a head.Link, so the client never
+		// matches it when it upserts the head.Alternate with the same hreflang.
+		b.WriteString(` data-fw-head data-fw-link>`)
 	}
 }
 

@@ -61,8 +61,8 @@ func TestSSRDocumentEmitsLinkAndMetaMedia(t *testing.T) {
 	})
 	body := renderSSRDocument(t, mux, "/")
 	for _, want := range []string{
-		`<link rel="icon" href="/favicon.svg" type="image/svg+xml" data-fw-head>`,
-		`<link rel="manifest" href="/site.webmanifest" data-fw-head>`,
+		`<link rel="icon" href="/favicon.svg" type="image/svg+xml" data-fw-head data-fw-link>`,
+		`<link rel="manifest" href="/site.webmanifest" data-fw-head data-fw-link>`,
 		`<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" data-fw-head>`,
 		`<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" data-fw-head>`,
 	} {

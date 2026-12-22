@@ -453,7 +453,9 @@ func (hm *headManager) upsertMeta(attr, key, val string) {
 		return
 	}
 	// Scope to managed nodes so a hand-written shell meta is never adopted.
-	sel := `meta[` + attr + `="` + escapeAttrSelector(key) + `"][data-fw-head]`
+	// :not([media]) keeps a head.MetaMedia node with the same name out of
+	// reach, so a plain meta never overwrites the media-scoped one.
+	sel := `meta[` + attr + `="` + escapeAttrSelector(key) + `"][data-fw-head]:not([media])`
 	el := hm.js.doc.Call("querySelector", sel)
 	if jsNil(el) {
 		el = hm.js.newElement("meta")

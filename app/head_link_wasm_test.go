@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"syscall/js"
 	"testing"
@@ -249,5 +250,111 @@ func TestHeadLinkCodecMatchesHead(t *testing.T) {
 	}
 	if !headLinkRelAllowed(rel) {
 		t.Fatalf("client rejects rel %q that head.Link accepts", rel)
+	}
+}
+
+// TestHeadLinkAlternateAndAlternateDirectiveKeepTheirNodes covers a head.Link
+// with rel alternate and a hreflang, next to a head.Alternate for the same
+// hreflang. Both are server-rendered; hydration must keep both nodes, and
+// applying either directive again must not replace the other.
+func TestHeadLinkAlternateAndAlternateDirectiveKeepTheirNodes(t *testing.T) {
+	dirs := []view.HeadDirective{
+		head.Link("alternate", "/feed.xml", head.WithLinkType("application/atom+xml"),
+			head.WithLinkHreflang("en"), head.WithLinkTitle("Feed")).(view.HeadDirective),
+		head.Alternate("en", "/en/").(view.HeadDirective),
+	}
+	d := newHeadLinkDOM(t)
+	d.addSSR(t, bugfixIssue21SSR(dirs...))
+	hm := newHeadManager(&jsGlobals{doc: d.doc})
+	for range 2 {
+		for _, dir := range dirs {
+			hm.apply(context.Background(), dir)
+		}
+	}
+	if n := len(d.insertedAttrs); n != 0 {
+		t.Fatalf("hydration replaced %d alternate links, want 0", n)
+	}
+	var hrefs []string
+	for _, l := range d.linkNodes() {
+		if rel, _ := l.attr("rel"); rel != "alternate" {
+			continue
+		}
+		href, _ := l.attr("href")
+		hrefs = append(hrefs, href)
+	}
+	sort.Strings(hrefs)
+	if want := "/en/ /feed.xml"; strings.Join(hrefs, " ") != want {
+		t.Fatalf("alternate hrefs after hydration = %v, want %s", hrefs, want)
+	}
+
+	// A changed Alternate href (a route that moves the hreflang) must not
+	// take the feed link with it.
+	var feed *bugfixIssue21El
+	for _, l := range d.linkNodes() {
+		if href, _ := l.attr("href"); href == "/feed.xml" {
+			feed = l
+		}
+	}
+	if feed == nil {
+		t.Fatal("feed link missing after hydration")
+	}
+	hm.apply(context.Background(), head.Alternate("en", "/fr/").(view.HeadDirective))
+	if n := len(d.insertedAttrs); n != 1 {
+		t.Fatalf("changed alternate inserted %d links, want 1", n)
+	}
+	var kept bool
+	hrefs = hrefs[:0]
+	for _, l := range d.linkNodes() {
+		if l == feed {
+			kept = true
+		}
+		href, _ := l.attr("href")
+		hrefs = append(hrefs, href)
+	}
+	sort.Strings(hrefs)
+	if !kept || strings.Join(hrefs, " ") != "/feed.xml /fr/" {
+		t.Fatalf("links after changed alternate: kept feed=%v hrefs=%v, want feed kept and [/feed.xml /fr/]", kept, hrefs)
+	}
+}
+
+// TestHeadLinkAndAlternateMountedOnClient applies the same two directives to
+// an empty head, as a client-side navigation does. Both links must exist.
+func TestHeadLinkAndAlternateMountedOnClient(t *testing.T) {
+	d := newHeadLinkDOM(t)
+	hm := newHeadManager(&jsGlobals{doc: d.doc})
+	hm.apply(context.Background(), head.Link("alternate", "/feed.xml", head.WithLinkHreflang("en")).(view.HeadDirective))
+	hm.apply(context.Background(), head.Alternate("en", "/en/").(view.HeadDirective))
+	if n := len(d.linkNodes()); n != 2 {
+		t.Fatalf("alternate links = %d, want 2 (feed and en)", n)
+	}
+	if n := len(d.insertedAttrs); n != 2 {
+		t.Fatalf("inserted links = %d, want 2 (the Alternate must not replace the feed link)", n)
+	}
+}
+
+// TestHeadMetaAndMetaMediaKeepTheirNodes checks that a plain theme-color meta
+// does not take over the media-scoped one with the same name, whichever is
+// mounted first.
+func TestHeadMetaAndMetaMediaKeepTheirNodes(t *testing.T) {
+	d := newHeadLinkDOM(t)
+	hm := newHeadManager(&jsGlobals{doc: d.doc})
+	hm.apply(context.Background(), head.MetaMedia("theme-color", "#000000", "(prefers-color-scheme: dark)").(view.HeadDirective))
+	hm.apply(context.Background(), head.Meta("theme-color", "#ffffff").(view.HeadDirective))
+	var dark, plain string
+	for _, m := range d.metaNodes() {
+		media, hasMedia := m.attr("media")
+		content, _ := m.attr("content")
+		switch {
+		case hasMedia && media == "(prefers-color-scheme: dark)":
+			dark = content
+		case !hasMedia:
+			plain = content
+		}
+	}
+	if dark != "#000000" {
+		t.Fatalf("dark theme-color content = %q, want #000000", dark)
+	}
+	if plain != "#ffffff" {
+		t.Fatalf("plain theme-color content = %q, want #ffffff", plain)
 	}
 }

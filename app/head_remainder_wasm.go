@@ -78,7 +78,9 @@ func attrSelector(name, value string) string {
 //
 // Every attribute name in attrs is compared, and an empty value means the
 // attribute must be absent, so a stale crossorigin or title is replaced too.
-func (hm *headManager) upsertManagedLink(sel string, attrs []linkAttr) {
+// marker, when not empty, is an attribute set with no value on a new node,
+// the way the server writes it; sel must select on it too.
+func (hm *headManager) upsertManagedLink(sel string, marker string, attrs []linkAttr) {
 	head := hm.js.doc.Get("head")
 	if jsNil(head) {
 		return
@@ -100,6 +102,9 @@ func (hm *headManager) upsertManagedLink(sel string, attrs []linkAttr) {
 	}
 	link := hm.js.newElement("link")
 	link.Call("setAttribute", "data-fw-head", "")
+	if marker != "" {
+		link.Call("setAttribute", marker, "")
+	}
 	for _, a := range attrs {
 		setOptionalAttr(link, a.name, a.value)
 	}
@@ -126,7 +131,7 @@ func (hm *headManager) applyPreload(href, value string) {
 		return
 	}
 	as, crossOrigin, mimeType, fetchPriority := decodeHeadPreloadValue(value)
-	hm.upsertManagedLink(`link[rel="preload"][data-fw-head]`+attrSelector("href", safe)+attrSelector("as", as), []linkAttr{
+	hm.upsertManagedLink(`link[rel="preload"][data-fw-head]`+attrSelector("href", safe)+attrSelector("as", as), "", []linkAttr{
 		{"rel", "preload"},
 		{"as", as},
 		{"crossorigin", crossOrigin},
@@ -137,7 +142,9 @@ func (hm *headManager) applyPreload(href, value string) {
 }
 
 // applyAlternate upserts a managed <link rel="alternate"> for hreflang. An
-// unsafe href becomes about:blank, as sanitize.URL returns it.
+// unsafe href becomes about:blank, as sanitize.URL returns it. The selector
+// skips head.Link nodes (data-fw-link), so an alternate link with the same
+// hreflang is never taken for this one and replaced.
 func (hm *headManager) applyAlternate(hreflang, href string) {
 	if hreflang == "" {
 		return
@@ -146,7 +153,7 @@ func (hm *headManager) applyAlternate(hreflang, href string) {
 	if safe == "" {
 		return
 	}
-	hm.upsertManagedLink(`link[rel="alternate"][data-fw-head]`+attrSelector("hreflang", hreflang), []linkAttr{
+	hm.upsertManagedLink(`link[rel="alternate"][data-fw-head]:not([data-fw-link])`+attrSelector("hreflang", hreflang), "", []linkAttr{
 		{"rel", "alternate"},
 		{"hreflang", hreflang},
 		{"href", safe},
@@ -160,7 +167,7 @@ func (hm *headManager) applyCanonical(href string) {
 	if safe == "" {
 		return
 	}
-	hm.upsertManagedLink(`link[rel="canonical"][data-fw-head]`, []linkAttr{
+	hm.upsertManagedLink(`link[rel="canonical"][data-fw-head]`, "", []linkAttr{
 		{"rel", "canonical"},
 		{"href", safe},
 	})
@@ -168,7 +175,8 @@ func (hm *headManager) applyCanonical(href string) {
 
 // applyLink upserts a managed <link> from a head.Link directive. The rel and
 // href identify it, as they do on the server, and the other attributes are
-// compared with the directive.
+// compared with the directive. The data-fw-link marker keeps it apart from a
+// head.Alternate with the same hreflang.
 func (hm *headManager) applyLink(key, value string) {
 	rel, href := decodeHeadKeyPair(key)
 	rel = strings.ToLower(strings.TrimSpace(rel))
@@ -177,7 +185,7 @@ func (hm *headManager) applyLink(key, value string) {
 		return
 	}
 	f := decodeHeadLinkValue(value)
-	hm.upsertManagedLink(`link[rel="`+escapeAttrSelector(rel)+`"][data-fw-head]`+attrSelector("href", safe), []linkAttr{
+	hm.upsertManagedLink(`link[rel="`+escapeAttrSelector(rel)+`"][data-fw-head][data-fw-link]`+attrSelector("href", safe), "data-fw-link", []linkAttr{
 		{"rel", rel},
 		{"type", f[0]},
 		{"title", f[1]},

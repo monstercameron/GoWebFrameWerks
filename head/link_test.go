@@ -26,22 +26,22 @@ func TestLinkRenderHTML(t *testing.T) {
 		{
 			name:  "svg icon with type and sizes",
 			items: []view.Item{Link("icon", "/favicon.svg", WithLinkType("image/svg+xml"), WithLinkSizes("any"))},
-			want:  `<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" data-fw-head>`,
+			want:  `<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" data-fw-head data-fw-link>`,
 		},
 		{
 			name:  "feed autodiscovery keeps type and title",
 			items: []view.Item{Link("alternate", "/feed.xml", WithLinkType("application/atom+xml"), WithLinkTitle("Blog"))},
-			want:  `<link rel="alternate" href="/feed.xml" type="application/atom+xml" title="Blog" data-fw-head>`,
+			want:  `<link rel="alternate" href="/feed.xml" type="application/atom+xml" title="Blog" data-fw-head data-fw-link>`,
 		},
 		{
 			name:  "rel is lower-cased and trimmed",
 			items: []view.Item{Link("  Apple-Touch-Icon ", "/apple.png")},
-			want:  `<link rel="apple-touch-icon" href="/apple.png" data-fw-head>`,
+			want:  `<link rel="apple-touch-icon" href="/apple.png" data-fw-head data-fw-link>`,
 		},
 		{
 			name:  "media and hreflang",
 			items: []view.Item{Link("icon", "/dark.svg", WithLinkMedia("(prefers-color-scheme: dark)"), WithLinkHreflang("en"))},
-			want:  `<link rel="icon" href="/dark.svg" hreflang="en" media="(prefers-color-scheme: dark)" data-fw-head>`,
+			want:  `<link rel="icon" href="/dark.svg" hreflang="en" media="(prefers-color-scheme: dark)" data-fw-head data-fw-link>`,
 		},
 		{
 			name:  "unlisted rel is dropped",
@@ -61,7 +61,7 @@ func TestLinkRenderHTML(t *testing.T) {
 		{
 			name:  "attribute values are escaped",
 			items: []view.Item{Link("author", "/about", WithLinkTitle(`"x" <b>`))},
-			want:  `<link rel="author" href="/about" title="&#34;x&#34; &lt;b&gt;" data-fw-head>`,
+			want:  `<link rel="author" href="/about" title="&#34;x&#34; &lt;b&gt;" data-fw-head data-fw-link>`,
 		},
 		{
 			name: "same rel and href dedupe, later attributes win",
@@ -69,7 +69,7 @@ func TestLinkRenderHTML(t *testing.T) {
 				Link("icon", "/i.svg", WithLinkType("image/png")),
 				Link("icon", "/i.svg", WithLinkType("image/svg+xml")),
 			},
-			want: `<link rel="icon" href="/i.svg" type="image/svg+xml" data-fw-head>`,
+			want: `<link rel="icon" href="/i.svg" type="image/svg+xml" data-fw-head data-fw-link>`,
 		},
 		{
 			name: "same href under a different rel stays separate",
@@ -77,14 +77,14 @@ func TestLinkRenderHTML(t *testing.T) {
 				Link("icon", "/a"),
 				Link("manifest", "/a"),
 			},
-			want: `<link rel="icon" href="/a" data-fw-head><link rel="manifest" href="/a" data-fw-head>`,
+			want: `<link rel="icon" href="/a" data-fw-head data-fw-link><link rel="manifest" href="/a" data-fw-head data-fw-link>`,
 		},
 		{
 			name: "NUL bytes cannot forge a field separator",
 			items: []view.Item{
 				Link("icon", "/n.svg", WithLinkType("image/svg\x00+xml"), WithLinkTitle("a\x00b")),
 			},
-			want: `<link rel="icon" href="/n.svg" type="image/svg+xml" title="ab" data-fw-head>`,
+			want: `<link rel="icon" href="/n.svg" type="image/svg+xml" title="ab" data-fw-head data-fw-link>`,
 		},
 	}
 	for _, tc := range cases {
