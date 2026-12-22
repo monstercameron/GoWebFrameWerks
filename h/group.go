@@ -14,9 +14,17 @@ import (
 
 // Group bundles multiple Items (attributes, styles, event handlers, refs, or
 // child nodes) into a single composable Item that element builders flatten
-// automatically.
+// automatically. Group is the canonical bundling helper; Items is a deprecated
+// alias with identical behavior.
 func Group(items ...Item) Item {
-	return Items(items...)
+	flat := compactItems(items)
+	if len(flat) == 0 {
+		return nil
+	}
+	if len(flat) == 1 {
+		return flat[0]
+	}
+	return view.ItemGroup{Items: flat}
 }
 
 type shortcutChord struct {

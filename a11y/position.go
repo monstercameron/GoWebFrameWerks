@@ -448,5 +448,5 @@ func (o *PositionedOverlay) Style() h.Item {
 		css.BindPx("--fw-ov-x", o.x.Get),
 		css.BindPx("--fw-ov-y", o.y.Get),
 	)
-	return h.Items(items...)
+	return h.Group(items...)
 }

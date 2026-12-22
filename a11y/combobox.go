@@ -339,7 +339,7 @@ func (c *Combobox) inputItems() []h.Item {
 
 // Input returns InputAttrs grouped into a single composable h.Item.
 func (c *Combobox) Input() h.Item {
-	return h.Items(c.inputItems()...)
+	return h.Group(c.inputItems()...)
 }
 
 // listboxItems builds the attributes and handlers that Listbox groups into one
@@ -353,7 +353,7 @@ func (c *Combobox) listboxItems() []h.Item {
 
 // Listbox returns ListboxAttrs grouped into a single composable h.Item.
 func (c *Combobox) Listbox() h.Item {
-	return h.Items(c.listboxItems()...)
+	return h.Group(c.listboxItems()...)
 }
 
 // optionItems builds the attributes and handlers that Option groups into one
@@ -390,7 +390,7 @@ func (c *Combobox) optionItems(optionIdx int) []h.Item {
 
 // Option returns OptionAttrs(optionIdx) grouped into a single composable h.Item.
 func (c *Combobox) Option(optionIdx int) h.Item {
-	return h.Items(c.optionItems(optionIdx)...)
+	return h.Group(c.optionItems(optionIdx)...)
 }
 
 // Panel renders a conditionally mounted WAI-ARIA listbox popup (<ul>) whenever

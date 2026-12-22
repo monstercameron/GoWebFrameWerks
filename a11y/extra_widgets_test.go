@@ -62,16 +62,16 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 			idx := i
 			menu := m
 			itemNodes := make([]h.Item, 0, 3)
-			itemNodes = append(itemNodes, h.Items(menu.Menu()))
+			itemNodes = append(itemNodes, h.Group(menu.Menu()))
 			for j := 0; j < 2; j++ {
 				itemNodes = append(itemNodes, h.Button(
-					h.Items(menu.Item(j)),
+					h.Group(menu.Item(j)),
 					h.TestID("menu-"+string(rune('0'+idx))+"-item-"+string(rune('0'+j))),
 				))
 			}
 			children = append(children, h.Div(
 				h.Button(
-					h.Items(menu.Trigger()),
+					h.Group(menu.Trigger()),
 					mb.TriggerWrap(idx),
 					h.T(labels[idx]),
 				),

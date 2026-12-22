@@ -375,7 +375,7 @@ func (mb *Menubar) barItems() []h.Item {
 
 // Bar returns a single composable h.Item for the menubar container.
 func (mb *Menubar) Bar() h.Item {
-	return h.Items(mb.barItems()...)
+	return h.Group(mb.barItems()...)
 }
 
 // TriggerWrap returns a composable h.Item to attach to menu idx's trigger
@@ -422,5 +422,5 @@ func (mb *Menubar) TriggerWrap(idx int) h.Item {
 			return boolStr(mb.isDisabled(idx, t))
 		}))
 	}
-	return h.Items(items...)
+	return h.Group(items...)
 }

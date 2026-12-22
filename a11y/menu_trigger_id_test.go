@@ -23,11 +23,11 @@ func TestMenuTriggerIDOption(t *testing.T) {
 			Items:     []a11y.MenuItem{{Label: "One"}},
 		})
 		return h.Div(
-			h.Button(h.Items(m.Trigger()), h.TestID("trigger"), h.T("Menu")),
+			h.Button(h.Group(m.Trigger()), h.TestID("trigger"), h.T("Menu")),
 			h.Div(
-				h.Items(m.Menu()),
+				h.Group(m.Menu()),
 				h.TestID("panel"),
-				h.Button(h.Items(m.Item(0)), h.T("One")),
+				h.Button(h.Group(m.Item(0)), h.T("One")),
 			),
 		)
 	})

@@ -23,13 +23,13 @@ func TestBugfixIssue13ContextMenuOutsideMouseDownKeepsFocus(t *testing.T) {
 			Items: []a11y.MenuItem{{Label: "Copy"}, {Label: "Paste"}},
 		})
 		return h.Div(
-			h.Button(h.Items(cm.Trigger()), h.TestID("bugfix13-trigger"), h.T("Open")),
+			h.Button(h.Group(cm.Trigger()), h.TestID("bugfix13-trigger"), h.T("Open")),
 			h.Button(h.TestID("bugfix13-outside"), h.T("Outside")),
 			h.Div(
-				h.Items(cm.List()),
+				h.Group(cm.List()),
 				h.TestID("bugfix13-menu"),
-				h.Button(h.Items(cm.Item(0)), h.TestID("bugfix13-item-0"), h.T("Copy")),
-				h.Button(h.Items(cm.Item(1)), h.TestID("bugfix13-item-1"), h.T("Paste")),
+				h.Button(h.Group(cm.Item(0)), h.TestID("bugfix13-item-0"), h.T("Copy")),
+				h.Button(h.Group(cm.Item(1)), h.TestID("bugfix13-item-1"), h.T("Paste")),
 			),
 		)
 	})
@@ -66,12 +66,12 @@ func TestBugfixIssue13MenuTabStopWhenActiveDisabled(t *testing.T) {
 			},
 		})
 		return h.Div(
-			h.Button(h.Items(m.Trigger()), h.TestID("bugfix13-menu-trigger"), h.T("Menu")),
+			h.Button(h.Group(m.Trigger()), h.TestID("bugfix13-menu-trigger"), h.T("Menu")),
 			h.Div(
-				h.Items(m.Menu()),
+				h.Group(m.Menu()),
 				h.TestID("bugfix13-panel"),
-				h.Button(h.Items(m.Item(0)), h.TestID("bugfix13-first"), h.T("First")),
-				h.Button(h.Items(m.Item(1)), h.TestID("bugfix13-second"), h.T("Second")),
+				h.Button(h.Group(m.Item(0)), h.TestID("bugfix13-first"), h.T("First")),
+				h.Button(h.Group(m.Item(1)), h.TestID("bugfix13-second"), h.T("Second")),
 			),
 		)
 	})

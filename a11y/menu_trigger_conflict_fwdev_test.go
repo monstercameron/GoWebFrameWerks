@@ -24,7 +24,7 @@ func TestMenuTriggerIDConflictWarns(t *testing.T) {
 	var m *a11y.Menu
 	testkit.Mount(t, func(ctx context.Context) h.Node {
 		m = a11y.NewMenu(ctx, a11y.MenuOptions{Items: []a11y.MenuItem{{Label: "One"}}})
-		return h.Button(h.Items(m.Trigger()), h.ID("actions"), h.T("Menu"))
+		return h.Button(h.Group(m.Trigger()), h.ID("actions"), h.T("Menu"))
 	})
 
 	if len(got) != 1 {

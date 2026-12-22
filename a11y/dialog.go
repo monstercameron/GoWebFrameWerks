@@ -238,7 +238,7 @@ func (d *Dialog) triggerItems() []h.Item {
 
 // Trigger returns TriggerAttrs grouped into a single composable h.Item.
 func (d *Dialog) Trigger() h.Item {
-	return h.Items(d.triggerItems()...)
+	return h.Group(d.triggerItems()...)
 }
 
 // dialogItems builds the attributes and handlers that Dialog groups into one
@@ -299,7 +299,7 @@ func (d *Dialog) dialogItems() []h.Item {
 
 // Dialog returns DialogAttrs grouped into a single composable h.Item.
 func (d *Dialog) Dialog() h.Item {
-	return h.Items(d.dialogItems()...)
+	return h.Group(d.dialogItems()...)
 }
 
 // titleItems builds the attributes and handlers that Title groups into one
@@ -312,7 +312,7 @@ func (d *Dialog) titleItems() []h.Item {
 
 // Title returns TitleAttrs grouped into a single composable h.Item.
 func (d *Dialog) Title() h.Item {
-	return h.Items(d.titleItems()...)
+	return h.Group(d.titleItems()...)
 }
 
 // descItems builds the attributes and handlers that Desc groups into one
@@ -325,7 +325,7 @@ func (d *Dialog) descItems() []h.Item {
 
 // Desc returns DescAttrs grouped into a single composable h.Item.
 func (d *Dialog) Desc() h.Item {
-	return h.Items(d.descItems()...)
+	return h.Group(d.descItems()...)
 }
 
 // backdropItems builds the attributes and handlers that Backdrop groups into one
@@ -343,7 +343,7 @@ func (d *Dialog) backdropItems() []h.Item {
 
 // Backdrop returns BackdropAttrs grouped into a single composable h.Item.
 func (d *Dialog) Backdrop() h.Item {
-	return h.Items(d.backdropItems()...)
+	return h.Group(d.backdropItems()...)
 }
 
 // Panel renders a conditionally mounted WAI-ARIA dialog backdrop and surface

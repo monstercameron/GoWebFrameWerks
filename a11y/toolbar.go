@@ -221,7 +221,7 @@ func (tb *Toolbar) toolbarItems() []h.Item {
 
 // Toolbar returns a single composable h.Item for the toolbar container.
 func (tb *Toolbar) Toolbar() h.Item {
-	return h.Items(tb.toolbarItems()...)
+	return h.Group(tb.toolbarItems()...)
 }
 
 // itemItems builds the attributes and handlers that Item groups into one
@@ -262,5 +262,5 @@ func (tb *Toolbar) itemItems(idx int) []h.Item {
 
 // Item returns a single composable h.Item containing ItemAttrs(idx).
 func (tb *Toolbar) Item(idx int) h.Item {
-	return h.Items(tb.itemItems(idx)...)
+	return h.Group(tb.itemItems(idx)...)
 }

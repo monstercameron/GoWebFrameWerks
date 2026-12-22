@@ -188,7 +188,7 @@ func (s *Slider) Thumb() h.Item {
 	if s.label != "" {
 		items = append(items, h.Aria("label", s.label))
 	}
-	return h.Items(items...)
+	return h.Group(items...)
 }
 
 // ProgressOptions configures a headless WAI-ARIA ProgressBar controller.
@@ -281,7 +281,7 @@ func (p *ProgressBar) Bar() h.Item {
 	if p.label != "" {
 		items = append(items, h.Aria("label", p.label))
 	}
-	return h.Items(items...)
+	return h.Group(items...)
 }
 
 // DrawerSide specifies the viewport edge from which a Drawer slides in.
@@ -560,7 +560,7 @@ func (st *Stepper) Step(i int) h.Item {
 	if i < 0 || i >= len(st.steps) {
 		return nil
 	}
-	return h.Items(
+	return h.Group(
 		h.ID(st.StepID(i)),
 		h.Aria("controls", st.PanelID(i)),
 		h.BindAttr("aria-current", func(t *rx.Track) string {
@@ -759,12 +759,12 @@ func (c *ChipList) Input(draft *rx.Signal[string]) h.Item {
 			}
 		}
 	}))
-	return h.Items(items...)
+	return h.Group(items...)
 }
 
 // Chip returns deterministic identity attributes for chip i.
 func (c *ChipList) Chip(i int) h.Item {
-	return h.Items(
+	return h.Group(
 		h.ID(c.id+"-chip-"+strconv.Itoa(i)),
 		h.Data("fw-chip-index", strconv.Itoa(i)),
 	)
@@ -772,7 +772,7 @@ func (c *ChipList) Chip(i int) h.Item {
 
 // RemoveButton returns button attributes and click handler to remove chip i.
 func (c *ChipList) RemoveButton(i int) h.Item {
-	return h.Items(
+	return h.Group(
 		h.Type("button"),
 		h.BindAttr("aria-label", func(t *rx.Track) string {
 			cur := c.chips.Get(t)
@@ -1084,7 +1084,7 @@ func (tv *TreeView) Tree() h.Item {
 	if tv.multiSelect {
 		items = append(items, h.Aria("multiselectable", "true"))
 	}
-	return h.Items(items...)
+	return h.Group(items...)
 }
 
 // Item returns a single composable h.Item for tree node id with role="treeitem",
@@ -1140,5 +1140,5 @@ func (tv *TreeView) Item(id string) h.Item {
 	if entry.node.Disabled {
 		items = append(items, h.Aria("disabled", "true"))
 	}
-	return h.Items(items...)
+	return h.Group(items...)
 }

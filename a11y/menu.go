@@ -455,7 +455,7 @@ func (m *Menu) triggerItems() []h.Item {
 // pointing at a missing element. Set MenuOptions.TriggerID to the application
 // id instead; development builds (-tags fwdev) report the conflict.
 func (m *Menu) Trigger() h.Item {
-	return h.Items(m.triggerItems()...)
+	return h.Group(m.triggerItems()...)
 }
 
 // menuItems builds the attributes and handlers that Menu groups into one
@@ -534,7 +534,7 @@ func (m *Menu) menuItems() []h.Item {
 
 // Menu returns MenuAttrs grouped into a single composable h.Item.
 func (m *Menu) Menu() h.Item {
-	return h.Items(m.menuItems()...)
+	return h.Group(m.menuItems()...)
 }
 
 // itemItems builds the attributes and handlers that Item groups into one
@@ -595,7 +595,7 @@ func (m *Menu) itemItems(idx int) []h.Item {
 
 // Item returns ItemAttrs(idx) grouped into a single composable h.Item.
 func (m *Menu) Item(idx int) h.Item {
-	return h.Items(m.itemItems(idx)...)
+	return h.Group(m.itemItems(idx)...)
 }
 
 // Panel renders a conditionally mounted WAI-ARIA menu popup (<ul>) whenever

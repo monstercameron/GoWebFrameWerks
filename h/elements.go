@@ -45,15 +45,13 @@ func compactItems(items []Item) []Item {
 // Items groups multiple Items (such as attributes, styles, refs, and event
 // handlers) into a single composable Item that element builders flatten
 // automatically.
+//
+// Deprecated: Items is an alias of Group and behaves identically. Group is the
+// canonical name: the reference docs, llms.txt and the component guides all
+// use it, and the two names had drifted apart in the docs. Call Group in new
+// code. Items stays so existing code keeps compiling.
 func Items(items ...Item) Item {
-	flat := compactItems(items)
-	if len(flat) == 0 {
-		return nil
-	}
-	if len(flat) == 1 {
-		return flat[0]
-	}
-	return view.ItemGroup{Items: flat}
+	return Group(items...)
 }
 
 func elem(tag string, items ...Item) Node {
@@ -123,7 +121,7 @@ func WhenItem(cond bool, items ...Item) Item {
 	if !cond || len(items) == 0 {
 		return nil
 	}
-	return Items(items...)
+	return Group(items...)
 }
 
 // RawHTML renders pre-sanitized HTML produced exclusively by sanitize.HTML or
