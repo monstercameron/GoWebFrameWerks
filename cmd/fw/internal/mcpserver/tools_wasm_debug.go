@@ -6,8 +6,12 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/perf"
 )
 
-// maxWasmDebugWaitMs bounds how long fw_wasm_debug waits for the pause.
-const maxWasmDebugWaitMs = 30_000
+const (
+	// maxWasmDebugWaitMs bounds how long fw_wasm_debug waits for the pause.
+	maxWasmDebugWaitMs = 30_000
+	// maxWasmSteps bounds the Go lines one call steps over.
+	maxWasmSteps = 20
+)
 
 // WasmDebugRequest configures fw_wasm_debug.
 type WasmDebugRequest struct {
@@ -20,6 +24,24 @@ type WasmDebugRequest struct {
 	Actions []DriveAction `json:"actions,omitempty"`
 	// TimeoutMs is how long to wait for the pause (default 5000).
 	TimeoutMs int `json:"timeoutMs,omitempty"`
+	// Step is how many Go lines to step after the pause. StepInto enters the
+	// functions the line calls; without it they run to their return.
+	Step     int  `json:"step,omitempty"`
+	StepInto bool `json:"stepInto,omitempty"`
+}
+
+// WasmStep is where one step stopped.
+type WasmStep struct {
+	Function string `json:"function"`
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	// Exact reports a stop at a call, whose line is certain. Otherwise Lines
+	// lists the lines of the block the page stopped in, and when it has more
+	// than one the page may be on any of them: Line is the last.
+	Exact bool  `json:"exact"`
+	Lines []int `json:"lines,omitempty"`
+	// Instructions is how many Wasm instruction steps reached this stop.
+	Instructions int `json:"instructions"`
 }
 
 // WasmFrame is one frame of the stack at a pause. A Go frame has its
@@ -42,6 +64,10 @@ type WasmDebugReport struct {
 	// the page's stack at the pause, innermost first.
 	Paused bool        `json:"paused"`
 	Stack  []WasmFrame `json:"stack"`
+	// Steps are the stops of Step, in order, and StepStopped says why fewer
+	// than asked were made. Stack is the stack before the first step.
+	Steps       []WasmStep `json:"steps,omitempty"`
+	StepStopped string     `json:"stepStopped,omitempty"`
 	// Resumed reports that the page was resumed after the pause. The page is
 	// always resumed and the breakpoints removed before the tool returns.
 	Resumed  bool         `json:"resumed"`
@@ -61,7 +87,8 @@ func (s *Server) registerWasmDebugTool() {
 		Name: "fw_wasm_debug",
 		Description: "Break at a Go source line in a managed browser's Go WebAssembly code, run optional fw_drive actions, and report the Go stack at the pause. " +
 			"The breakpoints are set at the Wasm positions of the line (from the module that fw dev built), so a pause reports the line's block: the innermost frame's line is exact when the pause is at a call, and otherwise one of the block's lines. " +
-			"The call waits up to timeoutMs for the pause, then removes the breakpoints and resumes the page, so the page is never left paused. It does not step and does not read variables. Tabs a person opened fail with FW-BROWSER-NOT-MANAGED",
+			"step then steps that many Go lines (stepInto enters calls), by stepping Wasm instructions until the position cannot be on the previous line; a stop that is not at a call is block-granular, and a block of several lines cannot be stepped line by line. " +
+			"The call waits up to timeoutMs for the pause, then removes the breakpoints and resumes the page, so the page is never left paused. It does not read variables. Tabs a person opened fail with FW-BROWSER-NOT-MANAGED",
 		InputSchema: objSchema(map[string]any{
 			"leaseId":   strProp("Active write leaseId (needed with actions)"),
 			"sessionId": strProp("Session ID from fw_browser_open (optional if 1 active)"),
@@ -73,6 +100,8 @@ func (s *Server) registerWasmDebugTool() {
 				"items":       map[string]any{"type": "object"},
 			},
 			"timeoutMs": intProp("How long to wait for the pause, at most 30000 (default 5000)"),
+			"step":      intProp("Go lines to step after the pause, at most 20"),
+			"stepInto":  map[string]any{"type": "boolean", "description": "Enter the functions a line calls while stepping (default: step over them)"},
 		}, "file", "line"),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
 			if s.opts.Runtime == nil {
@@ -88,6 +117,11 @@ func (s *Server) registerWasmDebugTool() {
 			}
 			if req.TimeoutMs <= 0 || req.TimeoutMs > maxWasmDebugWaitMs {
 				return browserToolErr("FW-MCP-INVALID-PARAMS", &perf.Error{Code: perf.CodeRecord, Message: "timeoutMs must be between 1 and 30000"}), nil
+			}
+			req.Step = intArg(args, "step", 0)
+			req.StepInto, _ = args["stepInto"].(bool)
+			if req.Step < 0 || req.Step > maxWasmSteps {
+				return browserToolErr("FW-MCP-INVALID-PARAMS", &perf.Error{Code: perf.CodeRecord, Message: "step must be between 0 and 20"}), nil
 			}
 			if raw, has := args["actions"]; has && raw != nil {
 				actions, err := decodeDriveActions(raw)

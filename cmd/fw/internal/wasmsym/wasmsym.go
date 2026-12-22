@@ -71,6 +71,9 @@ type Frame struct {
 	// inexact position, on the innermost frame only. Inlined blocks list their
 	// physical positions, so Lines does not expand inlined frames.
 	Lines []Position
+	// Prologue reports that the position is before the function's dispatch:
+	// the entry of a call, or of a resume, where no block has been chosen yet.
+	Prologue bool
 }
 
 // Position is a Go source file and line.
@@ -413,6 +416,7 @@ func (m *Module) LookupPC(offset uint32) ([]Frame, error) {
 			return nil, err
 		}
 		frames[0].Lines = lines
+		frames[0].Prologue = true
 		return frames, nil
 	}
 	return m.frames(index, fn, cb, i)
@@ -457,6 +461,7 @@ func (m *Module) frames(index uint32, fn goFunc, cb *codeBody, i int) ([]Frame, 
 			return nil, err
 		}
 		frames[0].Lines = lines
+		frames[0].Prologue = true
 		return frames, nil
 	}
 	if isResumedCall(cb.instrs, i) {

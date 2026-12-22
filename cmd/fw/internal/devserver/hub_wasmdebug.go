@@ -98,18 +98,7 @@ func (h *AgentHub) WasmDebug(ctx context.Context, sessionID string, req mcpserve
 	select {
 	case ev := <-paused.C:
 		rep.Paused = true
-		var p struct {
-			CallFrames []struct {
-				FunctionName string `json:"functionName"`
-				URL          string `json:"url"`
-				LineNumber   int    `json:"lineNumber"`
-				Location     struct {
-					ScriptID     string `json:"scriptId"`
-					LineNumber   int    `json:"lineNumber"`
-					ColumnNumber int    `json:"columnNumber"`
-				} `json:"location"`
-			} `json:"callFrames"`
-		}
+		var p pauseEvent
 		if err := json.Unmarshal(ev.Params, &p); err != nil {
 			return rep, perfError("read the pause", err)
 		}
@@ -134,9 +123,16 @@ func (h *AgentHub) WasmDebug(ctx context.Context, sessionID string, req mcpserve
 			}
 			rep.Stack = append(rep.Stack, f)
 		}
-		// The breakpoints go before the resume, so a second hit cannot pause the page again.
+		// The breakpoints go before any step or resume, so a second hit cannot
+		// pause the page again.
 		removeBreakpoints()
-		if err := page.Call(ctx, "Debugger.resume", nil, nil); err != nil {
+		if req.Step > 0 {
+			s := &wasmStepper{page: page, module: m, scriptID: scriptID, paused: paused, into: req.StepInto}
+			rep.Steps, rep.StepStopped = s.run(ctx, p, req.File, req.Line, req.Step)
+		}
+		// A step that gave up may have left the page running; the deferred
+		// disable ends the step and resumes it in every case.
+		if err := page.Call(ctx, "Debugger.resume", nil, nil); err != nil && rep.StepStopped == "" {
 			return rep, perfError("resume the page", err)
 		}
 		rep.Resumed = true

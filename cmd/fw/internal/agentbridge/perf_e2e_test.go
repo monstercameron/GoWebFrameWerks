@@ -183,6 +183,8 @@ func checkWasmDebug(t *testing.T, s *session) {
 		t.Errorf("fw_wasm_debug: got stack %+v, want the click handler below burnCPU", dbg.Stack)
 	}
 
+	checkWasmSteps(t, s)
+
 	// A line with no code is refused.
 	s.fails(t, "fw_wasm_debug", map[string]any{"file": "ui/app.go", "line": 1}, perf.CodeRecord)
 

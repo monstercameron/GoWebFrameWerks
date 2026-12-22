@@ -2843,6 +2843,14 @@
           "description": "Session ID from fw_browser_open (optional if 1 active)",
           "type": "string"
         },
+        "step": {
+          "description": "Go lines to step after the pause, at most 20",
+          "type": "integer"
+        },
+        "stepInto": {
+          "description": "Enter the functions a line calls while stepping (default: step over them)",
+          "type": "boolean"
+        },
         "timeoutMs": {
           "description": "How long to wait for the pause, at most 30000 (default 5000)",
           "type": "integer"

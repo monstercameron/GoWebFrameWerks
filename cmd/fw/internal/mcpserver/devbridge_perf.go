@@ -63,6 +63,9 @@ func (h *RemoteHub) Metrics(ctx context.Context, sessionID string) (perf.Metrics
 func (h *RemoteHub) WasmDebug(ctx context.Context, sessionID string, req WasmDebugRequest) (WasmDebugReport, error) {
 	var rep WasmDebugReport
 	args := sessionArgs(sessionID, map[string]any{"file": req.File, "line": req.Line, "timeoutMs": req.TimeoutMs})
+	if req.Step > 0 {
+		args["step"], args["stepInto"] = req.Step, req.StepInto
+	}
 	call := h.callToolWith
 	if len(req.Actions) > 0 {
 		args["actions"] = req.Actions

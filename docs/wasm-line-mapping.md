@@ -149,7 +149,7 @@ a plain goroutine already prints Go's trace.
 
 ## fw_wasm_debug (part 3)
 
-`fw_wasm_debug {file, line, actions?, timeoutMs?}` sets breakpoints at the
+`fw_wasm_debug {file, line, actions?, timeoutMs?, step?, stepInto?}` sets breakpoints at the
 line, runs the optional actions, waits up to `timeoutMs` (default 5000, at most
 30000) for a pause, reads the stack, removes the breakpoints and resumes the
 page. The page is therefore never left paused, and the call returns whether or
@@ -168,9 +168,37 @@ reload hint when they differ.
 | `continue` | built (the call resumes the page) | the contract test's click finishes after the resume (`drive.passed`) |
 | `stack` as Go frames with `file:line` | built | the paused stack in the contract test: `app/ui.burnCPU` at `ui/app.go:109`, then the click handler `app/ui.HomePage.func8` at line 70, then the framework's handler frames, all with Go file and line |
 | timeout and self-resume | built | the contract test's `timeoutMs: 300` case: no pause, breakpoints removed, `resumed: false` |
-| `step` by Go line | **not built** | The line table is block-granular (see Results), so a step would stop at block boundaries and needs per-instruction stepping in Chrome, which is not tested here |
+| `step` by Go line | built, block-granular | the contract test steps `stepThree` over three lines, steps into `stepOne`, and steps in a one-line loop |
 | `memory {addr, len}` | **not built** | Not attempted. Reading linear memory needs a handle on the instance's memory from the page, which the browser does not expose for a Go module |
 | locals | **not possible from this data** | The Go line table holds code positions only. `funcdata` holds pointer maps, stack objects and the inline tree, with no variable names or locations. This was read from the format; no test shows a variable |
+
+### Stepping
+
+`step: N` (at most 20) steps the page from the pause by Wasm instructions, with
+`Debugger.stepOver`, or `Debugger.stepInto` when `stepInto` is true, and ends a
+step at the first position that **cannot be the line it started on**, or is in
+another function. Calls into the Go runtime (allocation, write barriers, stack
+growth) are stepped out of, not reported. Each stop has `function`, `file`,
+`line`, `exact`, the `lines` of its block when not exact, and the instructions
+it took. `steps` and `stepStopped` are in the result, `stack` is the stack
+before the first step, and the page resumes afterwards.
+
+Where this is imprecise:
+
+- A stop that is not at a call is block-granular. A one-line block is certain.
+  With several lines, `line` is the block's last line and `lines` lists them all:
+  the page may be on any.
+- Lines that share a block and have no call between them cannot be told apart, so
+  a step passes over them together. A line with a call is told apart, because a
+  call resumes from its own position.
+- Entering a function, the first stop is its first block, which can also hold
+  the `func` line.
+- A loop on one line has no other line to reach. Stepping costs one browser round
+  trip for each instruction (about 600 a second in the run that recorded this
+  page), so the steps give up after 10 s, or 20000 instructions, and say so in
+  `stepStopped`.
+- If the goroutine switches during a step, Go unwinds the Wasm stack and the next
+  stop can be in a caller. This was not tested.
 
 A line with no code is refused, not silently skipped. For example line 110
 of the fixture's `burnCPU`, the statement inside the loop, has no entry in the
