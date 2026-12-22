@@ -1,9 +1,18 @@
 // Command browser drives an installed Chromium through the DevTools protocol
 // over --remote-debugging-pipe, using only the standard library. The downstream
-// compatibility workflow uses it on a generated feed app. It signs in with a
-// session cookie, waits for the server-rendered feed to hydrate, types into the
-// Widgets form with real key input, submits it, and waits until the new post is
-// listed. It reports every page exception and console error, which must be none.
+// compatibility workflow uses it in two scenarios.
+//
+//   - feed (default): signs in with a session cookie to a generated feed app,
+//     records the server-rendered list nodes before hydration, waits for
+//     window.__FW_WASM_READY__, checks that those same nodes are still in the
+//     document, types into the Widgets form with real key input, submits it, and
+//     waits until the new post is listed.
+//   - cancel: loads the cancelled-stream consumer, which opens a server stream
+//     from the browser and resets it after the first message, then asks the
+//     server whether its backend stream context ended.
+//
+// Both scenarios report every page exception, console warning or error, and
+// Log entry at warning or error level. A passing run has none.
 package main
 
 import (
@@ -168,27 +177,60 @@ func waitScript(condition, value string, timeoutMs int) string {
 })`, condition, value, strings.ReplaceAll(condition, `"`, `'`), timeoutMs)
 }
 
+// ssrMarkScript runs before any page script. At DOMContentLoaded it records the
+// server-rendered list items and whether the framework was already ready. The
+// marks are JavaScript references only, so they add nothing to the DOM.
+const ssrMarkScript = `document.addEventListener("DOMContentLoaded", () => {
+  window.__ssrReadyAtMark = window.__FW_WASM_READY__ === true;
+  window.__ssrNodes = Array.from(document.querySelectorAll("ul li"));
+});`
+
+type ssrCheck struct {
+	Count       int  `json:"count"`
+	Connected   int  `json:"connected"`
+	ReadyAtMark bool `json:"readyAtMark"`
+}
+
+type streamResult struct {
+	Subprotocol   string `json:"subprotocol"`
+	ReceivedReady bool   `json:"receivedReady"`
+	ResetSent     bool   `json:"resetSent"`
+	Error         string `json:"error"`
+}
+
 type report struct {
-	Chrome      string   `json:"chrome"`
-	BaseURL     string   `json:"baseURL"`
-	Hydrated    string   `json:"hydratedStatus"`
-	PostBody    string   `json:"postBody"`
-	PostListed  bool     `json:"postListed"`
-	StatusAfter string   `json:"statusAfterPublish"`
-	Items       []string `json:"listItems"`
-	Problems    []string `json:"pageProblems"`
-	Passed      bool     `json:"passed"`
+	Scenario        string        `json:"scenario"`
+	Chrome          string        `json:"chrome"`
+	BaseURL         string        `json:"baseURL"`
+	Hydrated        string        `json:"hydratedStatus,omitempty"`
+	SSRNodes        *ssrCheck     `json:"ssrNodes,omitempty"`
+	PostBody        string        `json:"postBody,omitempty"`
+	PostListed      bool          `json:"postListed,omitempty"`
+	StatusAfter     string        `json:"statusAfterPublish,omitempty"`
+	Items           []string      `json:"listItems,omitempty"`
+	Stream          *streamResult `json:"streamResult,omitempty"`
+	ServerSawCancel bool          `json:"serverSawCancel,omitempty"`
+	Problems        []string      `json:"pageProblems"`
+	Ignored         []string      `json:"ignoredProblems,omitempty"`
+	Passed          bool          `json:"passed"`
 }
 
 func main() {
 	chromePath := flag.String("chrome", os.Getenv("FW_CHROME"), "Chromium binary (default $FW_CHROME)")
 	base := flag.String("base", "", "app base URL, e.g. http://127.0.0.1:8080")
-	token := flag.String("token", "", "FEED_TOKEN used to create the session cookie")
-	body := flag.String("post", "downstream browser post", "text typed into the form")
+	token := flag.String("token", "", "FEED_TOKEN used to create the session cookie (feed scenario)")
+	body := flag.String("post", "downstream browser post", "text typed into the form (feed scenario)")
+	scenario := flag.String("scenario", "feed", "feed or cancel")
 	timeout := flag.Duration("timeout", 60*time.Second, "overall deadline")
 	flag.Parse()
-	if *chromePath == "" || *base == "" || *token == "" {
-		log.Fatal("usage: browser -chrome PATH -base URL -token TOKEN [-post TEXT]")
+	if *chromePath == "" || *base == "" {
+		log.Fatal("usage: browser -chrome PATH -base URL [-scenario feed -token TOKEN | -scenario cancel]")
+	}
+	if *scenario == "feed" && *token == "" {
+		log.Fatal("the feed scenario needs -token")
+	}
+	if *scenario != "feed" && *scenario != "cancel" {
+		log.Fatalf("unknown -scenario %q", *scenario)
 	}
 	u, err := url.Parse(*base)
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
@@ -196,19 +238,19 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	rep, err := run(ctx, *chromePath, *base, *token, *body)
+	rep, err := run(ctx, *chromePath, *base, *scenario, *token, *body)
+	out, _ := json.MarshalIndent(rep, "", "  ")
+	fmt.Println(string(out))
 	if err != nil {
 		log.Fatal(err)
 	}
-	out, _ := json.MarshalIndent(rep, "", "  ")
-	fmt.Println(string(out))
 	if !rep.Passed {
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, chromePath, base, token, body string) (report, error) {
-	rep := report{BaseURL: base, PostBody: body}
+func run(ctx context.Context, chromePath, base, scenario, token, body string) (report, error) {
+	rep := report{Scenario: scenario, BaseURL: base, PostBody: body}
 	tmp, err := os.MkdirTemp("", "downstream-browser-")
 	if err != nil {
 		return rep, err
@@ -273,39 +315,79 @@ func run(ctx context.Context, chromePath, base, token, body string) (report, err
 		return rep, err
 	}
 	s := sess.SessionID
-	for _, m := range []string{"Page.enable", "Runtime.enable", "Network.enable"} {
+	for _, m := range []string{"Page.enable", "Runtime.enable", "Network.enable", "Log.enable"} {
 		if _, err := c.call(ctx, s, m, map[string]any{}); err != nil {
 			return rep, err
 		}
 	}
-	// Problems are page exceptions and console errors. A passing run has none.
-	var problems []string
+	if scenario == "feed" {
+		if _, err := c.call(ctx, s, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": ssrMarkScript}); err != nil {
+			return rep, err
+		}
+	}
+
+	// Problems are page exceptions, console warnings and errors, and Log entries
+	// at warning or error level. A passing run has none.
+	var problems, ignored []string
 	var pmu sync.Mutex
-	collected := make(chan struct{})
+	addProblem := func(p string) {
+		pmu.Lock()
+		problems = append(problems, p)
+		pmu.Unlock()
+	}
 	go func() {
-		defer close(collected)
 		for m := range c.events {
 			if m.SessionID != s {
 				continue
 			}
-			pmu.Lock()
 			switch m.Method {
 			case "Runtime.exceptionThrown":
-				problems = append(problems, "exception: "+string(m.Params))
+				addProblem("exception: " + string(m.Params))
 			case "Runtime.consoleAPICalled":
 				var p struct {
 					Type string `json:"type"`
-					Args []struct {
-						Value json.RawMessage `json:"value"`
-					} `json:"args"`
 				}
-				if json.Unmarshal(m.Params, &p) == nil && p.Type == "error" {
-					problems = append(problems, "console.error: "+string(m.Params))
+				if json.Unmarshal(m.Params, &p) == nil && (p.Type == "error" || p.Type == "warning") {
+					addProblem("console." + p.Type + ": " + string(m.Params))
 				}
+			case "Log.entryAdded":
+				var p struct {
+					Entry struct {
+						Level  string `json:"level"`
+						Source string `json:"source"`
+						URL    string `json:"url"`
+					} `json:"entry"`
+				}
+				if json.Unmarshal(m.Params, &p) != nil || (p.Entry.Level != "error" && p.Entry.Level != "warning") {
+					break
+				}
+				// Browsers request /favicon.ico on their own. An app without an
+				// icon answers 404, which is not a page fault, so that one request
+				// is recorded in ignoredProblems instead of pageProblems.
+				if p.Entry.Source == "network" && strings.HasSuffix(p.Entry.URL, "/favicon.ico") {
+					pmu.Lock()
+					ignored = append(ignored, string(m.Params))
+					pmu.Unlock()
+					break
+				}
+				addProblem("log." + p.Entry.Level + ": " + string(m.Params))
 			}
-			pmu.Unlock()
 		}
 	}()
+	snapshotIgnored := func() []string {
+		pmu.Lock()
+		defer pmu.Unlock()
+		return append([]string(nil), ignored...)
+	}
+	snapshotProblems := func() []string {
+		pmu.Lock()
+		defer pmu.Unlock()
+		return append([]string(nil), problems...)
+	}
+
+	if scenario == "cancel" {
+		return runCancel(ctx, c, s, base, rep, snapshotProblems, snapshotIgnored)
+	}
 
 	cookieURL := base + "/"
 	if _, err := c.call(ctx, s, "Network.setCookie", map[string]any{
@@ -320,9 +402,7 @@ func run(ctx context.Context, chromePath, base, token, body string) (report, err
 	// framework sets window.__FW_WASM_READY__ only after hydration, event
 	// handler attachment and the first effect flush, so wait for that flag.
 	hydrateErr := func(err error) error {
-		pmu.Lock()
-		defer pmu.Unlock()
-		return fmt.Errorf("%w; page problems: %v", err, problems)
+		return fmt.Errorf("%w; page problems: %v", err, snapshotProblems())
 	}
 	hydrated, err := c.evaluate(ctx, s, waitScript(
 		`window.__FW_WASM_READY__ === true && document.querySelector("ul li") !== null`,
@@ -331,6 +411,25 @@ func run(ctx context.Context, chromePath, base, token, body string) (report, err
 		return rep, hydrateErr(err)
 	}
 	_ = json.Unmarshal(hydrated, &rep.Hydrated)
+
+	// The server-rendered nodes must be the nodes that are in the document once
+	// the page is ready. Replacing them would re-create the list after hydration.
+	ssr, err := c.evaluate(ctx, s, `(() => {
+		const nodes = window.__ssrNodes || [];
+		return {
+			count: nodes.length,
+			connected: nodes.filter(n => n.isConnected).length,
+			readyAtMark: window.__ssrReadyAtMark === true,
+		};
+	})()`)
+	if err != nil {
+		return rep, err
+	}
+	var check ssrCheck
+	if err := json.Unmarshal(ssr, &check); err != nil {
+		return rep, err
+	}
+	rep.SSRNodes = &check
 
 	// Type with real key events, then submit through the form's button.
 	focus, err := c.evaluate(ctx, s, `(() => { const t = document.getElementById("feed-body"); if (!t) return false; t.focus(); return true; })()`)
@@ -358,7 +457,10 @@ func run(ctx context.Context, chromePath, base, token, body string) (report, err
 		return rep, err
 	}
 	rep.PostListed = string(listed) == "true"
-	status, err := c.evaluate(ctx, s, `(document.querySelector('[role="status"]') || {}).textContent || ""`)
+	// The status line updates after the list does, so wait for the published text.
+	status, err := c.evaluate(ctx, s, waitScript(
+		`((document.querySelector('[role="status"]') || {}).textContent || "").includes("Published")`,
+		`(document.querySelector('[role="status"]') || {}).textContent || ""`, 30000))
 	if err != nil {
 		return rep, err
 	}
@@ -369,12 +471,45 @@ func run(ctx context.Context, chromePath, base, token, body string) (report, err
 	}
 	_ = json.Unmarshal(items, &rep.Items)
 
-	// Give queued events a moment to reach the collector. This is a bounded
-	// barrier on the collector goroutine, not a fixed sleep.
+	// A round trip through the page's event loop lets queued console and Log
+	// events reach the collector before the problem list is read.
 	_, _ = c.evaluate(ctx, s, `new Promise(r => setTimeout(r, 0))`)
-	pmu.Lock()
-	rep.Problems = append([]string(nil), problems...)
-	pmu.Unlock()
-	rep.Passed = rep.PostListed && len(rep.Problems) == 0 && strings.Contains(rep.StatusAfter, "Published") && rep.Hydrated != ""
+	rep.Problems = snapshotProblems()
+	rep.Ignored = snapshotIgnored()
+	rep.Passed = rep.PostListed && len(rep.Problems) == 0 && strings.Contains(rep.StatusAfter, "Published") &&
+		rep.Hydrated != "" && check.Count > 0 && check.Connected == check.Count && !check.ReadyAtMark
+	if !rep.Passed && check.Count > 0 && check.Connected != check.Count {
+		return rep, fmt.Errorf("server-rendered nodes were replaced: %d of %d still in the document", check.Connected, check.Count)
+	}
+	return rep, nil
+}
+
+// runCancel loads the cancelled-stream consumer, waits for its result, and asks
+// the server whether the backend stream context ended.
+func runCancel(ctx context.Context, c *cdp, s, base string, rep report, snapshotProblems func() []string, snapshotIgnored func() []string) (report, error) {
+	if _, err := c.call(ctx, s, "Page.navigate", map[string]any{"url": base + "/"}); err != nil {
+		return rep, err
+	}
+	result, err := c.evaluate(ctx, s, waitScript(`window.__streamCancelDone === true`, `window.__streamCancelResult`, 30000))
+	if err != nil {
+		return rep, err
+	}
+	var sr streamResult
+	if err := json.Unmarshal(result, &sr); err != nil {
+		return rep, err
+	}
+	rep.Stream = &sr
+	// The server records the cancel when its backend context ends. The endpoint
+	// waits for that, so this read does not race the reset.
+	seen, err := c.evaluate(ctx, s, `fetch("/ctl/canceled").then(r => r.json()).then(j => j.canceled === true)`)
+	if err != nil {
+		return rep, err
+	}
+	rep.ServerSawCancel = string(seen) == "true"
+	_, _ = c.evaluate(ctx, s, `new Promise(r => setTimeout(r, 0))`)
+	rep.Problems = snapshotProblems()
+	rep.Ignored = snapshotIgnored()
+	rep.Passed = sr.Error == "" && sr.Subprotocol == "grpc-ws.v1" && sr.ReceivedReady && sr.ResetSent &&
+		rep.ServerSawCancel && len(rep.Problems) == 0
 	return rep, nil
 }

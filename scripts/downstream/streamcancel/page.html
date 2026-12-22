@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>grpc-ws stream cancel consumer</title>
+<link rel="icon" href="data:,">
+<script>
+"use strict";
+// A browser consumer for the downstream lane. It opens a server stream over
+// grpc-ws.v1, waits for the first message, resets the stream, and publishes the
+// result on window. The driver then asks the server whether it saw the cancel.
+const wsURL = "ws://" + location.host + "/_fw/grpc-ws";
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function frame(type, payload) {
+  const body = payload || new Uint8Array(0);
+  const out = new Uint8Array(10 + body.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 1);
+  out[4] = type;
+  view.setUint32(6, body.length);
+  out.set(body, 10);
+  return out;
+}
+
+function openPayload(method) {
+  const m = enc.encode(method);
+  const out = new Uint8Array(2 + m.length + 8 + 2);
+  new DataView(out.buffer).setUint16(0, m.length);
+  out.set(m, 2);
+  return out;
+}
+
+function lpm(text) {
+  const data = enc.encode(text);
+  const out = new Uint8Array(5 + data.length);
+  new DataView(out.buffer).setUint32(1, data.length);
+  out.set(data, 5);
+  return out;
+}
+
+function open() {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsURL, "grpc-ws.v1");
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => resolve(ws);
+    ws.onerror = () => reject(new Error("handshake failed"));
+  });
+}
+
+async function run() {
+  const result = { subprotocol: "", receivedReady: false, resetSent: false, error: "" };
+  try {
+    const ws = await open();
+    result.subprotocol = ws.protocol;
+    const ready = new Promise((resolve, reject) => {
+      ws.onmessage = (event) => {
+        const f = new Uint8Array(event.data);
+        if (f[4] !== 2) return;
+        const length = new DataView(f.buffer, f.byteOffset).getUint32(6);
+        const message = dec.decode(f.subarray(15, 10 + length));
+        resolve(message);
+      };
+      ws.onclose = () => reject(new Error("closed before the first message"));
+    });
+    ws.send(frame(1, openPayload("/downstream.Stream/Ticks")));
+    ws.send(frame(2, lpm("start")));
+    ws.send(frame(3));
+    const first = await ready;
+    result.receivedReady = first === "ready";
+    ws.send(frame(5, new Uint8Array([0, 0, 0, 1])));
+    result.resetSent = true;
+    ws.close();
+  } catch (error) {
+    result.error = String(error);
+  }
+  window.__streamCancelResult = result;
+  window.__streamCancelDone = true;
+}
+
+run();
+</script>

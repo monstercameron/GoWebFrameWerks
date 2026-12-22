@@ -1,5 +1,16 @@
 name: Downstream Compatibility
 
+# Claims withheld until this workflow has run on GitHub:
+# - Any downstream compatibility claim for a Werks commit, Widgets ref or Wire ref
+#   is made only from a run of this workflow that records a passing job summary.
+#   Local dry runs (scripts/downstream lanes run by hand) are evidence for the
+#   developer, not for a release note.
+# - The released lane is the default Widgets ref (latest release). The
+#   development lane is a workflow_dispatch run with widgets_ref set to the
+#   development branch. Until both have run here, neither tuple is claimed.
+# - The cancelled-stream and SSR node checks are claimed only from the feed job's
+#   published results on GitHub.
+
 on:
   push:
     tags:
@@ -166,6 +177,23 @@ jobs:
           go -C site build -tags production ./...
           go -C site test -tags production -count=1 ./...
 
+      - name: Publish the tested tuple and result
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          WIDGETS_REF: ${{ needs.refs.outputs.widgets_ref }}
+          WIRE_REF: ${{ needs.refs.outputs.wire_ref }}
+          WERKS_SHA: ${{ needs.refs.outputs.werks_sha }}
+        run: |
+          {
+            echo "## Wire site lane"
+            echo "- Result: $JOB_STATUS (a failed step fails the job; see the step log for the first error)"
+            echo "- Werks: \`$WERKS_SHA\`, Widgets ref \`$WIDGETS_REF\`, Wire ref \`$WIRE_REF\`"
+            echo "- Widgets commit: \`$(git -C "$GITHUB_WORKSPACE/workspace/widgets" rev-parse HEAD 2>/dev/null || echo unknown)\`"
+            echo "- Wire commit: \`$(git -C "$GITHUB_WORKSPACE/workspace/wire" rev-parse HEAD 2>/dev/null || echo unknown)\`"
+            echo "- Go: \`$(go version)\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   feed:
     name: Generated feed against exact Werks, Widgets and Wire refs
     needs: refs
@@ -259,29 +287,69 @@ jobs:
           curl -s -o /dev/null -f "http://$ADDR/healthz" || { echo "feed server never became healthy" >&2; exit 1; }
           bash "$GITHUB_WORKSPACE/workspace/werks/scripts/downstream/feed-smoke.sh" "http://$ADDR" "$FEED_TOKEN"
 
-      - name: Browser form and hydration test
+      - name: Browser form, hydration and SSR node test
         env:
           FEED_TOKEN: downstream-ci-token
           ADDR: 127.0.0.1:18080
         working-directory: workspace/werks
         run: |
-          go run ./scripts/downstream/browser -chrome google-chrome -base "http://$ADDR" -token "$FEED_TOKEN"
+          # Redirect instead of piping so a failing driver fails this step.
+          go run ./scripts/downstream/browser -scenario feed -chrome google-chrome -base "http://$ADDR" -token "$FEED_TOKEN" > "$RUNNER_TEMP/feed/browser.json"
+          cat "$RUNNER_TEMP/feed/browser.json"
 
-      - name: Stop the feed server this job started
+      - name: Build the cancelled-stream consumer
+        working-directory: workspace/werks
+        run: go build -o "$RUNNER_TEMP/feed/streamcancel" ./scripts/downstream/streamcancel
+
+      - name: Cancelled stream test
+        working-directory: workspace/werks
+        run: |
+          "$RUNNER_TEMP/feed/streamcancel" -addr 127.0.0.1:18090 > "$RUNNER_TEMP/feed/streamcancel.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/feed/streamcancel.pid"
+          for _ in $(seq 1 60); do
+            if ! kill -0 "$(cat "$RUNNER_TEMP/feed/streamcancel.pid")" 2>/dev/null; then
+              cat "$RUNNER_TEMP/feed/streamcancel.log" >&2
+              echo "stream consumer exited before it became healthy" >&2
+              exit 1
+            fi
+            curl -s -o /dev/null -f "http://127.0.0.1:18090/" && break
+            sleep 1
+          done
+          go run ./scripts/downstream/browser -scenario cancel -chrome google-chrome -base "http://127.0.0.1:18090" > "$RUNNER_TEMP/feed/cancel.json"
+          cat "$RUNNER_TEMP/feed/cancel.json"
+
+      - name: Stop the feed server and stream consumer this job started
         if: always()
         run: |
-          if [ -f "$RUNNER_TEMP/feed/server.pid" ]; then
-            kill "$(cat "$RUNNER_TEMP/feed/server.pid")" || true
-          fi
+          for pidfile in "$RUNNER_TEMP/feed/server.pid" "$RUNNER_TEMP/feed/streamcancel.pid"; do
+            if [ -f "$pidfile" ]; then
+              kill "$(cat "$pidfile")" || true
+            fi
+          done
 
-      - name: Record unavailable checks
+      - name: Publish the tested tuple and results
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          WERKS_SHA: ${{ needs.refs.outputs.werks_sha }}
+          WIDGETS_REF: ${{ needs.refs.outputs.widgets_ref }}
+          WIRE_REF: ${{ needs.refs.outputs.wire_ref }}
         run: |
-          cat <<'EOF' | tee "$GITHUB_STEP_SUMMARY"
-          ## Feed lane
-          - Native smoke (health, session gate, SSR, typed read and write) and browser form interaction (real key input, submit, hydrated DOM, no page exceptions or console errors): run against the exact tuple below.
-          - Cancelled stream: NOT_AVAILABLE. The feed template has no streaming procedure, so no cancellation fixture exists here. The grpc-ws cancellation fixtures run in `rpc/grpcws` and the browser probe, not in this lane.
-          - SSR-to-hydration: partly covered. The server-rendered post is checked in HTML, and the form submit that needs the Wasm handler succeeds. No separate hydration marker is asserted.
-          EOF
+          {
+            echo "## Feed lane"
+            echo "- Result: $JOB_STATUS. A failed step fails the job; the steps above show the first error."
+            echo "- Werks: \`$WERKS_SHA\`, Widgets ref \`$WIDGETS_REF\`, Wire ref \`$WIRE_REF\`"
+            echo "- Widgets commit: \`$(git -C "$GITHUB_WORKSPACE/workspace/widgets" rev-parse HEAD 2>/dev/null || echo unknown)\`"
+            echo "- Wire commit: \`$(git -C "$GITHUB_WORKSPACE/workspace/wire" rev-parse HEAD 2>/dev/null || echo unknown)\`"
+            echo "- fw: \`$("$RUNNER_TEMP/bin/fw" version 2>/dev/null || echo unknown)\`, Go: \`$(go version)\`"
+            echo "- Checks covered: native smoke (health, session gate, SSR, typed read and write), browser form with real key input and submit, hydration via \`__FW_WASM_READY__\`, SSR list nodes still in the document after readiness, no console warnings or errors, and cancelled server stream observed by the server."
+            echo "- Withheld until this workflow has run on GitHub: every result above is a local dry run until a run of this workflow records them. The released lane is the default Widgets ref (latest release). The development lane is a workflow_dispatch run with widgets_ref set to the development branch."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          for f in browser.json cancel.json; do
+            if [ -f "$RUNNER_TEMP/feed/$f" ]; then
+              { echo "### $f"; echo '```json'; cat "$RUNNER_TEMP/feed/$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
 
   widgets:
     name: Widgets against exact Werks commit
