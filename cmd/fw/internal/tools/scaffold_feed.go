@@ -312,7 +312,9 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -349,12 +351,18 @@ func (a operatorAuth) Authenticate(_ context.Context, credential identity.Creden
 func requireFeedSession(next http.Handler, token string) http.Handler {
 	return wire.Chain(next, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+			if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/favicon.ico" {
 				next.ServeHTTP(w, r)
 				return
 			}
 			cookie, err := r.Cookie("feed_session")
 			if err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(token)) != 1 {
+				// A browser that opens the feed without a session gets the sign-in
+				// page, so it sees what is missing. Other clients get a plain 401.
+				if r.Method == http.MethodGet && wantsHTML(r) {
+					writeSignIn(w, http.StatusOK)
+					return
+				}
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
@@ -363,13 +371,67 @@ func requireFeedSession(next http.Handler, token string) http.Handler {
 	})
 }
 
+func wantsHTML(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// signInPage is shown to a browser that has no session. It explains what is
+// missing and posts the token to POST /_feed/session. It has no script and no
+// style, so it needs nothing the strict Content-Security-Policy would refuse.
+var signInPage = strings.Join([]string{
+	"<!doctype html>",
+	"<html lang='en'>",
+	"<head>",
+	"  <meta charset='utf-8'>",
+	"  <meta name='viewport' content='width=device-width, initial-scale=1'>",
+	"  <title>Sign in to the feed</title>",
+	"</head>",
+	"<body>",
+	"  <main>",
+	"    <h1>Sign in to the feed</h1>",
+	"    <p>The feed is locked until this browser has a session. Enter the token from FEED_TOKEN. When FEED_TOKEN is not set, the server uses the development token <code>development-only-change-me</code>.</p>",
+	"    <form method='post' action='/_feed/session'>",
+	"      <label for='token'>Token</label>",
+	"      <input id='token' name='token' type='password' autocomplete='current-password' required>",
+	"      <button type='submit'>Sign in</button>",
+	"    </form>",
+	"  </main>",
+	"</body>",
+	"</html>",
+	"",
+}, "\n")
+
+// writeSignIn writes the sign-in page. Under fw dev it also loads the dev client,
+// which is how the browser connects to fw dev; the app's own pages get it from
+// the wasm loader, and this page has no loader.
+func writeSignIn(w http.ResponseWriter, status int) {
+	page := signInPage
+	if os.Getenv("FW_DEV_ASSETS_DIR") != "" {
+		page = strings.Replace(page, "</body>", "<script src='/_fw/dev/client.js' defer></script>\n</body>", 1)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, page)
+}
+
+// createFeedSession sets the session cookie for a token. A browser form post
+// (Accept: text/html) is sent back to the feed; API clients get 204.
 func createFeedSession(w http.ResponseWriter, r *http.Request, token string) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 	if err := r.ParseForm(); err != nil || subtle.ConstantTimeCompare([]byte(r.FormValue("token")), []byte(token)) != 1 {
+		if wantsHTML(r) {
+			writeSignIn(w, http.StatusUnauthorized)
+			return
+		}
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: "feed_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	if wantsHTML(r) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -469,6 +531,80 @@ func TestStatusNeedsTheOperatorToken(t *testing.T) {
 
 // TestFeedPagesAndRPCNeedTheSession checks that the page and both procedures
 // refuse a caller without the feed session, before any procedure runs.
+func TestFeedSignInPageAndFormSignIn(t *testing.T) {
+	a := ui.NewApp()
+	registerFeed(a, nil)
+	server, handler, err := newHandler(a, "session-secret", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Shutdown(context.Background())
+
+	page := httptest.NewRequest(http.MethodGet, "/", nil)
+	page.Header.Set("Accept", "text/html,application/xhtml+xml")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, page)
+	if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("browser without a session got %%d (%%s), want the 200 sign-in page", response.Code, response.Header().Get("Content-Type"))
+	}
+	if body := response.Body.String(); !strings.Contains(body, "action='/_feed/session'") || !strings.Contains(body, "name='token'") || strings.Contains(body, "<script") {
+		t.Errorf("sign-in page does not offer the token form without script:\n%%s", body)
+	}
+
+	t.Setenv("FW_DEV_ASSETS_DIR", "/tmp/dev")
+	devPage := httptest.NewRecorder()
+	handler.ServeHTTP(devPage, page)
+	if !strings.Contains(devPage.Body.String(), "src='/_fw/dev/client.js'") {
+		t.Errorf("under fw dev the sign-in page does not load the dev client, so fw dev cannot connect to it")
+	}
+	t.Setenv("FW_DEV_ASSETS_DIR", "")
+	if prod := httptest.NewRecorder(); true {
+		handler.ServeHTTP(prod, page)
+		if strings.Contains(prod.Body.String(), "/_fw/dev/client.js") {
+			t.Errorf("outside fw dev the sign-in page loads the dev client")
+		}
+	}
+
+	form := func(token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/_feed/session", strings.NewReader("token="+token))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "text/html")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	favicon := httptest.NewRecorder()
+	handler.ServeHTTP(favicon, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if favicon.Code != http.StatusNoContent {
+		t.Errorf("favicon without a session got %%d, want 204", favicon.Code)
+	}
+	if bad := form("guess"); bad.Code != http.StatusUnauthorized || !strings.Contains(bad.Body.String(), "name='token'") {
+		t.Errorf("wrong token from a form got %%d, want the sign-in page again", bad.Code)
+	}
+	good := form("session-secret")
+	if good.Code != http.StatusSeeOther || good.Header().Get("Location") != "/" {
+		t.Fatalf("correct token from a form got %%d to %%q, want 303 to /", good.Code, good.Header().Get("Location"))
+	}
+	var session string
+	for _, c := range good.Result().Cookies() {
+		if c.Name == "feed_session" {
+			session = c.Value
+		}
+	}
+	if session != "session-secret" {
+		t.Fatalf("form sign-in set no session cookie")
+	}
+	signedIn := httptest.NewRequest(http.MethodGet, "/", nil)
+	signedIn.Header.Set("Accept", "text/html")
+	signedIn.AddCookie(&http.Cookie{Name: "feed_session", Value: session})
+	if rec := httptest.NewRecorder(); true {
+		handler.ServeHTTP(rec, signedIn)
+		if rec.Code == http.StatusUnauthorized {
+			t.Errorf("the session cookie from the form did not admit the page")
+		}
+	}
+}
+
 func TestFeedPagesAndRPCNeedTheSession(t *testing.T) {
 	a := ui.NewApp()
 	registerFeed(a, nil)
@@ -637,9 +773,14 @@ go test ./...
 fw build
 FEED_TOKEN=change-me go run ./cmd/server
 
-Exchange FEED_TOKEN for a HttpOnly session with POST /_feed/session using a
-token form field, then open http://localhost:8080. Without DATABASE_URL the
+Open http://localhost:8080 and sign in with the FEED_TOKEN value. The sign-in
+page posts the token form field to POST /_feed/session, which sets a HttpOnly
+session cookie; scripts can do the same. When FEED_TOKEN is not set, the
+development token is development-only-change-me. Without DATABASE_URL the
 starter stores posts in process memory.
+
+With fw dev, the app runs on the address in fw.json (dev.addr). Until you sign
+in, the page shows the sign-in form instead of the feed.
 
 ## Generate from the contract
 
