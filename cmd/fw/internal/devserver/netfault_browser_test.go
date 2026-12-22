@@ -20,15 +20,14 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
-	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
 
-// textCodec is the binary codec of the fixture's packed procedure. A fault
-// body must be encoded with the app's own codec to decode in the page.
-var textCodec = rpc.NewRecordWireCodec(
-	func(w *rpc.WireWriter, s string) { w.WriteString(s) },
-	func(r *rpc.WireReader) (string, error) { return r.ReadString() },
-)
+// recordString encodes v as the fixture's packed procedure does on the wire
+// (rpc.WireWriter.WriteString: an unsigned varint length, then the bytes). It is
+// written out here because the fw module does not depend on the framework module.
+func recordString(v string) []byte {
+	return append(binary.AppendUvarint(nil, uint64(len(v))), v...)
+}
 
 const netFaultHTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>net fault fixture</title></head>
@@ -566,10 +565,7 @@ func TestNetFaultManagedBrowser(t *testing.T) {
 
 	t.Run("typed codec body", func(t *testing.T) {
 		f.mark(t)
-		body, err := textCodec.Marshal("from the codec")
-		if err != nil {
-			t.Fatal(err)
-		}
+		body := recordString("from the codec")
 		f.tool(t, "fw_net_fault", map[string]any{"rules": []map[string]any{{"rpc": "packed", "status": 200, "bodyBase64": base64.StdEncoding.EncodeToString(body)}}})
 		f.click(t, "packed")
 		f.wait(t, "packed ok from the codec")
