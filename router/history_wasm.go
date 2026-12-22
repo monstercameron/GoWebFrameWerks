@@ -41,6 +41,9 @@ type historyController struct {
 	hasPopFn   bool
 	hashFn     js.Func
 	hasHashFn  bool
+	openFn     js.Func
+	hasOpenFn  bool
+	workers    js.Value // navigator.serviceWorker, or undefined
 	window     js.Value
 	historyObj js.Value
 }
@@ -101,6 +104,7 @@ func newHistoryController(mux *Mux, rc *Context, ctx context.Context, onCommit f
 			hc.hasHashFn = true
 			win.Call("addEventListener", "hashchange", hc.hashFn)
 		}
+		hc.listenOpenRequests()
 	}
 
 	return hc
@@ -121,6 +125,10 @@ func (hc *historyController) dispose() {
 	hasHash := hc.hasHashFn
 	hashFn := hc.hashFn
 	hc.hasHashFn = false
+	hasOpen := hc.hasOpenFn
+	openFn := hc.openFn
+	hc.hasOpenFn = false
+	workers := hc.workers
 	hc.mu.Unlock()
 
 	if !win.IsUndefined() && !win.IsNull() {
@@ -131,6 +139,13 @@ func (hc *historyController) dispose() {
 		if hasHash {
 			win.Call("removeEventListener", "hashchange", hashFn)
 			hashFn.Release()
+		}
+		if hasOpen {
+			win.Call("removeEventListener", openRequestType, openFn)
+			if workers.Type() == js.TypeObject {
+				workers.Call("removeEventListener", "message", openFn)
+			}
+			openFn.Release()
 		}
 	}
 }

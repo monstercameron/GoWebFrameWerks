@@ -5,9 +5,7 @@ package device
 import (
 	"context"
 	"errors"
-
 	"sync"
-
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
@@ -48,6 +46,8 @@ func RequestNotificationPermission(ctx context.Context) (NotificationPermission,
 type NotificationHandle struct {
 	mu          sync.Mutex
 	closed      bool
+	onClick     func()
+	onClose     func()
 	jsNotif     js.Value
 	clickFn     js.Func
 	hasClickFn  bool
@@ -55,6 +55,20 @@ type NotificationHandle struct {
 	hasCloseFn  bool
 	releaseOnce sync.Once
 	stopCleanup func()
+}
+
+// callbacks returns the caller's callbacks, or nil after dropCallbacks.
+func (h *NotificationHandle) callbacks() (onClick, onClose func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.onClick, h.onClose
+}
+
+// dropCallbacks forgets the caller's callbacks and leaves the URL working.
+func (h *NotificationHandle) dropCallbacks() {
+	h.mu.Lock()
+	h.onClick, h.onClose = nil, nil
+	h.mu.Unlock()
 }
 
 func (h *NotificationHandle) releaseCallbacks() {
@@ -101,9 +115,8 @@ func (h *NotificationHandle) Close() {
 	}
 	if stopCleanup != nil {
 		stopCleanup()
-	} else {
-		h.releaseCallbacks()
 	}
+	h.releaseCallbacks()
 }
 
 func notificationOptionsToJS(opts NotificationOptions, allowActions bool) (js.Value, error) {
@@ -139,7 +152,14 @@ func notificationOptionsToJS(opts NotificationOptions, allowActions bool) (js.Va
 	if opts.Dir != "" {
 		_ = safeSetJS(jsOpts, "dir", opts.Dir)
 	}
-	if opts.Data != "" {
+	if opts.URL != "" {
+		// The shape that the service worker of web/pwa reads on a press.
+		if data, dErr := safeNewDeviceJS(objCtor); dErr == nil {
+			_ = safeSetJS(data, "url", opts.URL)
+			_ = safeSetJS(data, "data", opts.Data)
+			_ = safeSetJS(jsOpts, "data", data)
+		}
+	} else if opts.Data != "" {
 		_ = safeSetJS(jsOpts, "data", opts.Data)
 	}
 	if opts.Silent {
@@ -244,36 +264,50 @@ func showNotificationViaConstructor(ctx context.Context, notifCtor js.Value, opt
 		return nil, err
 	}
 	handle := &NotificationHandle{jsNotif: instance}
-	if opts.OnClick != nil {
-		onClick := opts.OnClick
+	if opts.URL == "" && opts.OnClick == nil && opts.OnClose == nil {
+		return handle, nil
+	}
+	handle.onClick, handle.onClose = opts.OnClick, opts.OnClose
+	if opts.URL != "" || opts.OnClick != nil {
+		url := opts.URL
 		handle.clickFn = js.FuncOf(func(_ js.Value, _ []js.Value) any {
-			onClick()
+			if onClick, _ := handle.callbacks(); onClick != nil {
+				onClick()
+			}
+			if url != "" {
+				openNotificationURL(url)
+				// The service worker closes a pressed notification too. The close
+				// event then runs OnClose and releases the handlers.
+				_, _ = safeCallDeviceJS(instance, "close")
+			}
 			return nil
 		})
 		handle.hasClickFn = true
 		_ = safeSetJS(instance, "onclick", handle.clickFn)
 	}
-	if opts.OnClose != nil || opts.OnClick != nil {
-		onClose := opts.OnClose
-		handle.closeFn = js.FuncOf(func(_ js.Value, _ []js.Value) any {
-			if onClose != nil {
-				onClose()
-			}
-			handle.mu.Lock()
-			handle.closed = true
-			stopCleanup := handle.stopCleanup
-			handle.mu.Unlock()
-			if stopCleanup != nil {
-				stopCleanup()
-			} else {
-				handle.releaseCallbacks()
-			}
-			return nil
-		})
-		handle.hasCloseFn = true
-		_ = safeSetJS(instance, "onclose", handle.closeFn)
-		handle.stopCleanup = bindCleanup(ctx, handle.releaseCallbacks)
+	handle.closeFn = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		if _, onClose := handle.callbacks(); onClose != nil {
+			onClose()
+		}
+		handle.mu.Lock()
+		handle.closed = true
+		stopCleanup := handle.stopCleanup
+		handle.mu.Unlock()
+		if stopCleanup != nil {
+			stopCleanup()
+		}
+		handle.releaseCallbacks()
+		return nil
+	})
+	handle.hasCloseFn = true
+	_ = safeSetJS(instance, "onclose", handle.closeFn)
+	cleanup := handle.releaseCallbacks
+	if opts.URL != "" {
+		// The address must still open after the component that showed the
+		// notification is gone, so only the callbacks end with its scope.
+		cleanup = handle.dropCallbacks
 	}
+	handle.stopCleanup = bindCleanup(ctx, cleanup)
 	return handle, nil
 }
 
@@ -310,6 +344,12 @@ func ShowNotificationWithOptions(ctx context.Context, opts NotificationOptions) 
 	}
 	if permVal.Type() != js.TypeString || permVal.String() != string(NotificationGranted) {
 		return nil, ErrPermissionDenied
+	}
+
+	if opts.URL != "" {
+		if opts.URL, err = resolveNotificationURL(opts.URL); err != nil {
+			return nil, err
+		}
 	}
 
 	// Prefer active ServiceWorkerRegistration.showNotification when callbacks

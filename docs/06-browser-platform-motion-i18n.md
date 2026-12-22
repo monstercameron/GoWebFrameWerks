@@ -92,6 +92,9 @@ On the server, cookies belong to the request. During SSR, a `CookieSignal` or `C
 ### Printing the Page (`device.Print`, `device.PrintWithOptions`)
 
 `device.Print(ctx)` opens the browser's print window and returns when it has closed. Updates made before the call are in the DOM first, so a page can show a version meant for paper, print it, and go back:
+Notifications That Open an Address (`device.NotificationOptions.URL`)
+
+Set `URL` to say where a press on a notification leads:
 
 ```go
 h.Button(h.T("Print or save as PDF"), h.Click(func() {
@@ -111,6 +114,21 @@ h.Button(h.T("Print or save as PDF"), h.Click(func() {
 - **Closing.** Desktop browsers stop the page until the window closes. Mobile browsers return at once, so there the call waits for `afterprint`. Some send that event early or never. Without it, the call returns when the user is back on the page, and after two minutes on a visible page at the latest.
 - **`ErrUnavailable`** means that no print window opened: on a server, or in a browser that ignores `window.print` (sandboxed frames, some in-app browsers). A `nil` result does not say that the user printed; browsers do not report that.
 - **Tests.** `device.NewMock()` records calls in `Prints`, returns `PrintErr`, and calls `OnPrint` with the page as it would be printed. Headless Chrome opens no window and never sends `afterprint`, so replace `window.print` in browser tests.
+_, err := device.ShowNotificationWithOptions(ctx, device.NotificationOptions{
+	Title: "Reminder",
+	Body:  "Your order is ready",
+	URL:   "/notifications?open=7",
+})
+```
+
+- It works through the `Notification` constructor and through the service worker that `pwa.ServiceWorkerJS` makes (served by `app.WithPWA`). The service worker also opens the address when the page has been closed since. A press on a push notification does the same with the `url` of its payload (`push.PushMessage.URL`).
+- A press focuses an open window of the app, and the router takes it to the address without a full load. If the router has no such route, or the page does not answer, the address is loaded in that window. A new window opens only when there is none. Without a `URL`, a press on a notification from the service worker focuses the open window where it is, or opens the start of the app.
+- Only addresses of the app's own origin are accepted. `ShowNotificationWithOptions` returns `ErrInvalidNotificationURL` for any other, and the service worker checks again, because a push payload is not trusted.
+- With a base path (`<base href="/repo/">`, as `fw export --base` writes), `/notifications` opens `/repo/notifications`. The service worker uses its scope as the base path for push payloads. In a hash-mode app, write `#/notifications`.
+- **The service worker cannot call `OnClick` or `OnClose`:** it runs without the page. It shows the notification on Android Chrome, which refuses the constructor, and whenever `Actions` are set. The callbacks are then dropped without an error, so use `URL` for a press that must lead somewhere. Setting a callback also makes a desktop browser use the constructor, whose notification does not outlive the page.
+- `Data` stays a plain string in the browser's `Notification.data`, unless `URL` is set. Then it is the object `{url, data}`.
+
+In native tests, `mock.TriggerNotificationClick(i)` adds the address to `mock.OpenedURLs`.
 
 ### Server-Side Storage Is Per Request (`web/storage`)
 

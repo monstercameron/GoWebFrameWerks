@@ -28,6 +28,8 @@ var (
 	ErrEmptyPermission = errors.New("device: permission name must not be empty")
 	// ErrUnsupportedShare indicates the provided ShareData is not supported.
 	ErrUnsupportedShare = errors.New("device: share data is not supported")
+	// ErrInvalidNotificationURL indicates that NotificationOptions.URL is not an address of the app's own origin.
+	ErrInvalidNotificationURL = errors.New("device: notification URL must be an address of the same origin")
 )
 
 // File represents a browser File/Blob or an in-memory file for testing.
@@ -145,21 +147,44 @@ type NotificationAction struct {
 
 // NotificationOptions configures ShowNotificationWithOptions.
 type NotificationOptions struct {
-	Title              string
-	Body               string
-	Icon               string
-	Badge              string
-	Image              string
-	Tag                string
-	Lang               string
-	Dir                string
-	Data               string
+	Title string
+	Body  string
+	Icon  string
+	Badge string
+	Image string
+	Tag   string
+	Lang  string
+	Dir   string
+	// Data is a string kept with the notification. When URL is set too, the
+	// browser's Notification.data is the object {url, data}.
+	Data string
+	// URL is the address in the app that a press opens, such as
+	// "/notifications?open=7". It works through the Notification constructor and
+	// through the service worker of web/pwa, which also opens it when the page
+	// has been closed since. An open window of the app is focused and taken there
+	// by its router; a new window opens only when there is none.
+	//
+	// URL is resolved against the page's <base href>. With such a base path, a
+	// root-relative address outside it is taken as a path under it. A hash-mode
+	// app writes "#/notifications". An address of another origin is refused with
+	// ErrInvalidNotificationURL.
+	URL                string
 	Actions            []NotificationAction
 	Silent             bool
 	RequireInteraction bool
 	Renotify           bool
-	OnClick            func()
-	OnClose            func()
+	// OnClick runs when the notification is pressed, before URL opens. Only the
+	// Notification constructor can call it. A service worker cannot: it runs
+	// without the page. The service worker shows the notification on Android
+	// Chrome, which refuses the constructor, and whenever Actions are set. There
+	// OnClick is never called and no error is returned, so set URL for a press
+	// that must lead somewhere. Setting OnClick or OnClose makes a desktop browser
+	// use the constructor, whose notification does not outlive the page; leave
+	// both unset when a press must work after the page has been closed.
+	OnClick func()
+	// OnClose runs when the notification is closed. Like OnClick, it is never
+	// called for a notification that the service worker shows.
+	OnClose func()
 }
 
 // ShareData describes content passed to the Web Share API.

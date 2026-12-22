@@ -35,6 +35,8 @@ type Mock struct {
 	Notifications       []ShownNotification
 	NotificationOptions []NotificationOptions
 	ClosedNotifications int
+	// OpenedURLs lists the NotificationOptions.URL of each pressed notification.
+	OpenedURLs []string
 
 	BadgeCount   int
 	BadgeSet     bool
@@ -164,7 +166,8 @@ func (m *Mock) SetPointerLocked(locked bool) {
 }
 
 // TriggerNotificationClick invokes the OnClick callback of the index-th notification
-// created via ShowNotificationWithOptions if still open and attached.
+// created via ShowNotificationWithOptions if still open and attached, and records
+// its URL in OpenedURLs.
 func (m *Mock) TriggerNotificationClick(index int) {
 	if m == nil || index < 0 {
 		return
@@ -180,12 +183,19 @@ func (m *Mock) TriggerNotificationClick(index int) {
 	}
 	handle.mu.Lock()
 	var fn func()
+	var url string
 	if !handle.closed {
 		fn = handle.onClick
+		url = handle.url
 	}
 	handle.mu.Unlock()
 	if fn != nil {
 		fn()
+	}
+	if url != "" {
+		m.mu.Lock()
+		m.OpenedURLs = append(m.OpenedURLs, url)
+		m.mu.Unlock()
 	}
 }
 

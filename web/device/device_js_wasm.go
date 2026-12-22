@@ -27,6 +27,7 @@ type Mock struct {
 	Notifications       []ShownNotification
 	NotificationOptions []NotificationOptions
 	ClosedNotifications int
+	OpenedURLs          []string
 	BadgeCount          int
 	BadgeSet            bool
 	BadgeErr            error
