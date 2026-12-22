@@ -45,6 +45,8 @@ func mountScenario() bool {
 		mountInput()
 	case "preview":
 		mountPreview()
+	case "shrink":
+		mountShrink()
 	case "wheel":
 		mountWheel()
 	case "print":
