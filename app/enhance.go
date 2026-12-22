@@ -11,6 +11,7 @@ type enhanceConfig struct {
 	interactionEvents []string
 	onViewport        bool
 	rootMargin        string
+	live              bool
 }
 
 // EnhanceOption configures progressive enhancement behavior for Enhance.
@@ -35,11 +36,26 @@ func EnhanceOnInteraction(events ...string) EnhanceOption {
 
 // EnhanceOnViewport defers invoking the enhance callback for each matched
 // element until it enters the viewport (observed via IntersectionObserver on
-// js/wasm with the optional CSS rootMargin, e.g. "200px").
+// js/wasm with the optional CSS rootMargin, e.g. "200px"). An element that is
+// already inside the viewport, grown by rootMargin, is enhanced synchronously
+// during the Enhance call, so it never waits for the observer's first callback
+// and cannot flash in its hidden state.
 func EnhanceOnViewport(rootMargin string) EnhanceOption {
 	return func(c *enhanceConfig) {
 		c.onViewport = true
 		c.rootMargin = rootMargin
+	}
+}
+
+// EnhanceLive keeps Enhance watching for matches that appear later, such as
+// elements added by client-side navigation. On js/wasm a MutationObserver on
+// the document re-runs the selector after each DOM change and enhances only
+// elements it has not seen, so each element is enhanced once. The returned
+// dispose function stops the observer. Native hosts have no live DOM, so there
+// the option has no effect beyond the initial pass.
+func EnhanceLive() EnhanceOption {
+	return func(c *enhanceConfig) {
+		c.live = true
 	}
 }
 
