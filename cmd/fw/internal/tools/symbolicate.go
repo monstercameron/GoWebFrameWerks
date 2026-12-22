@@ -11,6 +11,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/wasmsym"
 )
 
 var reWasmFuncIndex = regexp.MustCompile(`(?:wasm-)?func(?:tion)?\[(\d+)\]`)
@@ -27,19 +28,75 @@ type SymbolicateResult struct {
 	SymbolicatedTrace string            `json:"symbolicatedTrace"`
 	Resolved          []SymbolMatch     `json:"resolved"`
 	Buckets           diag.StackBuckets `json:"buckets"`
+	// Mode is how the positions were resolved: "line-table" (the Go line table
+	// of the module), "symbol-map" (a .sym.json), "names" (the module's name
+	// section) or "none" (the trace is returned unchanged).
+	Mode string `json:"mode"`
+	// Warnings says why a better source was not used, such as a module whose
+	// Go release the line table does not read.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
-// Symbolicate resolves post-wasm-opt function indices in stackTrace using a
-// .sym.json symbol map (specified via wasmOrSymPath or discovered in outDir)
-// and classifies the trace into 3 bounded LLM buckets.
+// Symbolicate resolves the positions in stackTrace, which are wasm-function[N]:0xOFF
+// as Chrome and Node print them. A Go module (wasmOrSymPath, or the build's
+// manifest) is read through its Go line table, so each position becomes
+// "pkg.Func (file.go:line)" and no symbol map is needed. When the line table
+// cannot be read, the positions fall back to a .sym.json map, then to the
+// module's name section, and the reason goes in Warnings. The trace is
+// classified into 3 bounded LLM buckets.
 func Symbolicate(projectDir string, cfg config.Config, wasmOrSymPath, stackTrace string) (SymbolicateResult, error) {
 	if strings.TrimSpace(stackTrace) == "" {
 		return SymbolicateResult{}, fmt.Errorf("stack trace is empty (pass --stack <trace|file> or pipe via stdin)")
 	}
+	var warnings []string
+	wasmPath := wasmModulePath(projectDir, cfg, wasmOrSymPath)
+	var wasmData []byte
+	if wasmPath != "" {
+		data, err := os.ReadFile(wasmPath)
+		if err != nil {
+			warnings = append(warnings, "read "+filepath.ToSlash(wasmPath)+": "+err.Error())
+		} else {
+			wasmData = data
+			m, err := wasmsym.Open(data)
+			if err != nil {
+				warnings = append(warnings, "Go line table unavailable: "+err.Error())
+			} else if out, mapped := m.Annotate(stackTrace); mapped > 0 {
+				return SymbolicateResult{SymbolicatedTrace: out, Buckets: diag.ClassifyStack(out), Mode: "line-table", Warnings: warnings}, nil
+			} else {
+				warnings = append(warnings, "no position of the trace is in the module's Go line table")
+			}
+		}
+	}
+
 	symPath, err := resolveSymMapPath(projectDir, cfg, wasmOrSymPath)
+	if err == nil {
+		res, serr := symbolicateWithMap(symPath, stackTrace)
+		if serr == nil {
+			res.Mode, res.Warnings = "symbol-map", warnings
+			return res, nil
+		}
+		err = serr
+	}
+	if wasmData != nil {
+		names, nerr := wasmsym.ReadNames(wasmData)
+		if nerr == nil && len(names) > 0 {
+			out, mapped := wasmsym.AnnotateNames(names, stackTrace)
+			if mapped > 0 {
+				return SymbolicateResult{SymbolicatedTrace: out, Buckets: diag.ClassifyStack(out), Mode: "names", Warnings: warnings}, nil
+			}
+		}
+	}
 	if err != nil {
+		if len(warnings) > 0 {
+			return SymbolicateResult{}, fmt.Errorf("%w (%s)", err, strings.Join(warnings, "; "))
+		}
 		return SymbolicateResult{}, err
 	}
+	return SymbolicateResult{SymbolicatedTrace: stackTrace, Buckets: diag.ClassifyStack(stackTrace), Mode: "none", Warnings: warnings}, nil
+}
+
+// symbolicateWithMap resolves the positions with a .sym.json map.
+func symbolicateWithMap(symPath, stackTrace string) (SymbolicateResult, error) {
 	rawSym, err := os.ReadFile(symPath)
 	if err != nil {
 		return SymbolicateResult{}, fmt.Errorf("read symbol map %q: %w", symPath, err)
@@ -78,6 +135,41 @@ func Symbolicate(projectDir string, cfg config.Config, wasmOrSymPath, stackTrace
 		Resolved:          resolved,
 		Buckets:           buckets,
 	}, nil
+}
+
+// wasmModulePath returns the Wasm module to read: the --wasm argument when it
+// names a .wasm file, otherwise the module the build manifest names. It returns
+// "" when there is none.
+func wasmModulePath(projectDir string, cfg config.Config, wasmOrSymPath string) string {
+	if wasmOrSymPath != "" {
+		if !strings.HasSuffix(strings.ToLower(wasmOrSymPath), ".wasm") || strings.ContainsRune(wasmOrSymPath, 0) {
+			return ""
+		}
+		if filepath.IsAbs(wasmOrSymPath) || projectDir == "" {
+			return wasmOrSymPath
+		}
+		return filepath.Join(projectDir, wasmOrSymPath)
+	}
+	outDir := cfg.App.OutDir
+	if outDir == "" {
+		outDir = "./dist"
+	}
+	if !filepath.IsAbs(outDir) && projectDir != "" {
+		outDir = filepath.Join(projectDir, outDir)
+	}
+	for _, dir := range []string{outDir, filepath.Join(projectDir, ".fw", "dev")} {
+		for _, mfName := range []string{"fw-manifest.json", "manifest.json"} {
+			raw, err := os.ReadFile(filepath.Join(dir, mfName))
+			if err != nil {
+				continue
+			}
+			var m config.Manifest
+			if json.Unmarshal(raw, &m) == nil && m.Assets.Wasm != "" && filepath.Base(m.Assets.Wasm) == m.Assets.Wasm {
+				return filepath.Join(dir, m.Assets.Wasm)
+			}
+		}
+	}
+	return ""
 }
 
 func resolveSymMapPath(projectDir string, cfg config.Config, wasmOrSymPath string) (string, error) {

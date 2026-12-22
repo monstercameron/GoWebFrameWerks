@@ -573,7 +573,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			}
 			_, _ = io.WriteString(stdout, outText)
 		}
-		return emit(exitOK, res, nil, nil)
+		return emit(exitOK, res, nil, res.Warnings)
 
 	case "buildreport":
 		if len(cmdArgs) > 0 {
