@@ -284,6 +284,21 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 		}
 	}
 
+	// Picture variants for the images section of fw.json (#194). Nothing runs
+	// when the section is absent.
+	if opts.Config.Images != nil {
+		imgRes, err := runImagesBuild(ctx, opts)
+		res.Warnings = append(res.Warnings, imgRes.Warnings...)
+		if err != nil {
+			var ie *ImageBuildError
+			if errors.As(err, &ie) {
+				res.Diagnostics = append(res.Diagnostics, ie.diagnostic())
+			}
+			return res, err
+		}
+		res.Notes = append(res.Notes, fmt.Sprintf("images: %d pictures, %d variants (%d from cache) in %s", imgRes.Pictures, imgRes.Variants, imgRes.CacheHits, ImagesManifestFile))
+	}
+
 	// Emit fw-manifest.json with SHA-384 SRI hashes.
 	sriMap := map[string]string{
 		wasmName:     sriSHA384(finalWasmBytes),

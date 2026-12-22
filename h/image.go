@@ -19,6 +19,11 @@ type imageConfig struct {
 	blurDataURL string
 	formatter   func(src string, width int, format string) string
 	items       []Item
+	manifest    *ImageManifest
+	// renderManifest is set only by ImageFallback. Keeping the picture path
+	// behind this function value lets the linker drop it from apps that never
+	// pass a manifest.
+	renderManifest func(cfg *imageConfig, src, alt string) (Node, bool)
 }
 
 // ImageOption configures an optimized image element produced by Image.
@@ -201,6 +206,12 @@ func Image(src, alt string, opts ...ImageOption) Node {
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
+		}
+	}
+
+	if cfg.renderManifest != nil {
+		if node, ok := cfg.renderManifest(&cfg, src, alt); ok {
+			return node
 		}
 	}
 

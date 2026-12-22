@@ -107,6 +107,16 @@ const (
 	// CSSBadDecl reports: css.Decls got a malformed declaration list or an unknown property.
 	CSSBadDecl Code = "FW-CSS-BAD-DECL"
 
+	// Images (h at runtime, cmd/fw at build time)
+	// ImageManifest reports: fw-images.json is not valid or names an unsafe path.
+	ImageManifest Code = "FW-IMAGE-MANIFEST"
+	// ImageSource reports: fw build rejected a source picture (symlink, bad header, too many pixels, unreadable).
+	ImageSource Code = "FW-IMAGE-SOURCE"
+	// ImageEncoder reports: fw build needs an external encoder that is not on PATH, or the encoder failed.
+	ImageEncoder Code = "FW-IMAGE-ENCODER"
+	// ImageVariant reports: a variant listed in fw-images.json is missing or has the wrong size on disk.
+	ImageVariant Code = "FW-IMAGE-VARIANT"
+
 	// Build, Vet & MCP (cmd/fw)
 	BuildType Code = "FW-BUILD-TYPE"
 	// BuildIslands reports: fw build --islands cannot resolve the project module path.
@@ -336,6 +346,10 @@ var catalog = []Spec{
 	{BuildType, "build", "Go type or compilation error", "Inspect the reported file:line and hint.", true, "always-error"},
 	{BuildIslands, "build", "fw build --islands cannot resolve the project module path", "Run fw build --islands in a project whose go.mod has a module directive.", true, "always-error"},
 	{BuildTinyGoScheduler, "build", "TinyGo -scheduler=none incompatible with async packages", "Use -scheduler=asyncify or remove goroutine/RPC/Resource/parallel imports.", false, "always-error"},
+	{ImageManifest, "image", "fw-images.json is not valid JSON, has an unsupported schema, or names an unsafe path", "Rebuild with fw build so the manifest is written by this release, and embed that file unchanged.", true, "always-error"},
+	{ImageSource, "image", "fw build rejected a source picture: symlink, unreadable, unsupported type, or more pixels than images.maxPixels", "Replace the file with a regular JPEG, PNG or WebP picture of a sane size, or raise images.maxPixels in fw.json.", true, "always-error"},
+	{ImageEncoder, "image", "fw build needs an external encoder (avifenc for avif, cwebp for webp) that is missing or failed", "Install avifenc or cwebp and put it on PATH, or remove the format from images.formats in fw.json.", true, "always-error"},
+	{ImageVariant, "image", "A generated image variant is missing or does not match its recorded size", "Run fw build again; never serve a picture whose variant file was removed from the output directory.", true, "always-error"},
 	{ExportCollision, "export", "fw export would overwrite a public file with a generated file of the same name", "Rename or remove the public file named in the error; the export owns that path.", true, "always-error"},
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
