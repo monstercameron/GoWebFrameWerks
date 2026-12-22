@@ -1147,5 +1147,13 @@ func (h *AgentHub) Highlight(ctx context.Context, sessionID string, req mcpserve
 		return mcpserver.HighlightResult{}, err
 	}
 	res.SessionID = sid
+	if h.browsers != nil {
+		if mb, ok := h.browsers.BySession(sid); ok {
+			// A managed session gets its outline from CDP Overlay (component_overlay.go).
+			if err := drawComponentOverlay(ctx, mb, req, res); err != nil {
+				res.Error = "CDP overlay: " + err.Error()
+			}
+		}
+	}
 	return res, nil
 }

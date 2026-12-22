@@ -393,17 +393,22 @@ const componentRPCJS = `
     if (params.scroll !== false && typeof els[0].scrollIntoView === "function") {
       els[0].scrollIntoView({ block: "center", inline: "nearest" });
     }
+    // A managed agent session draws the outline with CDP Overlay from the dev
+    // server (component_overlay.go), so its page gets no DOM nodes. A person's
+    // tab keeps the DOM outline.
+    const drawDOM = window.__FW_AGENT_SESSION__ !== true;
     const host = document.body || document.documentElement;
     const rects = [];
     for (let i = 0; i < els.length; i++) {
       const r = els[i].getBoundingClientRect();
       if (!r || (r.width === 0 && r.height === 0)) continue;
+      rects.push({ x: roundBox(r.left), y: roundBox(r.top), width: roundBox(r.width), height: roundBox(r.height) });
+      if (!drawDOM) continue;
       const box = document.createElement("div");
       box.setAttribute(COMPONENT_HIGHLIGHT_ATTR, "box");
       box.setAttribute("data-fw-devtools-overlay", "true");
       styleBox(box, r.left, r.top, r.width, r.height, "#f97316", "rgba(249, 115, 22, 0.14)");
       host.appendChild(box);
-      rects.push({ x: roundBox(r.left), y: roundBox(r.top), width: roundBox(r.width), height: roundBox(r.height) });
       if (rects.length === 1) {
         const label = document.createElement("div");
         label.setAttribute(COMPONENT_HIGHLIGHT_ATTR, "label");

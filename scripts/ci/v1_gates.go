@@ -955,6 +955,7 @@ type sizeReportTarget struct {
 	Pkg       string  // package path, relative to Dir
 	MaxRawMB  float64 // 0 or less: measured and reported, never a failure
 	Attribute bool
+	Tags      string // build tags; empty means production
 }
 
 type pkgSymbolBytes struct {
@@ -987,6 +988,10 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 
 	targets := []sizeReportTarget{
 		{Name: "examples/01-counter/client", Pkg: "./examples/01-counter/client", MaxRawMB: *maxCounterMB, Attribute: true},
+		// The same client built with the dev tooling (-tags fwdev). Reported only:
+		// it is what the dev server ships, so its size shows the cost of the
+		// component inspector and the other dev hooks.
+		{Name: "examples/01-counter/client (fwdev)", Pkg: "./examples/01-counter/client", Tags: "fwdev", Attribute: false},
 		{Name: "site", Dir: "site", Pkg: ".", MaxRawMB: *maxSiteMB, Attribute: true},
 		{Name: "scale-demo", Pkg: "./scale-demo", MaxRawMB: *maxScaleMB, Attribute: false},
 	}
@@ -1010,7 +1015,11 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 	var budgetErrs []string
 	for idx, tgt := range targets {
 		outWasm := filepath.Join(tmpDir, fmt.Sprintf("target_%d_stripped.wasm", idx))
-		buildCmd := exec.Command("go", "build", "-tags", "production", "-trimpath", "-ldflags=-s -w", "-o", outWasm, tgt.Pkg)
+		tags := tgt.Tags
+		if tags == "" {
+			tags = "production"
+		}
+		buildCmd := exec.Command("go", "build", "-tags", tags, "-trimpath", "-ldflags=-s -w", "-o", outWasm, tgt.Pkg)
 		buildCmd.Dir = filepath.Join(rootDir, tgt.Dir)
 		buildCmd.Env = wasmEnv
 		if out, err := buildCmd.CombinedOutput(); err != nil {
