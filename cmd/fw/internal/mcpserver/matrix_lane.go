@@ -49,7 +49,7 @@ func RunMatrixLane(ctx context.Context, projectDir string, cfg config.Config) (t
 	if err != nil {
 		return tools.MatrixRun{}, err
 	}
-	run := tools.MatrixRun{Dir: res.Dir, Total: res.Total, Passed: res.Passed, Failed: res.Failed, Errors: res.Errors, Skipped: res.Skipped}
+	run := tools.MatrixRun{Dir: res.Dir, Total: res.Total, Passed: res.Passed, Failed: res.Failed, Errors: res.Errors, Skipped: res.Skipped, DurationMs: res.DurationMs}
 	for _, c := range res.Cells {
 		cell := matrixCellName(c.Env)
 		for _, f := range c.Findings {

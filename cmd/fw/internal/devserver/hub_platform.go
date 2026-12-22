@@ -181,9 +181,7 @@ func (h *AgentHub) Permissions(ctx context.Context, sessionID string, req mcpser
 		mb.permissions[sensorGeolocation] = strconv.FormatFloat(g.Latitude, 'f', -1, 64) + "," + strconv.FormatFloat(g.Longitude, 'f', -1, 64)
 	}
 	if o := req.Orientation; o != nil {
-		err := mb.page.Call(ctx, "DeviceOrientation.setDeviceOrientationOverride", map[string]any{
-			"alpha": o.Alpha, "beta": o.Beta, "gamma": o.Gamma,
-		}, nil)
+		err := mb.page.DeviceOrientationSetOverride(ctx, o.Alpha, o.Beta, o.Gamma)
 		if err != nil {
 			return mcpserver.PermissionsResult{}, err
 		}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
@@ -25,13 +26,15 @@ type MatrixRunner func(ctx context.Context, projectDir string, cfg config.Config
 // MatrixRun is the outcome of one fw_matrix run as the matrix lane reads it.
 type MatrixRun struct {
 	// Dir is where the run wrote its screenshots and matrix.json.
-	Dir      string             `json:"dir,omitempty"`
-	Total    int                `json:"total"`
-	Passed   int                `json:"passed"`
-	Failed   int                `json:"failed"`
-	Errors   int                `json:"errors"`
-	Skipped  int                `json:"skipped"`
-	Findings []MatrixRunFinding `json:"findings,omitempty"`
+	Dir     string `json:"dir,omitempty"`
+	Total   int    `json:"total"`
+	Passed  int    `json:"passed"`
+	Failed  int    `json:"failed"`
+	Errors  int    `json:"errors"`
+	Skipped int    `json:"skipped"`
+	// DurationMs is the run's wall time as fw_matrix measured it.
+	DurationMs int64              `json:"durationMs"`
+	Findings   []MatrixRunFinding `json:"findings,omitempty"`
 }
 
 // MatrixRunFinding is one finding of one cell. Cell names the environment, not
@@ -104,9 +107,15 @@ func matrixLane(ctx context.Context, projectDir string, cfg config.Config, runne
 			stale++
 		}
 	}
-	note := fmt.Sprintf("%d cells: %d passed, %d with findings the baseline accepts, %d with new findings; %d baseline entries no longer found",
-		run.Total, run.Passed, known, len(diags), stale)
-	return LaneResult{Lane: lane, OK: len(diags) == 0, Diagnostics: diags, Note: note}
+	note := fmt.Sprintf("%d cells: %d passed, %d with findings the baseline accepts, %d with new findings; %d baseline entries no longer found. "+
+		"Took %.1fs on %s/%s with %d CPUs (record this figure as the matrix time budget for that machine)",
+		run.Total, run.Passed, known, len(diags), stale,
+		float64(run.DurationMs)/1000, runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
+	// The duration is an info diagnostic, so text output shows it on a pass too.
+	// Only error diagnostics fail the lane.
+	failed := len(diags) > 0
+	diags = append(diags, diag.Diagnostic{Code: "FW-TEST-LANE", Severity: "info", Message: note})
+	return LaneResult{Lane: lane, OK: !failed, Diagnostics: diags, Note: note}
 }
 
 func laneError(lane, msg string) LaneResult {

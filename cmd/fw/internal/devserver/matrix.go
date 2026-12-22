@@ -172,7 +172,7 @@ func (h *AgentHub) Matrix(ctx context.Context, req mcpserver.MatrixRequest) (mcp
 				end = deadline
 			}
 			cctx, cancel := context.WithDeadline(ctx, end)
-			err := h.runCell(cctx, mb, req, before, dir, &cell)
+			err := h.runCell(cctx, sessionID, mb, req, before, dir, &cell)
 			cancel()
 			cell.DurationMs = time.Since(cellStart).Milliseconds()
 			switch {
@@ -225,7 +225,7 @@ func (h *AgentHub) Matrix(ctx context.Context, req mcpserver.MatrixRequest) (mcp
 
 // runCell puts the page into one combination of the axes and runs the checks.
 // The caller holds mb.inputMu.
-func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserver.MatrixRequest, base mcpserver.EmulationState, dir string, cell *mcpserver.MatrixCell) error {
+func (h *AgentHub) runCell(ctx context.Context, sid string, mb *ManagedBrowser, req mcpserver.MatrixRequest, base mcpserver.EmulationState, dir string, cell *mcpserver.MatrixCell) error {
 	env := base
 	for _, axis := range req.Axes {
 		change, err := axis.Change(cell.Env[axis.Name])
@@ -283,7 +283,7 @@ func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserve
 		}
 		if o.Amount > 0 {
 			cell.Findings = append(cell.Findings, mcpserver.MatrixFinding{Check: "overflow",
-				Message: "the page scrolls " + strconv.Itoa(o.Amount) + "px sideways in a " + strconv.Itoa(o.Viewport) + "px viewport", Details: o.Elements})
+				Message: "the page scrolls sideways in a " + strconv.Itoa(o.Viewport) + "px viewport", Details: o.Elements})
 		}
 	}
 	if slices.Contains(req.Checks, "text") {
@@ -294,6 +294,10 @@ func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserve
 		if len(clipped) > 0 {
 			cell.Findings = append(cell.Findings, mcpserver.MatrixFinding{Check: "text", Message: "text is cut off", Details: clipped})
 		}
+		if err := mb.collector.Sync(ctx); err != nil {
+			return err
+		}
+		cell.Findings = append(cell.Findings, untranslatedFindings(mb.store.Console(telemetry.ConsoleQuery{Since: since}).Entries)...)
 	}
 	if slices.Contains(req.Checks, "screenshot") {
 		name, err := writeCellScreenshot(ctx, mb.page, dir, req, cell)
@@ -302,11 +306,16 @@ func (h *AgentHub) runCell(ctx context.Context, mb *ManagedBrowser, req mcpserve
 		}
 		cell.Screenshot = name
 	}
+	if len(req.Components) > 0 {
+		if err := h.matrixComponentShots(ctx, sid, dir, cell.ID, req.Components, cell); err != nil {
+			return err
+		}
+	}
 	if slices.Contains(req.Checks, "console") {
 		if err := mb.collector.Sync(ctx); err != nil {
 			return err
 		}
-		if f, ok := consoleFinding(mb.store.Console(telemetry.ConsoleQuery{Level: "warn", Since: since}).Entries); ok {
+		if f, ok := consoleFinding(withoutUntranslated(mb.store.Console(telemetry.ConsoleQuery{Level: "warn", Since: since}).Entries)); ok {
 			cell.Findings = append(cell.Findings, f)
 		}
 	}
@@ -325,7 +334,7 @@ func consoleFinding(entries []telemetry.ConsoleEntry) (mcpserver.MatrixFinding, 
 	if len(entries) == 0 {
 		return mcpserver.MatrixFinding{}, false
 	}
-	f := mcpserver.MatrixFinding{Check: "console", Message: strconv.Itoa(len(entries)) + " console warning(s) or error(s)"}
+	f := mcpserver.MatrixFinding{Check: "console", Message: "console warnings or errors"}
 	for _, e := range entries {
 		line := e.Level + " (" + e.Source + "): " + telemetry.Truncate(e.Text, 200)
 		if len(f.Details) < maxFindingDetails && !slices.Contains(f.Details, line) {

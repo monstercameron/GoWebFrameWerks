@@ -16,6 +16,17 @@ func fakeMatrix(run MatrixRun, err error) MatrixRunner {
 	return func(context.Context, string, config.Config) (MatrixRun, error) { return run, err }
 }
 
+// errorCount counts the diagnostics that fail a lane; the duration is an info one.
+func errorCount(res LaneResult) int {
+	n := 0
+	for _, d := range res.Diagnostics {
+		if d.Severity == "error" {
+			n++
+		}
+	}
+	return n
+}
+
 func writeBaseline(t *testing.T, dir string, findings ...MatrixRunFinding) {
 	t.Helper()
 	raw, err := json.Marshal(MatrixBaseline{Findings: findings})
@@ -34,7 +45,7 @@ func TestMatrixLaneFailsOnNewFindingsAndPassesAcceptedOnes(t *testing.T) {
 
 	t.Run("no baseline fails every finding", func(t *testing.T) {
 		res := matrixLane(context.Background(), t.TempDir(), config.Default(), fakeMatrix(run, nil))
-		if res.OK || len(res.Diagnostics) != 2 {
+		if res.OK || errorCount(res) != 2 {
 			t.Fatalf("got %+v, want the lane to fail with two diagnostics", res)
 		}
 		if !strings.Contains(res.Diagnostics[0].Hint, "/x/run") {
@@ -45,7 +56,7 @@ func TestMatrixLaneFailsOnNewFindingsAndPassesAcceptedOnes(t *testing.T) {
 		dir := t.TempDir()
 		writeBaseline(t, dir, overflow, console)
 		res := matrixLane(context.Background(), dir, config.Default(), fakeMatrix(run, nil))
-		if !res.OK || len(res.Diagnostics) != 0 {
+		if !res.OK || errorCount(res) != 0 {
 			t.Fatalf("got %+v, want a pass", res)
 		}
 	})
@@ -53,7 +64,7 @@ func TestMatrixLaneFailsOnNewFindingsAndPassesAcceptedOnes(t *testing.T) {
 		dir := t.TempDir()
 		writeBaseline(t, dir, overflow)
 		res := matrixLane(context.Background(), dir, config.Default(), fakeMatrix(run, nil))
-		if res.OK || len(res.Diagnostics) != 1 || !strings.Contains(res.Diagnostics[0].Message, "console") {
+		if res.OK || errorCount(res) != 1 || !strings.Contains(res.Diagnostics[0].Message, "console") {
 			t.Fatalf("got %+v, want one new console finding", res)
 		}
 	})
@@ -92,6 +103,19 @@ func TestMatrixLaneFailsOnNewFindingsAndPassesAcceptedOnes(t *testing.T) {
 			t.Fatalf("got %+v, want a failure for a path outside the project", res)
 		}
 	})
+}
+
+func TestMatrixLanePrintsItsDurationOnAPass(t *testing.T) {
+	dir := t.TempDir()
+	writeBaseline(t, dir)
+	res := matrixLane(context.Background(), dir, config.Default(), fakeMatrix(MatrixRun{Total: 4, Passed: 4, DurationMs: 12345}, nil))
+	if !res.OK || errorCount(res) != 0 {
+		t.Fatalf("got %+v, want a pass", res)
+	}
+	last := res.Diagnostics[len(res.Diagnostics)-1]
+	if last.Severity != "info" || !strings.Contains(last.Message, "Took 12.3s") {
+		t.Fatalf("got %+v, want an info diagnostic with the duration", last)
+	}
 }
 
 func TestRunTestsWithOptionsRunsTheMatrixLane(t *testing.T) {

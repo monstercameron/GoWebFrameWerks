@@ -1428,7 +1428,7 @@
           "type": "object"
         },
         "checks": {
-          "description": "Default screenshot, overflow, console",
+          "description": "Default screenshot, overflow, console. Any of screenshot, overflow, console, text, layoutShift, a11y",
           "items": {
             "enum": [
               "screenshot",
@@ -1438,6 +1438,13 @@
               "layoutShift",
               "a11y"
             ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "components": {
+          "description": "Component names (fw_component) to crop in every cell",
+          "items": {
             "type": "string"
           },
           "type": "array"

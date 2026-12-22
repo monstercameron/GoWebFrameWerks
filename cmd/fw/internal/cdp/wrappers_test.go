@@ -102,6 +102,9 @@ func TestTypedWrappersSendTheirProtocolCommands(t *testing.T) {
 			return s.EmulationSetGeolocation(ctx, 1.5, 2.5, 10)
 		}},
 		{"Emulation.clearGeolocationOverride", "", func() error { return s.EmulationClearGeolocation(ctx) }},
+		{"DeviceOrientation.setDeviceOrientationOverride", `"beta":2`, func() error {
+			return s.DeviceOrientationSetOverride(ctx, 1, 2, 3)
+		}},
 		{"DeviceOrientation.clearDeviceOrientationOverride", "", func() error {
 			return s.DeviceOrientationClearOverride(ctx)
 		}},

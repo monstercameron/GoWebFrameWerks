@@ -43,7 +43,13 @@ func TestMatrixLaneAgainstTheFixtureInABrowser(t *testing.T) {
 	}
 
 	first := lane()
-	if first.OK || len(first.Diagnostics) != 4 {
+	var failures int
+	for _, d := range first.Diagnostics {
+		if d.Severity == "error" {
+			failures++
+		}
+	}
+	if first.OK || failures != 4 {
 		t.Fatalf("no baseline: got %+v, want 4 new findings (overflow and console in two cells each)", first)
 	}
 	run, err := mcpserver.RunMatrixLane(ctx, ss.dir, cfg)

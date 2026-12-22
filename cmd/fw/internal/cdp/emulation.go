@@ -14,6 +14,13 @@ func (s *Session) EmulationClearGeolocation(ctx context.Context) error {
 	return s.Call(ctx, "Emulation.clearGeolocationOverride", nil, nil)
 }
 
+// DeviceOrientationSetOverride emulates a device orientation, in degrees.
+func (s *Session) DeviceOrientationSetOverride(ctx context.Context, alpha, beta, gamma float64) error {
+	return s.Call(ctx, "DeviceOrientation.setDeviceOrientationOverride", map[string]any{
+		"alpha": alpha, "beta": beta, "gamma": gamma,
+	}, nil)
+}
+
 // DeviceOrientationClearOverride removes the device orientation override.
 func (s *Session) DeviceOrientationClearOverride(ctx context.Context) error {
 	return s.Call(ctx, "DeviceOrientation.clearDeviceOrientationOverride", nil, nil)

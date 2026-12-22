@@ -139,7 +139,17 @@ To find why an interaction is slow, run `fw_trace` with the click as an action a
 
 - `fw_console` and `fw_network` read Go output and panics, uncaught errors, CSP violations, `FW-*` warnings and redacted fetch and RPC traffic. `fw_wait_for` waits for a selector, a text, a signal value, an idle network or a console entry. `fw_screenshot` captures a PNG.
 - `fw_drive` sends trusted input through the browser: click, hover, drag, tap, swipe, wheel, typing with IME composition and key chords. A covered target is reported and not sent. A tab a person opened keeps the in-page driver and the result says `trusted:false`.
-- `fw_emulate` sets viewport, color scheme, contrast, forced colors, reduced motion, locale, timezone, CPU and network throttling and vision deficiencies; `reset` restores them. `fw_matrix` runs overflow, console, text, layout-shift, a11y (fw_a11y_audit) and screenshot checks over a grid of these and writes screenshots under `.fw/matrix`; the default grid is the AGENTS.md set, 48 cells, which took about 20 seconds against a small fixture page on a loaded arm64 Linux machine. `fw test --lane matrix` runs the grid against the running dev server with `dev.matrix` from fw.json (axes, checks, url, baseline and timeoutMs). A finding that `matrix-baseline.json` does not list fails the lane; the lane writes nothing, so copy a run's findings into the baseline to accept them.
+- `fw_emulate` sets viewport, color scheme, contrast, forced colors, reduced motion, locale, timezone, CPU and network throttling and vision deficiencies; `reset` restores them. `fw_matrix` runs these checks over a grid of environments and writes screenshots under `.fw/matrix`: `screenshot` (the page), `overflow` (horizontal scroll and the elements that cause it), `console` (errors, warnings and CSP violations), `text` (clipped text, and i18n keys that have no message in the cell's locale, read from the dev build's warning), `layoutShift` (the layout shift while the page loads; needs a reload), and `a11y` (the `fw_a11y_audit` findings). `components` names `fw_component` components; each cell keeps a cropped PNG of every one the page has and reports one it lacks. The default grid is the AGENTS.md set, 48 cells, and the default checks are screenshot, overflow and console. Measured locally against a small fixture page on a loaded arm64 Linux machine: about 20 seconds with the default checks and 23 seconds with every check; CI hardware is not measured yet, and `fw test --lane matrix` prints its own duration so the first CI run records it. `fw test --lane matrix` runs the grid against the running dev server with `dev.matrix` from fw.json (axes, checks, url, baseline, timeoutMs). A finding that the baseline (`matrix-baseline.json` unless `dev.matrix.baseline` names another file) does not list fails the lane. The lane never writes the baseline; copy a run's findings into it to accept them.
+
+To run the matrix in CI, a consumer repository needs its app served by `fw dev`, which keeps running while the lane reads its managed browser through `.fw/dev.json`:
+
+```sh
+fw dev &                       # the dev server; wait until .fw/dev.json exists
+fw test --lane matrix          # exit 0 when every finding is in matrix-baseline.json
+kill "$(cat .fw/dev.json | sed -n 's/.*"pid": *\([0-9]*\).*/\1/p')"   # stop the dev server
+```
+
+Commit matrix-baseline.json next to fw.json. The lane's info line reports the run's duration and the machine it ran on, which is how a CI run records the time budget.
 
 Mark a place in Go that you want to look at without rebuilding each time:
 
