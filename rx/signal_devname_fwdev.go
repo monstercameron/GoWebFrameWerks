@@ -14,13 +14,29 @@ import (
 // tools list it without a DevKey. skip is the runtime.Caller depth of the user
 // frame: 2 when called from a constructor that calls this directly. A later
 // DevKey replaces the automatic name. The name keeps the last two path elements,
-// as h.SrcLoc does, so it carries no machine path.
+// as h.SrcLoc does, so it carries no machine path. A second call on one line is
+// "file.go:line#2", in evaluation order.
 func (s *Signal[T]) registerAutoName(skip int) {
-	_, file, line, ok := runtime.Caller(skip)
-	if !ok || file == "" || line <= 0 {
+	// runtime.Callers counts itself and this function before the user frame.
+	var pcs [2]uintptr
+	n := runtime.Callers(skip+1, pcs[:])
+	if n == 0 {
 		return
 	}
-	key := autoSignalKey(file, line)
+	frames := runtime.CallersFrames(pcs[:n])
+	site, more := frames.Next()
+	if site.File == "" || site.Line <= 0 {
+		return
+	}
+	parent := ""
+	if more {
+		p, _ := frames.Next()
+		parent = p.Function + ":" + strconv.Itoa(p.Line)
+	}
+	// Instantiations of a generic function are separate code with one caller
+	// name, so the containing function tells them from two calls on a line.
+	parent += "@" + strconv.FormatUint(uint64(site.Entry), 16)
+	key := devhook.SiteName(site.PC, autoSignalKey(site.File, site.Line), parent)
 	s.devKey = key
 	devhook.RegisterAutoSignal(
 		key,

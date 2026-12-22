@@ -243,7 +243,7 @@ func (s *Server) registerRecordingTools() {
 			var causal []CausalEvent
 			if s.opts.Runtime != nil {
 				if sigs, err := s.opts.Runtime.Signals(existing.SessionID); err == nil {
-					signals = sigs
+					signals = s.nameSignals(sigs)
 				}
 				if events, err := s.opts.Runtime.CausalTrace(existing.SessionID); err == nil {
 					causal = events

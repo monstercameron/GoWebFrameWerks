@@ -5,6 +5,7 @@ package devhook
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 )
 
 // RegisterSignal records a signal under key so devtools can read and set it.
@@ -155,4 +156,33 @@ func UnregisterAutoSignal(key string) {
 	if cur, ok := signals[key]; ok && cur.Auto {
 		delete(signals, key)
 	}
+}
+
+var (
+	// sitePCs caches the name given to each creating instruction, and siteCalls
+	// counts the instructions that share a name under one caller.
+	sitePCs   = map[uintptr]string{}
+	siteCalls = map[string]int{}
+)
+
+// SiteName returns the automatic signal name for the instruction at pc, whose
+// source location is loc ("dir/file.go:line") and whose surrounding code is
+// identified by parent (the caller and the containing function). Two
+// instructions on one line with the same parent are two calls in the source, so
+// the second is loc+"#2". Copies that inlining or generic instantiation makes of
+// one source call have different parents and share loc.
+func SiteName(pc uintptr, loc, parent string) string {
+	mu.Lock()
+	defer mu.Unlock()
+	if name, ok := sitePCs[pc]; ok {
+		return name
+	}
+	group := loc + "|" + parent
+	siteCalls[group]++
+	name := loc
+	if n := siteCalls[group]; n > 1 {
+		name += "#" + strconv.Itoa(n)
+	}
+	sitePCs[pc] = name
+	return name
 }
