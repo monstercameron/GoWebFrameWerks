@@ -63,7 +63,7 @@ func TestMissingKeyFallbackChainInSSR(t *testing.T) {
 		`<p id="to-default">EN_ONLY_BASE</p>`,
 		`<p id="missing-everywhere">totally.absent.key</p>`,
 		`<p id="plural-fallback-zero">FR 0 article</p>`,
-		`<p id="plural-fallback-num">FR 1 250 articles</p>`,
+		"<p id=\"plural-fallback-num\">FR 1\u00a0250 articles</p>",
 		`<p id="select-fallback-other">FR_AUTRE</p>`,
 		`<p id="select-fallback-key">absent.select</p>`,
 	}

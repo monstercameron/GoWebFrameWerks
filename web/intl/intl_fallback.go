@@ -40,27 +40,38 @@ func formatNumberFallback(locale string, v float64, opts NumberOptions) string {
 		fracPart = fracPart[:len(fracPart)-1]
 	}
 
-	groupSep, decSep := numberSeparators(locale)
+	p := profileFor(locale)
 	if !opts.DisableGrouping {
-		intPart = insertGrouping(intPart, groupSep)
+		intPart = p.groupDigits(intPart)
+	}
+	num := p.localizeDigits(intPart)
+	if fracPart != "" {
+		num += p.decimal + p.localizeDigits(fracPart)
 	}
 
-	var b strings.Builder
-	if neg {
-		b.WriteByte('-')
+	switch {
+	case opts.Style == "currency" && opts.Currency != "":
+		tmpl := p.curPos
+		if neg {
+			tmpl = p.curNeg
+		}
+		amount := num
+		if p.curDecimal != "" && fracPart != "" {
+			amount = p.localizeDigits(intPart) + p.curDecimal + p.localizeDigits(fracPart)
+		}
+		return p.expandCurrency(tmpl, p.symbol(strings.ToUpper(opts.Currency)), amount, p.minus)
+	case opts.Style == "percent":
+		s := num + p.pctSep + p.pctSign + p.pctTail
+		if neg {
+			return p.minus + s
+		}
+		return s
+	default:
+		if neg {
+			return p.minus + num
+		}
+		return num
 	}
-	if opts.Style == "currency" && opts.Currency != "" {
-		b.WriteString(currencyPrefix(opts.Currency))
-	}
-	b.WriteString(intPart)
-	if fracPart != "" {
-		b.WriteString(decSep)
-		b.WriteString(fracPart)
-	}
-	if opts.Style == "percent" {
-		b.WriteByte('%')
-	}
-	return b.String()
 }
 
 // formatDateTimeFallback formats t according to locale and opts using a
@@ -236,17 +247,6 @@ func pluralRuleFallback(locale string, n float64) PluralCategory {
 	}
 }
 
-func numberSeparators(locale string) (group, dec string) {
-	switch primaryLanguage(locale) {
-	case "de", "es", "it", "nl", "pt":
-		return ".", ","
-	case "fr":
-		return " ", ","
-	default:
-		return ",", "."
-	}
-}
-
 func insertGrouping(s, sep string) string {
 	if len(s) <= 3 {
 		return s
@@ -262,21 +262,6 @@ func insertGrouping(s, sep string) string {
 		b.WriteString(s[i : i+3])
 	}
 	return b.String()
-}
-
-func currencyPrefix(code string) string {
-	switch code {
-	case "USD":
-		return "$"
-	case "EUR":
-		return "€"
-	case "GBP":
-		return "£"
-	case "JPY":
-		return "¥"
-	default:
-		return code + " "
-	}
 }
 
 var (

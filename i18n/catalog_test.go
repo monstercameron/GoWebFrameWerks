@@ -4,7 +4,6 @@ import (
 	"context"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -355,10 +354,9 @@ func TestReactiveBindingsLiveLocaleSwitch(t *testing.T) {
 	if got := numMemo.Get(rx.Untracked()); got != "1.234,5" {
 		t.Errorf("after SetLocale(de) BindNumber = %q, want %q", got, "1.234,5")
 	}
-	if got := curMemo.Get(rx.Untracked()); got != "$1.234,50" {
-		if runtime.GOOS != "js" || !strings.Contains(got, "1.234,50") || !strings.Contains(got, "$") {
-			t.Errorf("after SetLocale(de) BindCurrency = %q, want %q", got, "$1.234,50")
-		}
+	// German puts the currency symbol after the amount, with a no-break space.
+	if got := curMemo.Get(rx.Untracked()); got != "1.234,50\u00a0$" {
+		t.Errorf("after SetLocale(de) BindCurrency = %q, want %q", got, "1.234,50\u00a0$")
 	}
 	if got := dirMemo.Get(rx.Untracked()); got != "ltr" {
 		t.Errorf("after SetLocale(de) BindDir = %q, want %q", got, "ltr")

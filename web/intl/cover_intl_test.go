@@ -286,8 +286,8 @@ func TestCoverNumberAndPluralEdgeCases(t *testing.T) {
 			{"six_digit_grouping", "en-US", 123456, NumberOptions{}, "123,456"},
 			{"disable_grouping", "en-US", 123456, NumberOptions{DisableGrouping: true}, "123456"},
 			{"gbp_currency", "en-GB", 42.5, NumberOptions{Style: "currency", Currency: "GBP", MinimumFractionDigits: 2, MaximumFractionDigits: 2}, "£42.50"},
-			{"unknown_currency", "en-US", 12, NumberOptions{Style: "currency", Currency: "CHF", MinimumFractionDigits: 2, MaximumFractionDigits: 2}, "CHF 12.00"},
-			{"fr_grouping_dec", "fr-FR", 1234.5, NumberOptions{MinimumFractionDigits: 2, MaximumFractionDigits: 2}, "1 234,50"},
+			{"unknown_currency", "en-US", 12, NumberOptions{Style: "currency", Currency: "CHF", MinimumFractionDigits: 2, MaximumFractionDigits: 2}, "CHF\u00a012.00"},
+			{"fr_grouping_dec", "fr-FR", 1234.5, NumberOptions{MinimumFractionDigits: 2, MaximumFractionDigits: 2}, "1\u202f234,50"},
 			{"de_grouping_dec", "de-DE", 1234.5, NumberOptions{MinimumFractionDigits: 2, MaximumFractionDigits: 2}, "1.234,50"},
 		}
 		for _, tc := range tests {
