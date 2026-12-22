@@ -361,6 +361,18 @@ func TestCounterHydrationAndClicks(t *testing.T) {
 }
 ```
 
+### Build Constraints for SSR Helpers in Tests
+
+`app.RenderNodeSSR` exists only in native builds. Its js/wasm stub has the same signature so that a package which also builds for Wasm still compiles, but a call panics with `FW-APP-INVALID-CONFIG` because a `string` return cannot carry an error. A test file that calls `RenderNodeSSR` or `(*app.App).Handler` must therefore carry the native constraint at the top (`Handler` is native-only for the same reason):
+
+```go
+//go:build !js || !wasm
+
+package example
+```
+
+Without the constraint, `GOOS=js GOARCH=wasm go vet ./...` still passes, but `go test` under the Wasm runner fails at the first call. Shared test helpers that only build a view tree can stay untagged.
+
 ### Additional `testkit` Capabilities
 
 - **Accessible queries:** `ByRole(role, name...)`, `ByLabel`, `ByText`, `ByTestID`, `QueryAll`.

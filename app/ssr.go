@@ -287,6 +287,12 @@ func (r *ssrRenderer) allocSuspenseID() int {
 // sink, <head> directives into hc, and PortalNode output into portalSlots.
 // If ctx carries a non-empty *rx.PersistBag, the serialized state is emitted
 // at the end of the rendered output as <script type="application/json" id="__fw_persist__">.
+//
+// RenderNodeSSR exists only in native builds (//go:build !js || !wasm). The
+// js/wasm build has a stub with the same signature that panics with
+// FW-APP-INVALID-CONFIG, so a package that also builds for Wasm compiles
+// unchanged. Any file that calls it needs the same build constraint as its
+// callers, for example //go:build !js || !wasm on a test file.
 func RenderNodeSSR(
 	ctx context.Context,
 	node h.Node,
