@@ -73,17 +73,25 @@ func usageHint(cmd string) string {
 var commandHelps = map[string]commandHelp{
 	"new": {
 		Summary: "Scaffold a new GoWebFrameWerks project",
-		Usage:   "fw new <name> [--template default|local-first|crud|feed] [--table <name>] [--experimental]",
+		Usage:   "fw new <name> [--template default|local-first|crud|feed] [--table <name>] [--dir <dir>] [--name <name>] [--experimental] | fw new crud --table <name>",
 		Flags: []helpFlag{
-			{"--template", "default", "project template to scaffold"},
-			{"--table", "", "table name for the crud template"},
+			{"-t, --template", "default", "project template: default, local-first, crud or feed"},
+			{"--table", "items", "table name for the crud template"},
+			{"--dir", "", "directory name for the project, used in place of <name>"},
+			{"--name", "", "project name, used in place of <name> when --dir is not given"},
 			{"--experimental", "false", "allow experimental templates"},
 		},
 		Example: "fw new shop --template=crud --table=products",
 	},
 	"add": {
 		Summary: "Scaffold a proven pattern into an existing project",
-		Usage:   "fw add <recipe>   (filtered-view | synced-collection | crud-screen | dialog-form)",
+		Usage:   "fw add <recipe> [name] [--dir <dir>] [--pkg <name>] [--force]   (recipe: filtered-view | synced-collection | crud-screen | dialog-form)",
+		Flags: []helpFlag{
+			{"--name", "", "name for the generated files; or give it as the second argument"},
+			{"--dir", "", "directory to write into, relative to the project"},
+			{"--pkg, --package", "", "Go package name for the generated files"},
+			{"-f, --force", "false", "overwrite files that already exist"},
+		},
 		Example: "fw add crud-screen",
 	},
 	"build": {
@@ -96,18 +104,19 @@ var commandHelps = map[string]commandHelp{
 			{"--experimental", "false", "enable experimental build options"},
 			{"--islands", "false", "build only island roots"},
 			{"--element", "", "custom element tag for islands"},
-			{"--out", "dist", "output directory"},
+			{"--out", "dist", "output directory; the dev profile writes to .fw/dev"},
 		},
 		Example: "fw build --profile release",
 	},
 	"release": {
 		Summary: "Build production Wasm and the static server binary",
-		Usage:   "fw release [--docker] [--force] [--dual-simd] [--experimental]",
+		Usage:   "fw release [--docker] [--force] [--dual-simd] [--experimental] [--out <path>]",
 		Flags: []helpFlag{
 			{"--docker", "false", "build a Docker image as well"},
 			{"--force", "false", "overwrite an existing release output"},
 			{"--dual-simd", "false", "build both SIMD and non-SIMD bundles"},
 			{"--experimental", "false", "enable experimental build options"},
+			{"--out", "", "path to write the server binary to"},
 		},
 		Example: "fw release --docker",
 	},
@@ -127,21 +136,28 @@ var commandHelps = map[string]commandHelp{
 	},
 	"export": {
 		Summary: "Export a static or CDN bundle",
-		Usage:   "fw export --out <dir> --target <host> [--ppr] | --out <dir> --target static --ssr",
+		Usage:   "fw export --out <dir> --target <host> [--ppr] [--base <path>] [--api-origin <url>] [--precompressed-edge] [--allow-csr-fallback] | --out <dir> --target static --ssr",
 		Flags: []helpFlag{
 			{"--out", "", "output directory (required)"},
 			{"--target", "", "hosting target (required)"},
 			{"--ssr", "false", "with --target static, prerender the server-rendered pages"},
 			{"--ppr", "false", "emit partial prerendering output"},
+			{"--base", "", "URL path the export is served under, such as /repo/ (default the domain root)"},
+			{"--api-origin", "", "origin of the API the exported app calls"},
+			{"--precompressed-edge", "false", "emit precompressed .wasm.br for an edge host such as Cloudflare Pages Functions"},
+			{"--allow-csr-fallback", "false", "allow export when features.ssrMode is not csr"},
 		},
 		Example: "fw export --out ./static --target cloudflare",
 	},
 	"deploy": {
 		Summary: "Deploy to fly, cloudflare, github-pages, k8s or systemd",
-		Usage:   "fw deploy --target <host> [--app <name>] [--dry-run]",
+		Usage:   "fw deploy --target <host> [--app <name>] [--branch <name>] [--out <dir>] [--allow-csr-fallback] [--dry-run]",
 		Flags: []helpFlag{
 			{"--target", "", "host: fly, cloudflare, github-pages, k8s or systemd (required)"},
 			{"--app", "", "application name on the host"},
+			{"--branch", "", "git branch to publish to, for github-pages"},
+			{"--out", "", "output directory for the deploy bundle"},
+			{"--allow-csr-fallback", "false", "allow deploy when features.ssrMode is not csr"},
 			{"--dry-run", "false", "print the plan without changing anything"},
 		},
 		Example: "fw deploy --target fly --dry-run",
@@ -161,7 +177,7 @@ var commandHelps = map[string]commandHelp{
 	},
 	"test": {
 		Summary: "Run test lanes, a browser script, or a soak run",
-		Usage:   "fw test [--lane unit,race,wasm,tinygo,hydration,browser,soak,perf] | --browser [--url <url>] | --soak <dur> --url <url>",
+		Usage:   "fw test [--lane unit,race,wasm,tinygo,hydration,browser,soak,perf] [--experimental] | --browser [--url <url>] [--script <file.mjs>] [--timeout <dur>] | --soak <dur> --url <url> [--seed <n>]",
 		Flags: []helpFlag{
 			{"--lane", "unit", "comma-separated lanes to run"},
 			{"--experimental", "false", "include experimental lanes"},
@@ -196,7 +212,7 @@ var commandHelps = map[string]commandHelp{
 	},
 	"fix": {
 		Summary: "Run automated AST codemods",
-		Usage:   "fw fix [--dry-run | --write]",
+		Usage:   "fw fix [--dry-run | --write] [dir]",
 		Flags: []helpFlag{
 			{"--dry-run", "true", "print the changes without writing"},
 			{"--write", "false", "apply the changes"},
@@ -219,9 +235,11 @@ var commandHelps = map[string]commandHelp{
 	},
 	"size": {
 		Summary: "Analyze Wasm size, heavy imports and per-route budgets",
-		Usage:   "fw size --wasm <path> [--route-budget <route>=<bytes>]...",
+		Usage:   "fw size [--wasm <path>] [--page <dist dir|html file|url>] [--routes-dir <dir>] [--route-budget <route>=<bytes>]...",
 		Flags: []helpFlag{
-			{"--wasm", "", "Wasm file to analyze (required)"},
+			{"--wasm", "", "Wasm file to analyze"},
+			{"--page", "", "page whose CSS is measured: a dist directory, an HTML file or a URL"},
+			{"--routes-dir", "", "directory of the lazy-split route Wasm files"},
 			{"--route-budget", "", "per-route size budget, repeatable"},
 		},
 		Example: "fw size --wasm dist/app.wasm --route-budget /=300000",
@@ -230,8 +248,9 @@ var commandHelps = map[string]commandHelp{
 		Summary: "Symbolicate a Wasm stack trace",
 		Usage:   "fw symbolicate --wasm <path> --stack <trace|file>",
 		Flags: []helpFlag{
-			{"--wasm", "", "Wasm file with the name section (required)"},
-			{"--stack", "", "stack trace text or a file containing it (required)"},
+			{"--wasm", "", "Wasm file with the name section (default: the project's dist output)"},
+			{"--sym", "", "alias of --wasm"},
+			{"--stack", "", "stack trace text or a file containing it; read from stdin when omitted"},
 		},
 		Example: "fw symbolicate --wasm dist/app.wasm --stack crash.txt",
 	},
@@ -262,7 +281,7 @@ var commandHelps = map[string]commandHelp{
 		Summary: "Extract i18n translation keys",
 		Usage:   "fw extract-i18n [--format xliff|json] [--out <path>] [--locale en]",
 		Flags: []helpFlag{
-			{"--format", "json", "output format: xliff or json"},
+			{"--format", "xliff", "output format: xliff or json"},
 			{"--out", "", "output file path"},
 			{"--locale", "en", "source locale"},
 		},
@@ -272,17 +291,18 @@ var commandHelps = map[string]commandHelp{
 		Summary: "Generate compile-time type-checked route constructors",
 		Usage:   "fw gen-routes [--out routes_gen.go] [--package routes]",
 		Flags: []helpFlag{
-			{"--out", "routes_gen.go", "file to write"},
+			{"--out", "routes_gen.go", "file to write, relative to the project"},
 			{"--package", "routes", "Go package name for the output"},
 		},
 		Example: "fw gen-routes --out internal/routes/routes_gen.go --package routes",
 	},
 	"update": {
 		Summary: "Upgrade go.mod to a version and run AST migrations",
-		Usage:   "fw update [--to <version>] [--dry-run]",
+		Usage:   "fw update [--to <version>] [--dry-run] [--tags <tag,...>]",
 		Flags: []helpFlag{
 			{"--to", "the version this fw pins", "framework version to upgrade to"},
 			{"--dry-run", "false", "show the migrations without applying them"},
+			{"--tags", "", "build tags the project builds with, such as fwexp; comma or space separated"},
 		},
 		Example: "fw update --to v1.19.0 --dry-run",
 	},
@@ -293,9 +313,10 @@ var commandHelps = map[string]commandHelp{
 	},
 	"check": {
 		Summary: "Run the aggregate CI gate",
-		Usage:   "fw check [--experimental] [--wire <file>]",
+		Usage:   "fw check [--experimental] [--wasm <file>] [--wire <file>]",
 		Flags: []helpFlag{
 			{"--experimental", "false", "include experimental checks"},
+			{"--wasm", "", "Wasm file to measure in the size check"},
 			{"--wire", "", "Wire settings file to validate"},
 		},
 		Example: "fw check --wire wire.json",
@@ -335,21 +356,28 @@ var commandHelps = map[string]commandHelp{
 	},
 	"browser": {
 		Summary: "Open, close or list the dev server's managed headless browsers",
-		Usage:   "fw browser open [--url <path>] [--viewport <W>x<H>] | close <sessionId> | list",
+		Usage:   "fw browser open [--url <path>] [--viewport <W>x<H>] [--locale <tag>] [--color-scheme light|dark] [--reduced-motion] [--timeout <dur>] | fw browser close <sessionId> | fw browser list",
 		Flags: []helpFlag{
-			{"--url", "/", "path to open"},
+			{"--url", "/", "path to open, or an absolute URL on the dev server origin"},
 			{"--viewport", "", "viewport size, for example 390x844"},
+			{"--locale", "", "locale for the page, such as en-US"},
+			{"--color-scheme", "", "light or dark"},
+			{"--reduced-motion", "false", "emulate prefers-reduced-motion"},
+			{"--timeout", "30s", "time to wait for the page to connect to the agent hub"},
 		},
 		Example: "fw browser open --url /shop --viewport 390x844",
 	},
 	"debug": {
 		Summary: "Step through a Go test or a .fwreplay.json recording in Delve",
-		Usage:   "fw debug test <pkg> [-run <re>] | fw debug replay <file> --app-factory <expr>",
+		Usage:   "fw debug test <pkg> [-run <re>] [--break <file:line>] [--vscode] [--dry-run] | fw debug replay <file> --app-factory <expr> [--import <path>] [--pkg <dir>] [--break <file:line>] [--vscode] [--dry-run]",
 		Flags: []helpFlag{
-			{"--break", "", "file:line breakpoint"},
+			{"-run, --run", "", "test name pattern, passed to go test -run"},
+			{"--break", "", "file:line breakpoint, with an optional \" if <cond>\" tail"},
 			{"--vscode", "false", "print a VS Code launch configuration"},
 			{"--dry-run", "false", "print the Delve command without running it"},
 			{"--app-factory", "", "expression that builds the app (replay only)"},
+			{"--import", "", "extra Go import path for the app expression (replay only); repeat for more"},
+			{"--pkg", "", "existing package directory to put the generated replay test in (replay only)"},
 		},
 		Example: "fw debug test ./app -run TestHome --break app/home.go:42",
 	},
