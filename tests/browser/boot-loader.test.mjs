@@ -296,7 +296,7 @@ describe("boot state, progress and load modes in real Chromium", () => {
   test("after-paint: a key press before the load event starts the download at once", async () => {
     policy.holdSlow = true;
     await openPage("after-paint", { wait: false });
-    await waitFor(`document.documentElement.getAttribute("data-fw-boot") === "loading"`);
+    await waitFor(`document.documentElement?.getAttribute("data-fw-boot") === "loading"`);
     expect(wasmRequests.length).toBe(0);
     expect(await cdp.evaluate(`!!window.__BOOT__.loadAt`)).toBe(false);
     await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65 });
@@ -315,7 +315,7 @@ describe("boot state, progress and load modes in real Chromium", () => {
   test("a failed download sets data-fw-boot=error and dispatches fw:boot-error", async () => {
     policy.failWasm = true;
     await openPage("eager", { wait: false });
-    await waitFor(`document.documentElement.getAttribute("data-fw-boot") === "error"`);
+    await waitFor(`document.documentElement?.getAttribute("data-fw-boot") === "error"`);
     const r = await record();
     expect(r.boot.states.map((s) => s[1])).toEqual(["loading", "error"]);
     expect(r.boot.errors.length).toBe(1);
@@ -327,7 +327,7 @@ describe("boot state, progress and load modes in real Chromium", () => {
   test("a module that fails the SRI digest is rejected with data-fw-boot=error", async () => {
     policy.tamperWasm = true;
     await openPage("eager", { wait: false });
-    await waitFor(`document.documentElement.getAttribute("data-fw-boot") === "error"`);
+    await waitFor(`document.documentElement?.getAttribute("data-fw-boot") === "error"`);
     const r = await record();
     expect(r.boot.errors.length).toBe(1);
     expect(r.boot.errors[0].error.includes("integrity")).toBe(true);
@@ -337,7 +337,7 @@ describe("boot state, progress and load modes in real Chromium", () => {
   test("a Wasm response with an HTTP error reports the status, not an SRI failure", async () => {
     policy.status = 404;
     await openPage("eager", { wait: false });
-    await waitFor(`document.documentElement.getAttribute("data-fw-boot") === "error"`);
+    await waitFor(`document.documentElement?.getAttribute("data-fw-boot") === "error"`);
     const r = await record();
     expect(r.boot.errors.length).toBe(1);
     expect(r.boot.errors[0].error.includes("404")).toBe(true);
