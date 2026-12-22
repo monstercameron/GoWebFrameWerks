@@ -225,16 +225,25 @@ func redactStorage(res *mcpserver.StorageResult) {
 // Only the protocol sees HttpOnly cookies.
 func cookieStorage(ctx context.Context, page *cdp.Session, req mcpserver.StorageRequest) (mcpserver.StorageResult, error) {
 	var res mcpserver.StorageResult
-	cookies, err := page.NetworkGetCookies(ctx)
-	if err != nil {
+	var out struct {
+		Cookies []struct {
+			Name     string `json:"name"`
+			Value    string `json:"value"`
+			Domain   string `json:"domain"`
+			Path     string `json:"path"`
+			HTTPOnly bool   `json:"httpOnly"`
+			Secure   bool   `json:"secure"`
+		} `json:"cookies"`
+	}
+	if err := page.Call(ctx, "Network.getCookies", nil, &out); err != nil {
 		return res, err
 	}
-	for _, c := range cookies {
+	for _, c := range out.Cookies {
 		if req.Key != "" && c.Name != req.Key {
 			continue
 		}
 		if req.Op == "clear" {
-			err := page.NetworkDeleteCookie(ctx, c.Name, c.Domain, c.Path)
+			err := page.Call(ctx, "Network.deleteCookies", map[string]any{"name": c.Name, "domain": c.Domain, "path": c.Path}, nil)
 			if err != nil {
 				return res, err
 			}

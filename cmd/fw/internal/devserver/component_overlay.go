@@ -5,7 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 )
 
@@ -26,25 +25,31 @@ func drawComponentOverlay(ctx context.Context, mb *ManagedBrowser, req mcpserver
 	}
 	stopComponentOverlayTimer(mb)
 	// Overlay needs the DOM domain enabled first.
-	if err := page.Enable(ctx, "DOM"); err != nil {
+	if err := page.Call(ctx, "DOM.enable", nil, nil); err != nil {
 		return err
 	}
-	if err := page.Enable(ctx, "Overlay"); err != nil {
+	if err := page.Call(ctx, "Overlay.enable", nil, nil); err != nil {
 		return err
 	}
 	if req.Clear || !res.Highlighted || len(res.Rects) == 0 {
-		return page.OverlayHideHighlight(ctx)
+		return page.Call(ctx, "Overlay.hideHighlight", nil, nil)
 	}
 	box := unionComponentRect(res.Rects)
-	if err := page.OverlayHighlightRect(ctx, box.X, box.Y, box.Width, box.Height,
-		cdp.Color{R: 249, G: 115, B: 22, A: 0.14}, cdp.Color{R: 249, G: 115, B: 22}); err != nil {
+	if err := page.Call(ctx, "Overlay.highlightRect", map[string]any{
+		"x":            box.X,
+		"y":            box.Y,
+		"width":        box.Width,
+		"height":       box.Height,
+		"color":        map[string]any{"r": 249, "g": 115, "b": 22, "a": 0.14},
+		"outlineColor": map[string]any{"r": 249, "g": 115, "b": 22},
+	}, nil); err != nil {
 		return err
 	}
 	if res.DurationMs > 0 {
 		t := time.AfterFunc(time.Duration(res.DurationMs)*time.Millisecond, func() {
 			hideCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = page.OverlayHideHighlight(hideCtx)
+			_ = page.Call(hideCtx, "Overlay.hideHighlight", nil, nil)
 		})
 		componentOverlayTimers.Store(mb, t)
 	}

@@ -40,7 +40,10 @@ type sessionState struct {
 	crash   *mcpserver.CrashReport
 	sendCh  chan []byte
 	pending map[string]chan rpcReply
-	conn    net.Conn
+	// delivered holds the IDs of RPC requests that were written, or were about to
+	// be written, to the current page's socket (see hub_gap.go).
+	delivered map[string]bool
+	conn      net.Conn
 	// answersState is true when the connected client answers state RPCs.
 	answersState bool
 }
@@ -528,6 +531,7 @@ func (h *AgentHub) callSessionRPCOnce(ctx context.Context, sessionID, method str
 		if st.pending != nil {
 			delete(st.pending, reqID)
 		}
+		delete(st.delivered, reqID)
 		h.mu.Unlock()
 	}()
 
@@ -538,6 +542,9 @@ func (h *AgentHub) callSessionRPCOnce(ctx context.Context, sessionID, method str
 		if !reply.OK {
 			if reply.Error == "" {
 				return sid, fmt.Errorf("%s RPC failed in session %q", method, sid)
+			}
+			if reply.Error == errPageDisconnected && h.sentToPage(st, reqID) && !pageReadOnlyRPC[method] {
+				return sid, pageLostAfterSend(method, sid)
 			}
 			return sid, errors.New(reply.Error)
 		}
@@ -680,7 +687,19 @@ func (h *AgentHub) Why(ctx context.Context, sessionID, selector string) (mcpserv
 
 // Profile implements mcpserver.AgentProfileHub.
 func (h *AgentHub) Profile(ctx context.Context, sessionID string, opts mcpserver.ProfileRequest) (mcpserver.ProfileReport, error) {
-	return h.profile(ctx, sessionID, opts)
+	var rep mcpserver.ProfileReport
+	sid, err := h.callSessionRPC(ctx, sessionID, "profile", opts, driveBudget(inPageDriveTimeout, opts.Actions), &rep)
+	if err != nil {
+		return mcpserver.ProfileReport{}, err
+	}
+	rep.SessionID = sid
+	if rep.TopWatchers == nil {
+		rep.TopWatchers = []mcpserver.RecomputeStat{}
+	}
+	if rep.TopListCopies == nil {
+		rep.TopListCopies = []mcpserver.ListCopyStat{}
+	}
+	return rep, nil
 }
 
 // Breaks implements mcpserver.AgentBreaksHub.
@@ -1009,6 +1028,9 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case out := <-sendCh:
+			// Marked before the write: a close can race the write, and a request
+			// that may have reached the page must not be sent again (hub_gap.go).
+			h.markDelivered(st, out)
 			if err := writeFrame(0x1, out); err != nil {
 				return
 			}
