@@ -55,6 +55,10 @@ func TestPinnedFrameworkVersion(t *testing.T) {
 		{name: "tagged module version", version: "v1.6.1", want: true},
 		{name: "source-tree build", version: "(devel)", want: false},
 		{name: "empty", version: "", want: false},
+		{name: "dirty checkout stamp", version: "v1.19.1-0.20261221120000-abcdef123456+dirty", want: false},
+		{name: "pseudo-version of an untagged commit", version: "v1.19.1-0.20261221120000-abcdef123456", want: false},
+		{name: "pseudo-version after a prerelease tag", version: "v1.20.0-rc.1.0.20261221120000-abcdef123456", want: false},
+		{name: "tagged prerelease", version: "v1.20.0-rc.1", want: true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

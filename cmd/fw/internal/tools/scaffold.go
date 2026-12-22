@@ -49,7 +49,7 @@ func PinnedFrameworkVersion() string {
 			return info.Main.Version
 		}
 		for _, dep := range info.Deps {
-			if dep.Path == "github.com/monstercameron/GoWebFrameWerks" && dep.Version != "" {
+			if dep.Path == "github.com/monstercameron/GoWebFrameWerks" && isReleaseVersion(dep.Version) {
 				return dep.Version
 			}
 		}
@@ -57,10 +57,39 @@ func PinnedFrameworkVersion() string {
 	return FrameworkModuleVersion
 }
 
-// isReleaseVersion reports whether a build-info module version names a real
-// version rather than the "(devel)" placeholder of a source-tree build.
+// isReleaseVersion reports whether a build-info module version names a
+// released tag. The "(devel)" placeholder of a source-tree build, a "+dirty"
+// stamp, and a pseudo-version (a commit no release names) are not releases;
+// a project pinned to one would require a version that does not exist on the
+// module proxy, so the caller falls back to FrameworkModuleVersion.
 func isReleaseVersion(v string) bool {
-	return v != "" && v != "(devel)"
+	return v != "" && v != "(devel)" && !strings.Contains(v, "+dirty") && !isPseudoVersion(v)
+}
+
+// isPseudoVersion reports whether v has the vX.Y.Z-[pre.]yyyymmddhhmmss-abcdef
+// shape Go uses for untagged commits.
+func isPseudoVersion(v string) bool {
+	base, _, _ := strings.Cut(v, "+")
+	parts := strings.Split(base, "-")
+	if len(parts) < 3 {
+		return false
+	}
+	rev := parts[len(parts)-1]
+	stamp := parts[len(parts)-2]
+	if len(rev) != 12 || len(stamp) < 14 {
+		return false
+	}
+	for _, c := range stamp[len(stamp)-14:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	for _, c := range rev {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // ScaffoldResult lists files created by `fw new <name>`.
