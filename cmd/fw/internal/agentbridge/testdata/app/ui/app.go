@@ -131,5 +131,6 @@ func NewApp() *app.App {
 	mux := router.New()
 	mux.HandleIndex(HomePage)
 	mux.Handle("/about", AboutPage)
+	mux.Handle("/input", InputPage)
 	return app.New(mux, app.WithRPC(shared.Registry))
 }

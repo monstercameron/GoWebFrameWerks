@@ -80,6 +80,8 @@ func TestTrustedDriveOverTheBridge(t *testing.T) {
 	s.ok(t, "fw_lease_acquire", map[string]any{"holder": "drive-e2e", "reason": "test", "ttlSec": 300}, &lease)
 	s.lease = lease.LeaseID
 	defer s.call(t, "fw_lease_release", nil)
+	t.Run("on a framework app", func(t *testing.T) { testDriveOnAnApp(t, s) })
+
 	for i, c := range drivecases.Cases() {
 		t.Run(c.Name, func(t *testing.T) {
 			// A fresh tab per case, set up by its query. fw_browser_open returns
@@ -113,6 +115,28 @@ func TestTrustedDriveOverTheBridge(t *testing.T) {
 			latestReport(t, s, tag, c.CheckPage)
 		})
 	}
+}
+
+// testDriveOnAnApp drives a page the framework rendered: an h.Input whose
+// beforeinput handler rejects digits and an animated list reordered by a drag.
+func testDriveOnAnApp(t *testing.T, s *session) {
+	var opened struct {
+		SessionID string `json:"sessionId"`
+	}
+	s.ok(t, "fw_browser_open", map[string]any{"url": "/input", "viewport": map[string]any{"width": 800, "height": 600}}, &opened)
+	s.sid = opened.SessionID
+	defer s.call(t, "fw_browser_close", map[string]any{"sessionId": s.sid})
+	want := func(key, value string) {
+		t.Helper()
+		s.ok(t, "fw_wait_for", map[string]any{"condition": "signalEquals", "key": key, "value": value}, nil)
+	}
+	want("order", "A,B,C")
+	s.drive(t, map[string]any{"type": "type", "selector": "#nodigit", "text": "a1b2c", "perKey": true})
+	want("letters", "abc")
+	s.drive(t, map[string]any{"type": "assertText", "selector": "#nodigit", "text": "abc"})
+	// Dropped on the last row's middle, the first row moves to the end.
+	s.drive(t, map[string]any{"type": "drag", "selector": "#rowA", "toSelector": "#rowC", "steps": 6})
+	want("order", "B,C,A")
 }
 
 // latestReport waits until the fixture's newest report for tag passes check.
