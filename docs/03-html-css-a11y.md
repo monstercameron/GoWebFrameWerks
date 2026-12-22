@@ -191,7 +191,7 @@ func statusChip(active *rx.Signal[bool], pct *rx.Signal[float64]) h.Node {
 - `a11y.UseID(ctx, prefix)` generates deterministic IDs identical across SSR and client hydration (for `for` / `aria-describedby` wiring).
 - `a11y.Announce(ctx, msg, a11y.Polite)` pushes messages to an accessible ARIA live region.
 - `a11y.FocusTrap(ctx, &modalRef, a11y.FocusTrapOpts{...})` traps Tab/Shift+Tab focus inside modals and restores focus on release.
-- `a11y.SkipLink("main-content", "Skip to main content")` renders a keyboard-accessible skip link.
+- `a11y.SkipLink("main-content", "Skip to main content")` renders a keyboard-accessible skip link. Its focused colors, radius and padding read the `--fw-fg`, `--fw-bg`, `--fw-radius-sm` and `--fw-space-sm`/`--fw-space-md` theme tokens, so it follows the theme and dark mode; without those tokens it falls back to the original values. `a11y.SkipLinkWith(target, label, css.Style(...))` adds an override applied after the default style.
 - `a11y.MoveFocusOnRoute(ctx, "h1")` manages focus after route transitions (or enable globally via `router.WithA11yFocus()`).
 - **Headless WAI-ARIA widgets:** `a11y.NewDialog`, `a11y.NewTabs`, `a11y.NewMenu`, `a11y.NewCombobox`, and `a11y.NewTooltip` provide complete keyboard navigation, ARIA attributes, focus trapping, and SSR/CSR parity with zero prescribed styling (see [10 — End-to-End Full-Stack Tutorial](10-end-to-end-tutorial.md) for `NewDialog` and `NewTabs` in action).
 
