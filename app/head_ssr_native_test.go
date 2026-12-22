@@ -71,3 +71,30 @@ func TestSSRDocumentEmitsLinkAndMetaMedia(t *testing.T) {
 		}
 	}
 }
+
+// TestSSRDocumentPrePaintScriptBeforeStyles checks that a head.PrePaint
+// directive renders one nonced script ahead of the document styles.
+func TestSSRDocumentPrePaintScriptBeforeStyles(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/", func(context.Context, *router.Context) h.Node {
+		return h.Div(
+			head.PrePaint("data-theme",
+				head.WithPrePaintStorage("theme"),
+				head.WithPrePaintColorScheme("light", "dark"),
+				head.WithPrePaintValues("light", "dark")),
+			h.T("home"),
+		)
+	})
+	body := renderSSRDocument(t, mux, "/")
+	script := strings.Index(body, `<script nonce="testnonce">(function(list)`)
+	style := strings.Index(body, `<style`)
+	if script < 0 {
+		t.Fatalf("SSR document lacks the nonced pre-paint script: %s", body)
+	}
+	if style < 0 || script > style {
+		t.Fatalf("pre-paint script at %d is not before the styles at %d", script, style)
+	}
+	if strings.Count(body, `"a":"data-theme"`) != 1 {
+		t.Fatalf("pre-paint data missing or repeated")
+	}
+}

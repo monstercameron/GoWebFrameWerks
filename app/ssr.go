@@ -1650,6 +1650,10 @@ func (a *App) buildDocumentSlots(
 
 	var headItems []h.Item
 	if hc != nil {
+		// The pre-paint script goes first, so it runs before any stylesheet.
+		if pre := hc.RenderPrePaint(nonce); pre != "" {
+			headItems = append(headItems, h.RawHTML(sanitize.TrustedHTML(pre)))
+		}
 		if rendered := hc.RenderHTML(); rendered != "" {
 			headItems = append(headItems, h.RawHTML(sanitize.TrustedHTML(rendered)))
 		}
@@ -1667,6 +1671,12 @@ func (a *App) buildDocumentSlots(
 		if size := assets.sizes[assets.wasm]; size > 0 {
 			headItems = append(headItems, h.Meta(h.Name("fw-wasm-size"), h.Content(strconv.FormatInt(size, 10))))
 		}
+		// fw-load tells the loader when to start the download and marks the
+		// SSR priority. fw-wasm carries the URL, which the preload used to supply.
+		headItems = append(headItems,
+			h.Meta(h.Name("fw-load"), h.Content(a.clientLoadMode().String())),
+			h.Meta(h.Name("fw-wasm"), h.Content("/_fw/assets/"+assets.wasm)),
+		)
 	}
 	if requestID != "" {
 		headItems = append(headItems, h.Meta(h.Name("fw-request-id"), h.Content(requestID)))
@@ -1677,13 +1687,20 @@ func (a *App) buildDocumentSlots(
 
 	var preloadNode h.Node = h.None()
 	if assets.wasm != "" {
-		attrs := []h.Item{
-			h.Rel("preload"),
-			h.As("fetch"),
-			h.Href("/_fw/assets/" + assets.wasm),
-			h.CrossOrigin("anonymous"),
+		// Under a deferred WithClientLoad the loader starts the download itself,
+		// so the preload is omitted: a preload would download the module early
+		// and the loader's later fetch would then be a second download, or
+		// Chrome would warn that the preload was not used.
+		if a.clientLoadMode() == LoadEager {
+			attrs := []h.Item{
+				h.Rel("preload"),
+				h.As("fetch"),
+				h.Href("/_fw/assets/" + assets.wasm),
+				h.CrossOrigin("anonymous"),
+				h.Attr("fetchpriority", "low"),
+			}
+			preloadNode = h.Elem("link", attrs...)
 		}
-		preloadNode = h.Elem("link", attrs...)
 	}
 
 	styleAttrs := []h.Item{h.Data("fw-css", "")}

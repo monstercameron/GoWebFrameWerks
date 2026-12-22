@@ -215,6 +215,20 @@ head.Link("manifest", "/site.webmanifest")
 
 A `rel` outside the list, or an unsafe `href`, produces no tag. `head.MetaMedia(name, content, media)` emits a `<meta>` keyed by name and media, so light and dark `theme-color` tags can coexist: `head.MetaMedia("theme-color", "#ffffff", "(prefers-color-scheme: light)")`. Both work in SSR and in the client head manager, which updates them on hydration without duplicating the server tags.
 
+### Theme Before First Paint (`head.PrePaint`)
+
+A theme chosen on the client (localStorage, a cookie, or `prefers-color-scheme`) can be set on `<html>` before the first paint, so the page never flashes the wrong theme. Put the directive in the root layout:
+
+```go
+head.PrePaint("data-theme",
+	head.WithPrePaintStorage("theme"),
+	head.WithPrePaintColorScheme("light", "dark"),
+	head.WithPrePaintValues("light", "dark"),
+	head.WithPrePaintFallback("light"))
+```
+
+The value comes from the first of: the stored value, when it equals one of the values listed in `WithPrePaintValues`; the color scheme; the fallback. `WithPrePaintCookie` reads a cookie instead of localStorage. The attribute can be `data-*`, `class` (the chosen value is added and the other listed values are removed) or `color-scheme`. The framework writes one `<script>` with the page's CSP nonce ahead of the styles. The application supplies only data, never script text. A stored value that is not listed is ignored, a throwing storage falls back, and hydration leaves the attribute alone. The script runs once per document load, and only SSR and streamed documents carry it: the CSR shell has no page head, so the directive does nothing there.
+
 ### Shared Client/Server Validation (`validate`)
 
 Define a zero-reflection `validate.Schema[T]` once and reuse it in both RPC server handlers and reactive `validate.NewForm(ctx, initial, schema)` UI forms. Server-returned field errors map straight back into per-field signals with `form.ApplyRPCError(err)`:

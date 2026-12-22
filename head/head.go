@@ -276,6 +276,8 @@ type Collector struct {
 	linkOrder      []linkKey
 	metaMedia      map[metaMediaKey]string
 	metaMediaOrder []metaMediaKey
+	prePaints      map[string]prePaintSpec
+	prePaintOrder  []string
 	jsonld         []string
 	htmlAttrs      []Attr
 	bodyAttrs      []Attr
@@ -377,6 +379,8 @@ func (c *Collector) Add(d view.HeadDirective) {
 		c.addLink(d)
 	case "metaMedia":
 		c.addMetaMedia(d)
+	case "prePaint":
+		c.addPrePaint(d)
 	case "jsonld":
 		if d.Value != "" {
 			c.jsonld = append(c.jsonld, escapeJSONLD(d.Value))
