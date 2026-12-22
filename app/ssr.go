@@ -1473,7 +1473,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	}
 	status = httpStatusForRenderErr(status, renderErr)
 
-	sink := css.NewSink(a.globalCSS...)
+	sink := css.NewSink(a.documentGlobalCSS()...)
 	hc := head.NewCollector()
 	portalSlots := make(map[string]*strings.Builder)
 	r1 := newSSRRenderer(a, sink, hc, portalSlots, false)
@@ -1608,6 +1608,18 @@ func (a *App) buildBootJSON(
 		return nil
 	}
 	return raw
+}
+
+// documentGlobalCSS returns the global CSS rules of an SSR document: the app's
+// own rules, plus the @view-transition rule when WithViewTransition is set, so
+// a full page load animates like a client navigation.
+func (a *App) documentGlobalCSS() []css.GlobalRule {
+	if a.mux == nil || !a.mux.ViewTransition() {
+		return a.globalCSS
+	}
+	rules := make([]css.GlobalRule, 0, len(a.globalCSS)+1)
+	rules = append(rules, a.globalCSS...)
+	return append(rules, css.ViewTransition(css.ViewTransitionNavigationAuto))
 }
 
 // documentMountNode returns the client mount node. It is marked data-fw-root only when

@@ -182,7 +182,7 @@ func (a *App) renderToStreamWithOpts(
 	status = httpStatusForRenderErr(status, renderErr)
 
 	// Pass 1: shell render with streaming Suspense boundaries.
-	sink := css.NewSink(a.globalCSS...)
+	sink := css.NewSink(a.documentGlobalCSS()...)
 	hc := head.NewCollector()
 	portalSlots := make(map[string]*strings.Builder)
 	var pending []ssrPendingSuspense

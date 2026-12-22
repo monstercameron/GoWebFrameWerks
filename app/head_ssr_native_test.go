@@ -26,6 +26,26 @@ func renderSSRDocument(t *testing.T, mux *router.Mux, path string) string {
 	return rec.Body.String()
 }
 
+// TestSSRDocumentEmitsViewTransitionWithOption covers #165: with
+// router.WithViewTransition the SSR document carries the top-level
+// @view-transition rule, and without it the document does not.
+func TestSSRDocumentEmitsViewTransitionWithOption(t *testing.T) {
+	const rule = "@view-transition{navigation:auto}"
+	page := func(context.Context, *router.Context) h.Node { return h.Div(h.T("home")) }
+
+	on := router.New(router.WithViewTransition())
+	on.Handle("/", page)
+	if body := renderSSRDocument(t, on, "/"); !strings.Contains(body, rule) {
+		t.Fatalf("SSR document with WithViewTransition lacks %q", rule)
+	}
+
+	off := router.New()
+	off.Handle("/", page)
+	if body := renderSSRDocument(t, off, "/"); strings.Contains(body, "@view-transition") {
+		t.Fatal("SSR document without WithViewTransition carries @view-transition")
+	}
+}
+
 // TestSSRDocumentEmitsLinkAndMetaMedia covers #159 on the server: link and
 // media-qualified meta directives render into the document head.
 func TestSSRDocumentEmitsLinkAndMetaMedia(t *testing.T) {

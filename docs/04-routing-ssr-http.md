@@ -8,7 +8,7 @@ GoWebFrameWerks pairs a Go 1.22+ `net/http.ServeMux`-aligned client/server route
 
 Create a router with `router.New(opts...)`. Supported `MuxOption`s:
 
-- `router.WithViewTransition()` — wraps client navigations in the browser View Transitions API when available.
+- `router.WithViewTransition()` — wraps client navigations in the browser View Transitions API when available, and makes the SSR document emit `@view-transition { navigation: auto; }` so full page loads animate too.
 - `router.WithA11yFocus()` — moves focus cleanly on route transitions.
 - `router.WithHashMode()` — uses `#/path` hash routing for static hosts without SPA rewrites (cannot be combined with SSR; doing so raises `FW-ROUTER-HASH-WITH-SSR`).
 
