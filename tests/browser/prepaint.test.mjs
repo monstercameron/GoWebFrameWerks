@@ -324,10 +324,13 @@ describe("head.PrePaint in real Chromium", () => {
     throw new Error(`timed out waiting for ${expr}`);
   }
 
-  async function loadTheme(url, emulatedScheme) {
+  // paint: also wait for Chrome to report the first contentful paint, which can
+  // come after the app has mounted.
+  async function loadTheme(url, emulatedScheme, { paint = false } = {}) {
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: emulatedScheme }] });
     await navigate(url);
     await waitFor("window.__FW_MOUNTED__ === true || !!window.__FW_MOUNT_ERR__");
+    if (paint) await waitFor("window.__PP__.fcpAt !== null");
     return cdp.evaluate(`JSON.stringify({
       st: window.__PP__,
       attr: document.documentElement.getAttribute("data-theme"),
@@ -338,10 +341,12 @@ describe("head.PrePaint in real Chromium", () => {
   test("stored dark theme is set before first paint, survives hydration, and raises no CSP violation", async () => {
     await navigate(`${srv.base}/empty`);
     await cdp.evaluate(`localStorage.setItem("theme", "dark")`);
-    const r = await loadTheme(`${srv.base}/`, "light");
+    const r = await loadTheme(`${srv.base}/`, "light", { paint: true });
     expect(r.mountErr).toBe(null);
     expect(r.st.setValue).toBe("dark");
-    expect(r.st.fcpAt !== null && r.st.setAt !== null && r.st.setAt <= r.st.fcpAt).toBe(true);
+    if (r.st.setAt === null || r.st.setAt > r.st.fcpAt) {
+      throw new Error(`theme set at ${r.st.setAt} ms, first paint at ${r.st.fcpAt} ms: want it set before the paint`);
+    }
     expect(r.st.fcpValue).toBe("dark");
     expect(r.attr).toBe("dark");
     expect(r.st.violations).toEqual([]);
