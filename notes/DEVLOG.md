@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.23.1 — Generic Code Compiled Once (`2026-12-23`)
+
+- Go compiles a generic function again for every type with another memory layout, so locking, dirty checks and key maps were repeated for each `Memo`, `Field` and `KeyedList` type (#251). They moved to structs without type parameters, or with only the key type. What is left per type reads, writes and compares a value. With 110 types the Wasm file went from 8,093,423 to 5,466,064 bytes, and from 1,242,230 to 1,053,491 with gzip.
+- The price is a second pass over the keys in `SetAll`, which copies them before it plans. On windows/arm64, creating 1,000 rows went from 80 to 105 us, and replacing them did not change. Two runs one after the other had shown `Field.Set` 64% slower; alternating the old and the new binary showed 8%.
+- `inMemoEvalStack` finds a memo evaluation by the name of a function on the stack, so it had to follow the move to `compNode.evaluateMemo`.
+
+---
+
 ## v1.23.0 — One Build Per Page (`2026-12-23`)
 
 - A page built twice (#253). An effect made by a page function runs before the page is committed. At that moment the live context holds the previous page, or on the first load a location without a pattern, so a change of the query looked like a navigation to another page. The request scope now holds such calls and makes them again after the mount. It holds the call and not the address, because two calls of `SetQuery` must add up.

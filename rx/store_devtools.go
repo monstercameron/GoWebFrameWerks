@@ -34,6 +34,9 @@ func (s *Store[T]) SetDebugNameWithSummary(ctx context.Context, name string, sum
 	s.mu.Lock()
 	prevName := s.name
 	s.name = name
+	if s.devVal == nil {
+		s.devVal = func() any { return s.val }
+	}
 	initial := s.val
 	s.mu.Unlock()
 

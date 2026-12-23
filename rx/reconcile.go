@@ -20,7 +20,7 @@ type ReconcileStats struct {
 // notifications; changed rows update in-place; added/removed/reordered keys update
 // list order with minimal allocations.
 func Reconcile[K comparable, T comparable](ctx context.Context, list *KeyedList[K, T], fresh []T) ReconcileStats {
-	return ReconcileEqual(ctx, list, fresh, func(a, b T) bool { return a == b })
+	return ReconcileEqual(ctx, list, fresh, equalComparable[T])
 }
 
 // ReconcileEqual diffs fresh against list by key inside a single reactive Batch using
@@ -39,7 +39,7 @@ func ReconcileEqual[K comparable, T any](
 		if list.eq != nil {
 			eq = list.eq
 		} else {
-			eq = func(_, _ T) bool { return false }
+			eq = neverEqual[T]
 		}
 	}
 	var stats ReconcileStats
@@ -287,7 +287,7 @@ func reconcileKeyedList[K comparable, T any](
 
 			for _, u := range updates {
 				if u.idxSig != nil {
-					syncIndexSig(u.row, u.idxSig)
+					syncIndexSig(&u.row.keyedRowCore, u.idxSig)
 				}
 				if u.hasVal {
 					l.applyRowValForce(u)
@@ -478,7 +478,7 @@ func reconcileKeyedList[K comparable, T any](
 
 	for _, u := range updates {
 		if u.idxSig != nil {
-			syncIndexSig(u.row, u.idxSig)
+			syncIndexSig(&u.row.keyedRowCore, u.idxSig)
 		}
 		if u.hasVal {
 			l.applyRowValForce(u)

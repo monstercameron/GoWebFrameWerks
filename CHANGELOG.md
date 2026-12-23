@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.23.1] - 2026-12-23
+
+### Changed
+
+- `rx`: the parts of `Memo.Get`, `Field` and `KeyedList.SetAll` that do not depend on the type are compiled once instead of for every type. A test program with 40 memo types, 40 store fields and 30 list types is 32% smaller, and 15% smaller when compressed. Reading a memo is about a third faster. Setting a store field takes 8 to 16% longer, and creating a list takes about 25 ns more per row (#251).
+
 ## [1.23.0] - 2026-12-23
 
 A page that writes its state to the address is built once, a page can send the visitor elsewhere during the first load, and tests can send a key from a text field. Application code builds as before. Read [Migrating to v1.23.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1230) for the small behaviour changes.
