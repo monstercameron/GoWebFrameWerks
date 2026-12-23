@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.21.0",
+  "currentVersion": "1.22.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -5753,6 +5753,205 @@
           "package": "cmd/fw",
           "topic": "fw dev without an app server",
           "hint": "Pages answer 500 with the reason instead of 200."
+        }
+      ]
+    },
+    {
+      "version": "1.22.0",
+      "date": "2026-12-22",
+      "summary": "Markdown as elements, also while it streams in; service workers that switch versions safely; the visible part of the page above an on-screen keyboard; focus traps with several parts; drag types before the drop; and a stricter testkit.",
+      "added": [
+        {
+          "package": "a11y",
+          "symbol": "TrapPart",
+          "kind": "func",
+          "summary": "Makes an element part of every open focus trap, such as a message that appears over a dialog."
+        },
+        {
+          "package": "a11y",
+          "symbol": "FocusTrapOpts.Also",
+          "kind": "field",
+          "summary": "Further elements that belong to the trap; DialogOptions and DrawerOptions have it too."
+        },
+        {
+          "package": "h",
+          "symbol": "Event.DataTypes",
+          "kind": "method",
+          "summary": "The types of what a drag, drop or paste carries, known before the drop."
+        },
+        {
+          "package": "h",
+          "symbol": "Event.HasFiles",
+          "kind": "method",
+          "summary": "Reports whether a drag, drop or paste carries files, before the drop too."
+        },
+        {
+          "package": "h",
+          "symbol": "Event.SetDropEffect",
+          "kind": "method",
+          "summary": "Sets what the pointer shows while something is dragged over an element."
+        },
+        {
+          "package": "h",
+          "symbol": "DropEffect",
+          "kind": "type",
+          "summary": "What the pointer shows during a drag: DropNone, DropCopy, DropLink or DropMove."
+        },
+        {
+          "package": "testkit",
+          "symbol": "EventData.DataTypes",
+          "kind": "field",
+          "summary": "What dataTransfer.types holds in a simulated drag."
+        },
+        {
+          "package": "testkit",
+          "symbol": "TestDOM.DropEffect",
+          "kind": "method",
+          "summary": "What a handler last passed to h.Event.SetDropEffect."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "Nodes",
+          "kind": "func",
+          "summary": "Renders Markdown as elements, in the browser and on the server, without raw HTML."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "Live",
+          "kind": "func",
+          "summary": "Shows Markdown that streams in; blocks that have not changed keep their elements."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "WithHeadingLevel",
+          "kind": "func",
+          "summary": "Sets the level that a top-level heading becomes."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "WithImages",
+          "kind": "func",
+          "summary": "Chooses between an image and a link to it."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "WithIDPrefix",
+          "kind": "func",
+          "summary": "Puts a prefix before heading IDs, for several texts on one page."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "WithBareLinks",
+          "kind": "func",
+          "summary": "Turns links for bare URLs on or off."
+        },
+        {
+          "package": "content/markdown",
+          "symbol": "WithCodeLabel",
+          "kind": "func",
+          "summary": "Sets the accessible name of code blocks."
+        },
+        {
+          "package": "web/device",
+          "symbol": "ResizeImage",
+          "kind": "func",
+          "summary": "Makes a picture held as bytes smaller and upright, and removes its metadata."
+        },
+        {
+          "package": "web/device",
+          "symbol": "WithImageResizeProvider",
+          "kind": "func",
+          "summary": "Supplies the results of ResizeImage in tests."
+        },
+        {
+          "package": "web/observers",
+          "symbol": "VisualViewport",
+          "kind": "func",
+          "summary": "Follows the visible part of the page and how much an on-screen keyboard covers."
+        },
+        {
+          "package": "web/observers",
+          "symbol": "Mocks.SetVisualViewport",
+          "kind": "method",
+          "summary": "Sets the visible part of the page in tests."
+        },
+        {
+          "package": "web/pwa",
+          "symbol": "ServerConfig.Shell",
+          "kind": "field",
+          "summary": "The page that answers every navigation from the store of the running version."
+        },
+        {
+          "package": "web/pwa",
+          "symbol": "ServerConfig.Network",
+          "kind": "field",
+          "summary": "Path prefixes that the service worker never touches."
+        },
+        {
+          "package": "web/pwa",
+          "symbol": "ServerConfig.Files",
+          "kind": "field",
+          "summary": "Files that are stored all or none, checked against a SHA-256."
+        },
+        {
+          "package": "web/pwa",
+          "symbol": "ServerConfig.CacheName",
+          "kind": "field",
+          "summary": "A prefix for the caches of this app, for several apps on one origin."
+        },
+        {
+          "package": "web/pwa",
+          "symbol": "File",
+          "kind": "type",
+          "summary": "One file for ServerConfig.Files."
+        },
+        {
+          "package": "web/pwa",
+          "symbol": "Registration.State",
+          "kind": "method",
+          "summary": "Whether a version is installing, waiting, active or failed, with the reason."
+        },
+        {
+          "package": "web/pwa",
+          "symbol": "Controller.SetWorkerState",
+          "kind": "method",
+          "summary": "Simulates a worker state in native tests."
+        },
+        {
+          "package": "web/pwa",
+          "symbol": "ErrUpdateReplaced",
+          "kind": "var",
+          "summary": "The waiting version was discarded before it took over."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "testkit",
+          "topic": "Selectors",
+          "hint": "A selector that testkit cannot evaluate fails the test. The operators ^=, $=, *=, ~= and |= work."
+        },
+        {
+          "package": "testkit",
+          "topic": "Flush",
+          "hint": "Flush, queries and actions wait for a drawing on another goroutine."
+        },
+        {
+          "package": "web/pwa",
+          "topic": "ApplyUpdate",
+          "hint": "It blocks until the new version controls the page. Call it in app.Go with a deadline, then reload."
+        },
+        {
+          "package": "web/pwa",
+          "topic": "Visited pages",
+          "hint": "The service worker does not store them any more. Name the pages to keep in PrecacheURLs, or set Shell."
+        },
+        {
+          "package": "web/observers",
+          "topic": "Mocks",
+          "hint": "Mock updates are not delivered for a value that a browser cannot observe, such as a string. Use a *h.ElRef."
         }
       ]
     }

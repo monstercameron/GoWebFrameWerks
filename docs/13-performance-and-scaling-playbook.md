@@ -147,7 +147,7 @@ func RestoreInScaleBinary(ctx context.Context) map[string]string {
 
 ## Rule 4: Eliminate Bulk Mount Stalls (`virtual.List` & `router.KeepAlive`)
 
-As documented honestly in [08 — Examples & Benchmarks](08-examples-and-benchmarks.md), once mounted, GoWebFrameWerks incremental updates average **`2.85x` faster than fair `React.memo` React 19.2.4** (and up to **`11.12x`** on keyed swaps; the previous release's CI run `50994261222`), while mounting 1,000+ unvirtualized keyed rows in one shot incurs per-row reactive owner and binding allocation overhead (`krause-create-1k`).
+As documented honestly in [08 — Examples & Benchmarks](08-examples-and-benchmarks.md), once mounted, GoWebFrameWerks incremental updates average **`3.37x` faster than fair `React.memo` React 19.2.4** (and up to **`13.03x`** on keyed swaps; the previous release's CI run `51078085942`), while mounting 1,000+ unvirtualized keyed rows in one shot incurs per-row reactive owner and binding allocation overhead (`krause-create-1k`).
 
 Apply three rules so users never hit bulk-mount latency:
 

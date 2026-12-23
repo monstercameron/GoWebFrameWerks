@@ -144,16 +144,19 @@ In native tests, `mock.TriggerNotificationClick(i)` adds the address to `mock.Op
 `app.WithPWA` serves `/sw.js`, a service worker that keeps one version of the app on the device. For an app whose router works in the browser, name the page that starts it, the program, and the addresses that belong to the server:
 
 ```go
-app.WithPWA(pwa.ServerConfig{
-	Name:      "My App",
-	BuildHash: buildHash, // must change with every deploy
-	CacheName: "myapp-",
-	Shell:     "/index.html",
-	Network:   []string{"/api/", "/console/"},
-	Files: []pwa.File{
-		{URL: "/app.wasm", From: "/app.wasm.gz", SHA256: wasmGzipSHA256},
-	},
-})
+// buildHash must change with every deploy.
+func offlineApp(buildHash, wasmGzipSHA256 string) app.HandlerOption {
+	return app.WithPWA(pwa.ServerConfig{
+		Name:      "My App",
+		BuildHash: buildHash,
+		CacheName: "myapp-",
+		Shell:     "/index.html",
+		Network:   []string{"/api/", "/console/"},
+		Files: []pwa.File{
+			{URL: "/app.wasm", From: "/app.wasm.gz", SHA256: wasmGzipSHA256},
+		},
+	})
+}
 ```
 
 - **`Shell` answers every navigation**, also to an address that was never visited, from the store of the running version. List in `Network` every path prefix whose pages, downloads or sign-in callbacks come from the server: the worker does not touch requests under them. A navigation to an address in `Files`, or under `/_fw/`, does not get the shell either.

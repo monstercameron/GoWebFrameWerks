@@ -160,14 +160,19 @@ Security is enforced at the builder boundary with zero reflection and zero `rege
 `markdown.Render` returns one string of sanitized HTML. For text that arrives while the page is open, such as notes, imported files or the answer of an assistant, use `markdown.Nodes` or `markdown.Live`. Both build in `js/wasm` and in native code, so a server and `testkit` render the same elements.
 
 ```go
-// Text that is shown once.
-body, meta, err := markdown.Nodes(ctx, src, markdown.WithHeadingLevel(3))
+// note shows text that does not change.
+func note(ctx context.Context, src []byte) (h.Node, error) {
+	body, _, err := markdown.Nodes(ctx, src, markdown.WithHeadingLevel(3))
+	return body, err
+}
 
-// Text that grows. answer is an *rx.Signal[string].
-view := markdown.Live(ctx, answer.Get,
-	markdown.WithHeadingLevel(3),
-	markdown.WithIDPrefix("answer-12-"),
-	markdown.WithImages(markdown.ImagesAsLinks))
+// answerView shows text that grows while it streams in.
+func answerView(ctx context.Context, answer *rx.Signal[string]) h.Node {
+	return markdown.Live(ctx, answer.Get,
+		markdown.WithHeadingLevel(3),
+		markdown.WithIDPrefix("answer-12-"),
+		markdown.WithImages(markdown.ImagesAsLinks))
+}
 ```
 
 - **Same document as `Render`:** the parser, the link rules (`sanitize.URL`), the heading IDs, `Meta` and the 4 MiB limit (`markdown.ErrTooLarge`) are shared. HTML in the source is shown as text, and no raw HTML is inserted.
