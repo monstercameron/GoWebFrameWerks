@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.23.0",
+  "currentVersion": "1.23.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -5989,6 +5989,16 @@
           "summary": "Says that a key dispatched on the document or window came from a text field."
         }
       ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.23.1",
+      "date": "2026-12-23",
+      "summary": "Generic rx code is shared between types, which makes Wasm programs smaller. No exported symbol changed.",
+      "added": [],
       "deprecated": [],
       "renamed": [],
       "breaking": [],
