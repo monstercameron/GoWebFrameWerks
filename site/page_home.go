@@ -199,7 +199,7 @@ func textRows(data string) [][]string {
 }
 
 func measuredSection(ctx context.Context) h.Node {
-	return specSection(ctx, "Measured", "Headless Chromium against vanilla JS and React 19.2.4 with React.memo. Recorded on Linux CI with the "+benchBuild+" build, median of five runs; every scenario verifies an identical DOM. That run failed its regression gate; see the benchmarks page.",
+	return specSection(ctx, "Measured", "Headless Chromium against vanilla JS and React 19.2.4 with React.memo. Recorded on Linux CI with the "+benchBuild+" build, median of five runs; every scenario verifies an identical DOM. That run failed its regression gate and passed when it was repeated; see the benchmarks page.",
 		ruledTable(ctx, "Measured results", true, []widgets.Column[[]string]{
 			col("measure", "Measure", 0, widgets.Column[[]string]{RowHeader: true}),
 			col("result", "Result", 1, widgets.Column[[]string]{Look: widgets.LookFigure}),
