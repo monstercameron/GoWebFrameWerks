@@ -33,8 +33,10 @@ func WithReplace() NavOption {
 	return navOptionFn(func(c *navConfig) { c.replace = true })
 }
 
-// WithScroll controls whether navigation scrolls to the top (or saved scroll
-// position) after committing.
+// WithScroll controls whether navigation scrolls after committing: to the element
+// the fragment names, or else to the top. Without this option a navigation to
+// another page scrolls, one that changes only the query or fragment of the page
+// scrolls to a fragment but never to the top, and SetQuery does not scroll.
 func WithScroll(scroll bool) NavOption {
 	return navOptionFn(func(c *navConfig) {
 		c.scroll = scroll

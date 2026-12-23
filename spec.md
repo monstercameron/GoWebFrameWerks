@@ -596,6 +596,7 @@ func OnBeforeLeave(ctx context.Context, guard func(to Location) bool)
 // Context methods: PathValue(t, k), PeekPathValue(k), Path(t), Location(t), Query(t, k), PeekQuery(k),
 //                  QueryAll(t, k), Navigate(to, opts...), SetQuery(k, v, opts...), Back(), Forward(), IsNavigating(t)
 // NavOptions: WithReplace(), WithScroll(bool), WithoutStickyQuery(), WithMergeQuery()
+// SetQuery keeps the scroll position unless WithScroll(true) is given
 ```
 
 - **Flattened Global `ServeMux` Table & Trailing-Slash Delta:** All `Layout` and `Prefix` groups compile into **one global Go 1.22+ `ServeMux`-precedence table** attaching each leaf's `[layouts, guards]` chain—panicking on cross-layout conflicts and rejecting HTTP method/host prefixes. **Intentional `net/http.ServeMux` Delta:** unlike `net/http.ServeMux` (where `/dashboard/` registers a subtree wildcard), `router.Mux` folds trailing slashes canonically (`/dashboard/` → `/dashboard`, while `/` stays catch-all and `/{$}` is exact root) so SPA group roots never trigger trailing-slash redirect loops; covered by `FuzzParsePatternAndMatch` + `FuzzSafeLocalRedirect` and differential alignment checks against `net/http.ServeMux` for non-trailing-slash patterns.

@@ -68,7 +68,9 @@ func (c *Context) QueryAll(t *rx.Track, k string) []string {
 }
 
 // SetQuery updates query parameter k to v (or removes k when v == "") and navigates
-// to the resulting URL.
+// to the resulting URL. It changes something on the page that is being read, so it
+// keeps the scroll position; pass WithScroll(true) to scroll as Navigate to another
+// page does.
 func (c *Context) SetQuery(k, v string, opts ...NavOption) {
 	if c == nil || k == "" {
 		return
@@ -76,7 +78,8 @@ func (c *Context) SetQuery(k, v string, opts ...NavOption) {
 	cur := c.here()
 	nextQuery := setQueryParam(cur.RawQuery, k, v)
 	target := formatURL(cur.Path, nextQuery, cur.Hash)
-	c.Navigate(target, opts...)
+	// The options of the caller come last, so that WithScroll(true) wins.
+	c.Navigate(target, append([]NavOption{WithScroll(false)}, opts...)...)
 }
 
 func copyStrings(in []string) []string {
