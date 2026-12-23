@@ -148,6 +148,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	initialURL := currentWindowURL(rt.js.win, a.mux != nil && a.mux.HashMode())
 
 	pages := clientmount.NewPages(rootCtx, rootOwner)
+	var rc *router.Context
 	swapPage := func(node h.Node, res *router.MatchResult, hydrate bool) {
 		pageCtx := pages.Enter(res)
 
@@ -165,10 +166,24 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 				// Render again under the new owner: nodes built under the
 				// disposed owner would leave render-time effects dead.
 				if res != nil {
+					prevPath := ""
+					if rc != nil {
+						prevPath = rc.Path(rx.Untracked())
+					}
 					if fresh, rerr := res.Render(pageCtx); rerr == nil {
 						node = fresh
 					} else {
 						rt.reportError(pageCtx, rerr)
+					}
+					if rc != nil {
+						if rc.Path(rx.Untracked()) != prevPath {
+							if po := res.PageOwner(); po != nil {
+								po.Dispose()
+							}
+							return
+						}
+						res.Location = rc.Location(rx.Untracked())
+						rc.CommitMatch(res)
 					}
 				}
 				_, _ = mountRootNode(pageCtx, rt, mountEl, node)
@@ -188,7 +203,6 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		}
 	}
 
-	var rc *router.Context
 	if a.mux != nil {
 		rc = pages.BindRouter(a.mux, initialURL, onCommit)
 		if hasBoot && !versionSkew && len(boot.routeLoaders) > 0 {

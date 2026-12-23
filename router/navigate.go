@@ -20,6 +20,9 @@ func (c *Context) dispose() {
 	c.activePageOwner = nil
 	c.activeLifecycle = nil
 	c.activeNode = nil
+	c.pendingHeld = nil
+	c.pendingHeldPath = ""
+	c.pendingHeldOwner = nil
 	var modalCleanup func()
 	if c.modal != nil {
 		modalCleanup = c.modal.disposeLocked(c, activeOwner, activeLC)
@@ -356,15 +359,23 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		if kaEvictCleanup != nil {
 			kaEvictCleanup()
 		}
-		c.arrive(scope, res.Location, modalSignals)
+		heldOwner := c.arrive(scope, res.Location, modalSignals, pageOwner)
+		if c.supersededAfterCommit(myID, res.Location.Path, pageOwner) {
+			return
+		}
 		if commitHC != nil {
 			commitHC.commit(res.Location, res, node, cfg)
+		}
+		if c.supersededAfterCommit(myID, res.Location.Path, pageOwner) {
+			return
 		}
 		if activeLC != nil {
 			activeLC.activate()
 		}
 		c.recordRawNav(res.Location.Path, int64(time.Now().Sub(navStart)), dataNs, renderNs, prefetchHit, false)
-		c.releaseNavigations(scope, pageOwner)
+		if !c.supersededAfterCommit(myID, res.Location.Path, pageOwner) {
+			c.releaseNavigations(pageOwner, heldOwner)
+		}
 	}
 
 	if vt := c.mux.root.cfg.startViewTransition; vt != nil {
