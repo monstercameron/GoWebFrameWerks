@@ -152,8 +152,31 @@ Security is enforced at the builder boundary with zero reflection and zero `rege
 - **URL attributes (`href`, `src`, `action`, `formaction`, `xlink:href`):** Automatically pass through `sanitize.URL`, blocking `javascript:`, `vbscript:`, and unsafe `data:` URIs (`FW-SEC-UNSAFE-URL`). Only audited `h.UnsafeURL(attr, raw)` bypasses URL filtering (flagged by `fw vet` via `FW-VET-UNSAFE-URL`).
 - **Blocked attributes:** Inline event handlers (`on*`) and `srcdoc` are rejected by `sanitize.IsBlockedAttr` (`FW-SEC-UNSAFE-ATTR`). Use typed `h.On*` / `h.Click` / `h.Submit` instead.
 - **HTML injection guard:** `h.RawHTML` accepts **only** `sanitize.SafeHTML`, produced via `sanitize.HTML(raw, sanitize.DefaultPolicy())` (or audited `sanitize.TrustedHTML`). Passing a raw `string` fails at compile time.
-- **Long-form rich text (Markdown output):** `sanitize.ProsePolicy()` is `DefaultPolicy` plus what Markdown renderers emit and `DefaultPolicy` drops: `id`, `class`, `figure`, `del`, `sup`, `details`/`summary`, `dl`, `picture`/`source` and more. Its rules: `id` must match `[A-Za-z0-9_:-]+` (the colon keeps goldmark footnote ids), `class` tokens must start with `language-`, `lang-` or `footnote` and contain only `[A-Za-z0-9_+#-]`, and each `srcset` candidate is sanitized separately. `cite` is a URL. `DefaultPolicy` does not change. The godoc on `sanitize.ProsePolicy` covers the DOM-clobbering decision: ids are not namespaced, so a page must not rely on undeclared globals. `content/markdown` (native server builds) renders Markdown to HTML that passes this policy. Its supported syntax is listed in the `markdown.Render` godoc. Load a collection of Markdown files with `content.LoadCollection(fsys, "posts", markdown.Loader(decode, opts...), nil)`: each `Entry` then holds a `markdown.Page[T]` with `HTML sanitize.SafeHTML`, a table of contents (`Meta.TOC`, headings with unique IDs), an excerpt, a word count and a reading time. Heading IDs use ASCII letters, digits and underscores only; `markdown.WithImageSize` supplies width and height for images that have no size attribute; `markdown.ErrTooLarge` is returned for sources over 4 MiB.
+- **Long-form rich text (Markdown output):** `sanitize.ProsePolicy()` is `DefaultPolicy` plus what Markdown renderers emit and `DefaultPolicy` drops: `id`, `class`, `figure`, `del`, `sup`, `details`/`summary`, `dl`, `picture`/`source` and more. Its rules: `id` must match `[A-Za-z0-9_:-]+` (the colon keeps goldmark footnote ids), `class` tokens must start with `language-`, `lang-` or `footnote` and contain only `[A-Za-z0-9_+#-]`, and each `srcset` candidate is sanitized separately. `cite` is a URL. `DefaultPolicy` does not change. The godoc on `sanitize.ProsePolicy` covers the DOM-clobbering decision: ids are not namespaced, so a page must not rely on undeclared globals. `markdown.Render` in `content/markdown` renders Markdown to HTML that passes this policy. Its supported syntax is listed in the `markdown.Render` godoc. Load a collection of Markdown files with `content.LoadCollection(fsys, "posts", markdown.Loader(decode, opts...), nil)`: each `Entry` then holds a `markdown.Page[T]` with `HTML sanitize.SafeHTML`, a table of contents (`Meta.TOC`, headings with unique IDs), an excerpt, a word count and a reading time. Heading IDs use ASCII letters, digits and underscores only; `markdown.WithImageSize` supplies width and height for images that have no size attribute; `markdown.ErrTooLarge` is returned for sources over 4 MiB.
 - **Extending a policy:** `policy.With(tags, attrs)` returns a copy with extra names, and `policy.Clone()` returns a deep copy. Use them rather than copying the maps by hand. Dangerous names stay blocked however they are added.
+
+### Markdown at Run Time (`content/markdown`)
+
+`markdown.Render` returns one string of sanitized HTML. For text that arrives while the page is open, such as notes, imported files or the answer of an assistant, use `markdown.Nodes` or `markdown.Live`. Both build in `js/wasm` and in native code, so a server and `testkit` render the same elements.
+
+```go
+// Text that is shown once.
+body, meta, err := markdown.Nodes(ctx, src, markdown.WithHeadingLevel(3))
+
+// Text that grows. answer is an *rx.Signal[string].
+view := markdown.Live(ctx, answer.Get,
+	markdown.WithHeadingLevel(3),
+	markdown.WithIDPrefix("answer-12-"),
+	markdown.WithImages(markdown.ImagesAsLinks))
+```
+
+- **Same document as `Render`:** the parser, the link rules (`sanitize.URL`), the heading IDs, `Meta` and the 4 MiB limit (`markdown.ErrTooLarge`) are shared. HTML in the source is shown as text, and no raw HTML is inserted.
+- **Bare links:** `https://go.dev` and `www.example.com` become links in `Nodes` and `Live`. `Render` keeps them as text unless you pass `markdown.WithBareLinks(true)`.
+- **Code blocks:** each `<pre>` has `tabindex="0"`, `role="group"` and a name (`Code: go`), so the keyboard can scroll a long line into view. Translate the name with `markdown.WithCodeLabel`.
+- **Images:** `markdown.WithImages(markdown.ImagesAsLinks)` shows a link in place of each image. Loading a remote image tells its server that the page was read, so prefer links for text you did not write.
+- **Heading IDs:** an ID must be unique in the page. Give each text its own `markdown.WithIDPrefix` when a page shows several.
+- **Streaming:** `Live` keeps the elements of every block that has not changed, so a selection, the focus and a scroll position survive. A growing list, table, quote or open code block keeps its container and its earlier parts too. The text run that is growing is written again, so a selection inside that one run is lost. When later text turns a block into another one, as `---` below a paragraph makes a heading, only that block is replaced. Appended text is cheap: finished blocks are not parsed again.
+- **Limits of `Live`:** above 4 MiB it keeps the last text within the limit and reports `markdown.ErrTooLarge` to the nearest error handler, such as `h.ErrorBoundary`. It returns no `Meta`; call `Nodes` on the finished text for that.
 
 ---
 

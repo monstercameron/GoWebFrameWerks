@@ -1,5 +1,3 @@
-//go:build !js || !wasm
-
 package markdown
 
 import (
@@ -36,6 +34,9 @@ func adversarial(n int) map[string]string {
 		"long link title":     "[a](/x \"" + strings.Repeat("t", 4*n) + "\")",
 		"long line of spaces": "a" + strings.Repeat(" ", 4*n) + "b",
 		"blank line flood":    strings.Repeat("\n", 4*n),
+		"bare links":          strings.Repeat("https://a.b/( ", n),
+		"bare link openers":   strings.Repeat("(www.a", n),
+		"bare link closers":   "https://a.b/" + strings.Repeat(")", 4*n),
 	}
 }
 
@@ -55,6 +56,10 @@ func TestAdversarialInputsStayNearLinear(t *testing.T) {
 	render := func(t *testing.T, src string) time.Duration {
 		start := time.Now()
 		h, _, err := Render([]byte(src))
+		// Live does the work of Nodes, and then parses the open blocks again.
+		doc := &liveDoc{cfg: newNodesConfig(nil), ids: newIDSet(nil)}
+		doc.update(src)
+		doc.update(src + "x")
 		elapsed := time.Since(start)
 		if err != nil {
 			t.Fatal(err)

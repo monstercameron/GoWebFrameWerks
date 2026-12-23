@@ -1,5 +1,3 @@
-//go:build !js || !wasm
-
 package markdown
 
 import "strings"
@@ -26,6 +24,7 @@ const (
 // inline syntax is parsed when the document is rendered.
 type block struct {
 	kind     blockKind
+	line     int      // line, within its container, where the parser started on it
 	level    int      // heading level 1..6
 	lines    []string // paragraph lines, code lines or the heading text
 	info     string   // fenced code info string
@@ -60,6 +59,7 @@ func parseBlocks(lines []string, depth int) []*block {
 		}
 		indent := leadingSpaces(line)
 		rest := line[indent:]
+		start, added := i, len(out)
 		switch {
 		case indent >= 4:
 			var b *block
@@ -92,6 +92,9 @@ func parseBlocks(lines []string, depth int) []*block {
 			var bs []*block
 			bs, i = parseParagraph(lines, i)
 			out = append(out, bs...)
+		}
+		for _, b := range out[added:] {
+			b.line = start
 		}
 	}
 	return out
