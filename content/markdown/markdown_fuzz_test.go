@@ -3,8 +3,10 @@
 package markdown
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -44,3 +46,27 @@ func FuzzRender(f *testing.F) {
 		}
 	})
 }
+
+// FuzzNodes checks what must hold for the elements of any source: they are safe,
+// they are the document that Render writes, and a text that arrives in two pieces
+// ends as the text that arrives at once.
+func FuzzNodes(f *testing.F) {
+	for _, src := range slices.Concat(hostileInputs, liveSources) {
+		f.Add(src, uint(len(src)/2))
+	}
+	f.Fuzz(func(t *testing.T, src string, cut uint) {
+		got := ssrNodes(t, src)
+		if v := safetyViolations(got); v != "" {
+			t.Fatalf("input %q: %s\noutput: %s", src, v, got)
+		}
+		// Render drops invalid UTF-8 and control characters in other places than
+		// the DOM, and it has no depth limit, so only plain sources are compared.
+		if utf8.ValidString(src) && len(src) < maxTreeDepth && !strings.ContainsFunc(src, isControl) {
+			want, _ := render(t, src, WithBareLinks(true))
+			assertSameStructure(t, src, got, want)
+		}
+		checkIncremental(t, src, []int{int(cut % uint(len(src)+1)), len(src)})
+	})
+}
+
+func isControl(r rune) bool { return r != '\n' && unicode.IsControl(r) }
