@@ -135,7 +135,9 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			case GuardAllow:
 				continue
 			case GuardRedirectLocal:
-				nextTarget = m.sticky().apply(loc.RawQuery, res.Target)
+				if nextTarget = res.Target; nextTarget != "" {
+					nextTarget = m.resolveTarget(loc, nextTarget, false, false)
+				}
 			case GuardRedirectExternal:
 				stopResult = &MatchResult{
 					Location: loc,

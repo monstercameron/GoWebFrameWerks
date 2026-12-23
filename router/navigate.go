@@ -53,6 +53,7 @@ func (c *Context) dispose() {
 	}
 }
 
+// navigateWithConfig navigates to the in-app address to, which must have a path.
 func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	if c == nil {
 		return
@@ -65,9 +66,6 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	checkLeave := c.checkLeave
 	c.mu.Unlock()
 
-	if !cfg.fromHistory && !cfg.noSticky {
-		to = c.mux.sticky().apply(c.locSig.Peek().RawQuery, to)
-	}
 	targetPath, targetQuery, targetHash := parseRawURL(to)
 	cur := c.locSig.Peek()
 

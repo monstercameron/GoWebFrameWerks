@@ -25,6 +25,7 @@ type navConfig struct {
 	fromHistory bool
 	historyIdx  int
 	noSticky    bool
+	mergeQuery  bool
 }
 
 // WithReplace replaces the current history entry instead of pushing a new one.
@@ -47,11 +48,18 @@ type leaveGuardEntry struct {
 }
 
 // Navigate navigates imperatively to to using the bound Mux/history controller.
+//
+// A target without a path is relative to the current address, as in a browser:
+// "?open=7" stays on the page and replaces the query, "#notes" also keeps the
+// query, and "" is the current page without its fragment. In a page function the
+// current address is that of the page being built. See WithMergeQuery to add to
+// the query instead of replacing it.
 func (c *Context) Navigate(to string, opts ...NavOption) {
-	c = c.target()
 	if c == nil {
 		return
 	}
+	from := c.here()
+	c = c.target()
 	var cfg navConfig
 	cfg.scroll = true
 	for _, opt := range opts {
@@ -59,7 +67,7 @@ func (c *Context) Navigate(to string, opts ...NavOption) {
 			opt.applyNav(&cfg)
 		}
 	}
-	c.navigateWithConfig(to, cfg)
+	c.navigateWithConfig(c.mux.resolveTarget(from, to, cfg.mergeQuery, cfg.noSticky), cfg)
 }
 
 // Back navigates one step backward in session history.
@@ -203,16 +211,25 @@ func OnDeactivate(ctx context.Context, fn func()) {
 }
 
 // Active returns a reactive getter reporting whether path matches the current
-// router path (exact or prefix match).
+// router path (exact or prefix match). A path that is only a query or a fragment
+// belongs to every page, so it always matches.
 func Active(ctx context.Context, path string, exact bool) rx.Getter[bool] {
 	rc := From(ctx)
 	if rc == nil {
 		return func(*rx.Track) bool { return false }
 	}
-	target, _, _ := parseRawURL(path)
-	return func(t *rx.Track) bool {
-		return isPathActive(rc.Path(t), target, exact)
+	active := activeMatch(path, exact)
+	return func(t *rx.Track) bool { return active(rc, t) }
+}
+
+// activeMatch returns the test for a link to href being current. A target without
+// a path is on whatever page is open, like the same link written with its path.
+func activeMatch(href string, exact bool) func(rc *Context, t *rx.Track) bool {
+	if _, pathless := pathlessTarget(href); pathless {
+		return func(*Context, *rx.Track) bool { return true }
 	}
+	target, _, _ := parseRawURL(href)
+	return func(rc *Context, t *rx.Track) bool { return isPathActive(rc.Path(t), target, exact) }
 }
 
 func isPathActive(cur, target string, exact bool) bool {
@@ -246,14 +263,16 @@ func scanLinkAttrs(items []h.Item, hasBlankTarget, hasDownload *bool) {
 	}
 }
 
-// linkHref returns the href a Link renders. In hash mode a root-relative path
-// is written as #/path, so that a new tab or a copied link stays in the app.
-// The click handler still navigates to the plain path.
-func linkHref(rc *Context, href string, external bool) string {
-	if rc == nil || external || !strings.HasPrefix(href, "/") || !rc.mux.HashMode() {
-		return href
+// linkHref returns the href an in-app Link renders at location cur, the address
+// a click on it leads to. In hash mode a root-relative path is written as #/path,
+// so that a new tab or a copied link stays in the app. The click handler still
+// navigates to the plain path.
+func (m *Mux) linkHref(cur Location, href string, opts LinkOptions) string {
+	href = m.resolveTarget(cur, href, opts.MergeQuery, opts.NoStickyQuery)
+	if strings.HasPrefix(href, "/") && m.HashMode() {
+		return "#" + href
 	}
-	return "#" + href
+	return href
 }
 
 type rawNavEntry struct {

@@ -70,11 +70,10 @@ func (c *Context) QueryAll(t *rx.Track, k string) []string {
 // SetQuery updates query parameter k to v (or removes k when v == "") and navigates
 // to the resulting URL.
 func (c *Context) SetQuery(k, v string, opts ...NavOption) {
-	c = c.target()
 	if c == nil || k == "" {
 		return
 	}
-	cur := c.locSig.Peek()
+	cur := c.here()
 	nextQuery := setQueryParam(cur.RawQuery, k, v)
 	target := formatURL(cur.Path, nextQuery, cur.Hash)
 	c.Navigate(target, opts...)

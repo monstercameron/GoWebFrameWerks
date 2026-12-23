@@ -590,15 +590,17 @@ func WithGuard(fn GuardFunc) RouteOption; func KeepAlive() RouteOption; func Rev
 
 func From(ctx context.Context) *Context
 func Link(href string, items ...h.Item) h.Node // Auto aria-current="page", respects Ctrl/Cmd/middle-click/_blank/download
-func LinkWith(href string, opts LinkOptions, items ...h.Item) h.Node // LinkOptions{ActiveClass, MatchPrefix}; zero value is Link (#29)
+func LinkWith(href string, opts LinkOptions, items ...h.Item) h.Node // LinkOptions{ActiveClass, MatchPrefix, NoStickyQuery, MergeQuery}; zero value is Link (#29)
 func Active(ctx context.Context, path string, exact bool) rx.Getter[bool]
 func OnBeforeLeave(ctx context.Context, guard func(to Location) bool)
 // Context methods: PathValue(t, k), PeekPathValue(k), Path(t), Location(t), Query(t, k), PeekQuery(k),
 //                  QueryAll(t, k), Navigate(to, opts...), SetQuery(k, v, opts...), Back(), Forward(), IsNavigating(t)
+// NavOptions: WithReplace(), WithScroll(bool), WithoutStickyQuery(), WithMergeQuery()
 ```
 
 - **Flattened Global `ServeMux` Table & Trailing-Slash Delta:** All `Layout` and `Prefix` groups compile into **one global Go 1.22+ `ServeMux`-precedence table** attaching each leaf's `[layouts, guards]` chain—panicking on cross-layout conflicts and rejecting HTTP method/host prefixes. **Intentional `net/http.ServeMux` Delta:** unlike `net/http.ServeMux` (where `/dashboard/` registers a subtree wildcard), `router.Mux` folds trailing slashes canonically (`/dashboard/` → `/dashboard`, while `/` stays catch-all and `/{$}` is exact root) so SPA group roots never trigger trailing-slash redirect loops; covered by `FuzzParsePatternAndMatch` + `FuzzSafeLocalRedirect` and differential alignment checks against `net/http.ServeMux` for non-trailing-slash patterns.
 - **Guards & Safe Redirects:** Guards run **before** mounting the guarded layout/page. Return `router.Allow()`, `router.SafeLocalRedirect(target, fallback, status)` (rejects `//`, `\`, cross-origin), `router.ExternalRedirect(url, status)` (`location.replace` on CSR / `http.Redirect` on SSR), or `router.Deny(err)` (`403 Forbidden`, or `err.(interface{ HTTPStatus() int }).HTTPStatus()`—implemented by `*rpc.StatusError` without importing `rpc`). Max redirect depth **8** (`FW-ROUTER-REDIRECT-LOOP`); CSR guard redirects use `history.replaceState`.
+- **Targets Without a Path:** `Navigate`, `Link` (the `href` too, in SSR and as the location changes) and `Prefetch` resolve `?query`, `#fragment` and the empty target against the current location, which is that of the page being built inside a page function. The query replaces the current one; `WithMergeQuery()` / `LinkOptions.MergeQuery` merge it. `SafeLocalRedirect` still accepts only targets that start with `/`.
 - **Navigation, Param Lifecycle & Scroll:** Monotonic `navID` + cancellable `navCtx` discard stale async loads. Default remount key is route + path params (query-only changes do **not** remount inputs). `KeepAlive()` keeps the page mounted across param changes; `RevalidateOnQuery(keys...)` refreshes `Loaded`'s `rx.Read[T]` in place. `history.scrollRestoration = "manual"` persists `{x, y}` per history index and restores post-commit. `WithHashMode()` is strictly **CSR-only** (mutually exclusive with SSR).
 
 ---

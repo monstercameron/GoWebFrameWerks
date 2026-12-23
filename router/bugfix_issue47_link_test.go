@@ -26,7 +26,6 @@ func TestLinkHrefByMode(t *testing.T) {
 		{name: "hash mode prefixes hash", opts: []router.MuxOption{router.WithHashMode()}, href: "/floor", wantHref: "#/floor", wantClick: true},
 		{name: "hash mode root", opts: []router.MuxOption{router.WithHashMode()}, href: "/", wantHref: "#/", wantClick: true},
 		{name: "hash mode external untouched", opts: []router.MuxOption{router.WithHashMode()}, href: "https://example.com/x", wantHref: "https://example.com/x", wantClick: false},
-		{name: "hash mode fragment untouched", opts: []router.MuxOption{router.WithHashMode()}, href: "#top", wantHref: "#top", wantClick: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
