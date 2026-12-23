@@ -353,7 +353,7 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 
 	for _, u := range updates {
 		if u.idxSig != nil {
-			syncIndexSig(u.row, u.idxSig)
+			syncIndexSig(&u.row.keyedRowCore, u.idxSig)
 		}
 		if u.hasVal {
 			derived.applyRowVal(u)

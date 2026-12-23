@@ -1,7 +1,6 @@
 package rx
 
 import (
-	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
@@ -184,13 +183,13 @@ func (l *KeyedList[K, T]) Prepend(items ...T) {
 	combined := make([]*keyedRow[K, T], 0, len(prefix)+len(l.rows))
 	combined = append(combined, prefix...)
 	combined = append(combined, l.rows...)
-	var indexSyncs []indexSync[K, T]
+	var indexSyncs []indexSync
 	for i, r := range combined {
 		l.byKey[r.key] = i
 		if i >= len(prefix) {
 			r.indexVal.Store(int64(i))
 			if r.index != nil {
-				indexSyncs = append(indexSyncs, indexSync[K, T]{row: r, sig: r.index})
+				indexSyncs = append(indexSyncs, indexSync{row: &r.keyedRowCore, sig: r.index})
 			}
 		}
 	}
@@ -199,19 +198,13 @@ func (l *KeyedList[K, T]) Prepend(items ...T) {
 	if newLen > l.byKeyCap {
 		l.byKeyCap = newLen
 	}
-	l.orderVer++
-	orderV := l.orderVer
-	l.contentVer++
-	contentV := l.contentVer
-	l.mu.Unlock()
+	orderV, contentV := l.finishVersionsLocked(true, true)
 
-	for _, s := range indexSyncs {
-		syncIndexSig(s.row, s.sig)
+	if len(indexSyncs) > 0 {
+		syncIndexSigs(indexSyncs)
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
-	l.lenSig.Set(newLen)
-	l.orderSig.setChecked(orderV)
-	l.contentSig.setChecked(contentV)
+	l.publishVersions(true, newLen, true, true, orderV, contentV)
 }
 
 // InsertAt inserts item at idx (clamped to [0, len]).
@@ -241,14 +234,14 @@ func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
 	l.rows = append(l.rows, nil)
 	copy(l.rows[idx+1:], l.rows[idx:])
 	l.rows[idx] = r
-	var indexSyncs []indexSync[K, T]
+	var indexSyncs []indexSync
 	for i := idx; i < len(l.rows); i++ {
 		sr := l.rows[i]
 		l.byKey[sr.key] = i
 		if i > idx {
 			sr.indexVal.Store(int64(i))
 			if sr.index != nil {
-				indexSyncs = append(indexSyncs, indexSync[K, T]{row: sr, sig: sr.index})
+				indexSyncs = append(indexSyncs, indexSync{row: &sr.keyedRowCore, sig: sr.index})
 			}
 		}
 	}
@@ -256,19 +249,13 @@ func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
 	if newLen > l.byKeyCap {
 		l.byKeyCap = newLen
 	}
-	l.orderVer++
-	orderV := l.orderVer
-	l.contentVer++
-	contentV := l.contentVer
-	l.mu.Unlock()
+	orderV, contentV := l.finishVersionsLocked(true, true)
 
-	for _, s := range indexSyncs {
-		syncIndexSig(s.row, s.sig)
+	if len(indexSyncs) > 0 {
+		syncIndexSigs(indexSyncs)
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
-	l.lenSig.Set(newLen)
-	l.orderSig.setChecked(orderV)
-	l.contentSig.setChecked(contentV)
+	l.publishVersions(true, newLen, true, true, orderV, contentV)
 }
 
 // SetAt replaces the item at idx in O(1) without triggering order notifications if the key is unchanged.
@@ -416,48 +403,11 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 		r.val.val = next
 		r.val.ver.Add(1)
 		head := r.val.subsHead
-		if head == nil {
-			r.val.mu.Unlock()
-			l.valWriteMu.RUnlock()
-			var zero T
-			*buf = zero
-			l.updateBuf.Store(buf)
-			if devhook.Enabled && r.val.devKey != "" {
-				devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
-			}
-			l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: k})
-			l.bumpContent()
-			return true
-		}
-		if head.nextSub == nil {
-			c := head.comp
-			r.val.mu.Unlock()
-			l.valWriteMu.RUnlock()
-			var zero T
-			*buf = zero
-			l.updateBuf.Store(buf)
-			if devhook.Enabled && r.val.devKey != "" {
-				devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
-			}
-			notifySingleSub(c)
-			l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: k})
-			l.bumpContent()
-			return true
-		}
-		var stackSubs [8]*compNode
-		subs := stackSubs[:0]
-		for e := head; e != nil; e = e.nextSub {
-			subs = append(subs, e.comp)
-		}
-		r.val.mu.Unlock()
-		l.valWriteMu.RUnlock()
+		devKey := r.val.devKey
 		var zero T
 		*buf = zero
 		l.updateBuf.Store(buf)
-		if devhook.Enabled && r.val.devKey != "" {
-			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
-		}
-		notifySubscribers(subs)
+		notifyAfterRowValSet(&l.valWriteMu, &r.val.mu, head, devKey)
 		l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: k})
 		l.bumpContent()
 		return true
@@ -480,13 +430,13 @@ func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
 	l.rows[len(l.rows)-1] = nil
 	l.rows = l.rows[:len(l.rows)-1]
 	l.recycleRowLocked(removed)
-	var indexSyncs []indexSync[K, T]
+	var indexSyncs []indexSync
 	for i := idx; i < len(l.rows); i++ {
 		sr := l.rows[i]
 		l.byKey[sr.key] = i
 		sr.indexVal.Store(int64(i))
 		if sr.index != nil {
-			indexSyncs = append(indexSyncs, indexSync[K, T]{row: sr, sig: sr.index})
+			indexSyncs = append(indexSyncs, indexSync{row: &sr.keyedRowCore, sig: sr.index})
 		}
 	}
 	newLen := len(l.rows)
@@ -494,19 +444,13 @@ func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
 		clear(l.rowsScratch)
 		l.rowsScratch = l.rowsScratch[:0]
 	}
-	l.orderVer++
-	orderV := l.orderVer
-	l.contentVer++
-	contentV := l.contentVer
-	l.mu.Unlock()
+	orderV, contentV := l.finishVersionsLocked(true, true)
 
-	for _, s := range indexSyncs {
-		syncIndexSig(s.row, s.sig)
+	if len(indexSyncs) > 0 {
+		syncIndexSigs(indexSyncs)
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpRemove, key: k})
-	l.lenSig.Set(newLen)
-	l.orderSig.setChecked(orderV)
-	l.contentSig.setChecked(contentV)
+	l.publishVersions(true, newLen, true, true, orderV, contentV)
 	return removedVal, true
 }
 
@@ -541,27 +485,22 @@ func (l *KeyedList[K, T]) MoveKey(k K, toIdx int) bool {
 	if lo > hi {
 		lo, hi = hi, lo
 	}
-	var indexSyncs []indexSync[K, T]
+	var indexSyncs []indexSync
 	for i := lo; i <= hi; i++ {
 		mr := l.rows[i]
 		l.byKey[mr.key] = i
 		mr.indexVal.Store(int64(i))
 		if mr.index != nil {
-			indexSyncs = append(indexSyncs, indexSync[K, T]{row: mr, sig: mr.index})
+			indexSyncs = append(indexSyncs, indexSync{row: &mr.keyedRowCore, sig: mr.index})
 		}
 	}
-	l.orderVer++
-	orderV := l.orderVer
-	l.contentVer++
-	contentV := l.contentVer
-	l.mu.Unlock()
+	orderV, contentV := l.finishVersionsLocked(true, true)
 
-	for _, s := range indexSyncs {
-		syncIndexSig(s.row, s.sig)
+	if len(indexSyncs) > 0 {
+		syncIndexSigs(indexSyncs)
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
-	l.orderSig.setChecked(orderV)
-	l.contentSig.setChecked(contentV)
+	l.publishVersions(false, 0, true, true, orderV, contentV)
 	return true
 }
 
@@ -590,10 +529,10 @@ func (l *KeyedList[K, T]) Swap(i, j int) bool {
 	l.mu.Unlock()
 
 	if sigi != nil {
-		syncIndexSig(ri, sigi)
+		syncIndexSig(&ri.keyedRowCore, sigi)
 	}
 	if sigj != nil {
-		syncIndexSig(rj, sigj)
+		syncIndexSig(&rj.keyedRowCore, sigj)
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 	l.orderSig.setChecked(orderV)
@@ -613,6 +552,7 @@ func (l *KeyedList[K, T]) Clear() {
 			clear(l.updatesScratch)
 			l.updatesScratch = nil
 		}
+		l.releaseKeyScratchLocked()
 		l.mu.Unlock()
 		l.updateBuf.Swap(nil)
 		return
@@ -632,6 +572,7 @@ func (l *KeyedList[K, T]) Clear() {
 		clear(l.updatesScratch)
 		l.updatesScratch = nil
 	}
+	l.releaseKeyScratchLocked()
 	l.byKey = make(map[K]int)
 	l.byKeyCap = 0
 	l.orderVer++

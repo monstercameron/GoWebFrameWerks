@@ -9,12 +9,18 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
+// memoCore is the part of a Memo that does not depend on its value type. All of
+// the evaluation protocol lives here, so a new Memo type adds only the code that
+// touches a value.
 type memoCore struct {
 	mu       rwMutex
 	ver      atomicUint64
 	subsHead *depEdge
 	subsTail *depEdge
-	evalFn   func(rt *Runtime, caller *compNode) uint64
+	// comp is the Memo's computation; its runFn computes and stores the value.
+	comp *compNode
+	// evalFn replaces the evaluation of comp. Only the AsyncMemo proxy sets it.
+	evalFn func(rt *Runtime, caller *compNode) uint64
 }
 
 func (m *memoCore) sourceVersion() uint64 {
@@ -22,7 +28,10 @@ func (m *memoCore) sourceVersion() uint64 {
 }
 
 func (m *memoCore) ensureFreshLocked(rt *Runtime, caller *compNode) uint64 {
-	return m.evalFn(rt, caller)
+	if m.evalFn != nil {
+		return m.evalFn(rt, caller)
+	}
+	return m.evalLocked(rt, caller)
 }
 
 func (m *memoCore) addSub(e *depEdge) {
@@ -110,7 +119,6 @@ func checkMemoWrite() {
 
 // Memo is a lazy, cached, glitch-free derived reactive computation.
 type Memo[T any] struct {
-	comp      *compNode
 	core      *memoCore
 	mu        rwMutex
 	val       T
@@ -121,7 +129,7 @@ type Memo[T any] struct {
 
 // NewMemo creates a new Memo for a comparable type using == equality.
 func NewMemo[T comparable](ctx context.Context, fn func(t *Track) T) *Memo[T] {
-	return newMemo(ctx, func(a, b T) bool { return a == b }, true, fn)
+	return newMemo(ctx, equalComparable[T], true, fn)
 }
 
 // NewMemoEqual creates a new Memo with a custom equality predicate.
@@ -131,22 +139,40 @@ func NewMemoEqual[T any](ctx context.Context, eq func(a, b T) bool, fn func(t *T
 
 // newMemo builds a Memo. builtinEq marks the == comparator of NewMemo, which
 // is cheap and cannot re-enter the Memo, so it keeps the single locked compare.
+//
+// It stays out of line: inlined, its closure is compiled again at every call site.
+//
+//go:noinline
 func newMemo[T any](ctx context.Context, eq func(a, b T) bool, builtinEq bool, fn func(t *Track) T) *Memo[T] {
 	o := mustOwner(ctx)
-	if eq == nil {
-		eq = func(_, _ T) bool { return false }
-	}
-	rt := o.rt
-	core := &memoCore{}
 	m := &Memo[T]{
-		core:      core,
+		core:      newMemoCore(o),
 		eq:        eq,
 		builtinEq: builtinEq,
 		fn:        fn,
 	}
-	if devhook.Enabled {
-		setMemoDevPeek(core, func() any { return m.Peek() })
+	m.core.comp.runFn = func(t *Track) {
+		var next T
+		if isProduction {
+			next = m.fn(t)
+		} else {
+			memoEvalFrame(func() {
+				next = m.fn(t)
+			})
+		}
+		m.store(next)
 	}
+	if devhook.Enabled {
+		setMemoDevPeek(m.core, func() any { return m.Peek() })
+	}
+	o.addComp(m.core.comp)
+	return m
+}
+
+// newMemoCore returns the core and the dirty computation of a new Memo. The caller sets
+// the computation's runFn and then adds it to o.
+func newMemoCore(o *Owner) *memoCore {
+	rt := o.rt
 	var c *compNode
 	if rt != nil {
 		rt.mu.Lock()
@@ -156,154 +182,185 @@ func newMemo[T any](ctx context.Context, eq func(a, b T) bool, builtinEq bool, f
 	} else {
 		c = &compNode{}
 	}
+	core := &memoCore{comp: c}
 	c.rt = rt
 	c.owner = o
 	c.ownerDepth = o.depth
 	c.state = stateDirty
 	c.isMemo = true
 	c.memo = core
-	m.comp = c
+	return core
+}
 
-	evalMemoLocked := func(rt *Runtime, caller *compNode) uint64 {
-		for {
-			if c.state == stateDisposed {
-				return core.ver.Load()
+// evalLocked brings m up to date and returns its version. evalRT.mu is held on entry and
+// on return, and released while user code runs.
+func (m *memoCore) evalLocked(evalRT *Runtime, caller *compNode) uint64 {
+	c := m.comp
+	if c.disposed.Load() || c.rt == nil {
+		return m.ver.Load()
+	}
+	if evalRT != c.rt {
+		return m.evalForeignLocked(evalRT, caller)
+	}
+	return m.evalOwnLocked(caller)
+}
+
+// evalForeignLocked evaluates m, which lives in another runtime than the reader evalRT.
+// The two runtime locks are never held together.
+func (m *memoCore) evalForeignLocked(evalRT *Runtime, caller *compNode) uint64 {
+	rt := m.comp.rt
+	evalRT.mu.Unlock()
+	var foreign []*compNode
+	var afterFlush func()
+	defer func() {
+		if afterFlush != nil {
+			afterFlush()
+		}
+		evalRT.mu.Lock()
+		if len(foreign) > 0 {
+			evalRT.foreignDirty = append(evalRT.foreignDirty, foreign...)
+		}
+	}()
+	rt.mu.Lock()
+	defer func() {
+		foreign, afterFlush = rt.unlockForeignRead()
+	}()
+	if len(rt.inbox) > 0 {
+		rt.drainInboxLocked()
+	}
+	return m.evalOwnLocked(caller)
+}
+
+// unlockForeignRead releases rt.mu after a reader of another runtime evaluated a Memo of
+// rt. It returns the work the reader has to pass on once it holds no lock of rt: the
+// computations to mark (one queued computation is enough to make rt flush) and the
+// callback of a flush that ran meanwhile.
+func (rt *Runtime) unlockForeignRead() (foreign []*compNode, afterFlush func()) {
+	if len(rt.inbox) > 0 {
+		rt.drainInboxLocked()
+	}
+	foreign = rt.takeForeignLocked()
+	if rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && rt.queue.len() > 0 {
+		foreign = append(foreign, rt.queue.peek())
+	}
+	if rt.didFlush {
+		rt.didFlush = false
+		afterFlush = rt.afterFlush
+	}
+	rt.mu.Unlock()
+	return foreign, afterFlush
+}
+
+// evalOwnLocked evaluates m under the lock of its own runtime until it is clean.
+func (m *memoCore) evalOwnLocked(caller *compNode) uint64 {
+	c := m.comp
+	rt := c.rt
+	for {
+		if c.state == stateDisposed {
+			return m.ver.Load()
+		}
+		if c.executing {
+			var prevWait *compNode
+			if caller != nil {
+				prevWait = caller.waitingOn.Swap(c)
 			}
-			if c.executing {
-				var prevWait *compNode
-				if caller != nil {
-					prevWait = caller.waitingOn.Swap(c)
-				}
-				if isEvalCycle(caller, c) {
-					if caller != nil {
-						caller.waitingOn.Store(prevWait)
-					}
-					panic(errcode.New(errcode.RXCycle, "", nil))
-				}
-				done := c.evalDone
-				if done == nil {
-					done = make(chan struct{})
-					c.evalDone = done
-				}
-				rt.mu.Unlock()
-				<-done
+			if isEvalCycle(caller, c) {
 				if caller != nil {
 					caller.waitingOn.Store(prevWait)
 				}
-				rt.mu.Lock()
-				if len(rt.inbox) > 0 {
-					rt.drainInboxLocked()
-				}
-				continue
+				panic(errcode.New(errcode.RXCycle, "", nil))
 			}
-			if c.state == stateClean {
-				return core.ver.Load()
+			done := c.evalDone
+			if done == nil {
+				done = make(chan struct{})
+				c.evalDone = done
 			}
-			if c.state == stateCheck {
-				var prevWait *compNode
-				if caller != nil {
-					prevWait = caller.waitingOn.Swap(c)
-				}
-				changed := func() bool {
-					if caller != nil {
-						defer caller.waitingOn.Store(prevWait)
-					}
-					return rt.checkDepsLocked(c)
-				}()
-				if !changed {
-					continue // clean, or marked again meanwhile
-				}
-				if c.state == stateDisposed {
-					return core.ver.Load()
-				}
-				c.state = stateDirty
+			rt.mu.Unlock()
+			<-done
+			if caller != nil {
+				caller.waitingOn.Store(prevWait)
 			}
-			if c.state == stateDirty {
-				c.state = stateClean
-				c.executing = true
-				var prevWait *compNode
-				if caller != nil {
-					prevWait = caller.waitingOn.Swap(c)
-				}
-				rt.evaluating++
-				rt.mu.Unlock()
-				panicked := true
-				defer func() {
-					if caller != nil {
-						caller.waitingOn.Store(prevWait)
-					}
-					rt.mu.Lock()
-					rt.evaluating--
-					if panicked && c.state != stateDisposed {
-						c.state = stateDirty
-					}
-					c.executing = false
-					done := c.evalDone
-					c.evalDone = nil
-					if done != nil {
-						close(done)
-					}
-					if c.state == stateDisposed {
-						c.gen++
-						rt.mu.Unlock()
-						func() {
-							defer rt.mu.Lock()
-							c.finishDispose()
-						}()
-					}
-					if panicked && rt.evaluating == 0 && !rt.flushing && rt.batchDepth == 0 && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
-						rt.flushLocked()
-					}
-				}()
-				m.evaluate()
-				panicked = false
-				return core.ver.Load()
+			rt.mu.Lock()
+			if len(rt.inbox) > 0 {
+				rt.drainInboxLocked()
 			}
+			continue
 		}
+		switch c.state {
+		case stateClean:
+			return m.ver.Load()
+		case stateCheck:
+			if !rt.checkMemoDepsLocked(c, caller) {
+				continue // clean, or marked again meanwhile
+			}
+			if c.state == stateDisposed {
+				return m.ver.Load()
+			}
+			c.state = stateDirty
+		}
+		rt.runMemoLocked(c, caller)
+		return m.ver.Load()
 	}
+}
 
-	core.evalFn = func(evalRT *Runtime, caller *compNode) uint64 {
-		if c.disposed.Load() || c.rt == nil {
-			return core.ver.Load()
-		}
-		if evalRT != c.rt {
-			evalRT.mu.Unlock()
-			var foreign []*compNode
-			var afterFlush func()
-			defer func() {
-				if afterFlush != nil {
-					afterFlush()
-				}
-				evalRT.mu.Lock()
-				if len(foreign) > 0 {
-					evalRT.foreignDirty = append(evalRT.foreignDirty, foreign...)
-				}
-			}()
-			c.rt.mu.Lock()
-			defer func() {
-				if len(c.rt.inbox) > 0 {
-					c.rt.drainInboxLocked()
-				}
-				foreign = c.rt.takeForeignLocked()
-				if c.rt.evaluating == 0 && c.rt.batchDepth == 0 && !c.rt.flushing && c.rt.queue.len() > 0 {
-					foreign = append(foreign, c.rt.queue.peek())
-				}
-				if c.rt.didFlush {
-					c.rt.didFlush = false
-					afterFlush = c.rt.afterFlush
-				}
-				c.rt.mu.Unlock()
-			}()
-			if len(c.rt.inbox) > 0 {
-				c.rt.drainInboxLocked()
-			}
-			return evalMemoLocked(c.rt, caller)
-		}
-		return evalMemoLocked(evalRT, caller)
+// checkMemoDepsLocked is checkDepsLocked while caller is recorded as waiting on c.
+func (rt *Runtime) checkMemoDepsLocked(c, caller *compNode) bool {
+	if caller != nil {
+		prevWait := caller.waitingOn.Swap(c)
+		defer caller.waitingOn.Store(prevWait)
 	}
+	return rt.checkDepsLocked(c)
+}
 
-	o.addComp(c)
-	return m
+// runMemoLocked evaluates the dirty Memo computation c with rt.mu released. A panic leaves
+// c dirty and wakes every goroutine that waits for the result.
+func (rt *Runtime) runMemoLocked(c, caller *compNode) {
+	c.state = stateClean
+	c.executing = true
+	var prevWait *compNode
+	if caller != nil {
+		prevWait = caller.waitingOn.Swap(c)
+	}
+	rt.evaluating++
+	rt.mu.Unlock()
+	panicked := true
+	defer func() {
+		if caller != nil {
+			caller.waitingOn.Store(prevWait)
+		}
+		rt.mu.Lock()
+		rt.evaluating--
+		if c.finishEvalLocked(panicked) {
+			rt.mu.Unlock()
+			func() {
+				defer rt.mu.Lock()
+				c.finishDispose()
+			}()
+		}
+		if panicked && rt.evaluating == 0 && !rt.flushing && rt.batchDepth == 0 && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
+			rt.flushLocked()
+		}
+	}()
+	c.evaluateMemo()
+	panicked = false
+}
+
+// finishEvalLocked ends an evaluation of c and wakes its waiters. It reports whether c was
+// disposed meanwhile, in which case the caller runs c.finishDispose without the lock.
+func (c *compNode) finishEvalLocked(panicked bool) (disposed bool) {
+	disposed = c.state == stateDisposed
+	if panicked && !disposed {
+		c.state = stateDirty
+	}
+	c.executing = false
+	if done := c.evalDone; done != nil {
+		c.evalDone = nil
+		close(done)
+	}
+	if disposed {
+		c.gen++
+	}
+	return disposed
 }
 
 func isEvalReachable(from, target *compNode) bool {
@@ -316,13 +373,15 @@ func isEvalReachable(from, target *compNode) bool {
 	return false
 }
 
+// inMemoEvalStack reports whether this goroutine is evaluating a Memo. It looks for the
+// frame of compNode.evaluateMemo, so the two names must match.
 func inMemoEvalStack() bool {
 	var pcs [64]uintptr
 	n := runtime.Callers(3, pcs[:])
 	frames := runtime.CallersFrames(pcs[:n])
 	for {
 		fr, more := frames.Next()
-		if strings.Contains(fr.Function, "(*Memo[") && strings.HasSuffix(fr.Function, ").evaluate") {
+		if strings.HasSuffix(fr.Function, "/rx.(*compNode).evaluateMemo") {
 			return true
 		}
 		if !more {
@@ -339,48 +398,43 @@ func isEvalCycle(caller, target *compNode) bool {
 	return inMemoEvalStack()
 }
 
+// evaluateMemo runs the Memo computation c once. The caller has set c.executing, which
+// keeps a concurrent disposal from releasing c.runFn.
+//
 //go:noinline
-func (m *Memo[T]) evaluate() {
-	if m.comp.disposed.Load() {
+func (c *compNode) evaluateMemo() {
+	if c.disposed.Load() {
 		return
 	}
-	m.comp.runCleanups()
-	m.comp.markDepsUnused()
-	m.comp.gen++
+	c.runCleanups()
+	c.markDepsUnused()
+	c.gen++
 	var t *Track
 	if isProduction {
-		m.comp.inlineTrack = Track{
-			node:  m.comp,
-			gen:   m.comp.gen,
-			owner: m.comp.owner,
-			rt:    m.comp.rt,
-		}
-		t = &m.comp.inlineTrack
+		t = &c.inlineTrack
 	} else {
-		t = &Track{
-			node:  m.comp,
-			gen:   m.comp.gen,
-			owner: m.comp.owner,
-			rt:    m.comp.rt,
-		}
+		t = &Track{}
+	}
+	*t = Track{
+		node:  c,
+		gen:   c.gen,
+		owner: c.owner,
+		rt:    c.rt,
 	}
 	enterMemo()
 	defer func() {
 		exitMemo()
-		m.comp.gen++
-		m.comp.unlinkUnusedDeps()
+		c.gen++
+		c.unlinkUnusedDeps()
 	}()
+	c.runFn(t)
+}
 
-	var next T
-	if isProduction {
-		next = m.fn(t)
-	} else {
-		memoEvalFrame(func() {
-			next = m.fn(t)
-		})
-	}
-
-	if m.builtinEq {
+// store keeps next as the Memo's value if it differs from the cached one.
+func (m *Memo[T]) store(next T) {
+	// Without locks the single locked compare saves nothing, so js/wasm compiles only
+	// the general form below.
+	if m.builtinEq && !noLock {
 		m.mu.Lock()
 		changed := m.core.ver.Load() == 0 || !m.eq(m.val, next)
 		if changed {
@@ -397,7 +451,7 @@ func (m *Memo[T]) evaluate() {
 		old := m.val
 		ver := m.core.ver.Load()
 		m.mu.RUnlock()
-		changed := ver == 0 || !m.eq(old, next)
+		changed := ver == 0 || m.eq == nil || !m.eq(old, next)
 		m.mu.Lock()
 		if m.core.ver.Load() != ver {
 			m.mu.Unlock()
@@ -412,165 +466,174 @@ func (m *Memo[T]) evaluate() {
 	}
 }
 
+// beginRead brings m up to date for a read with t. It returns the computation that tracks
+// the read, if any, and the lock it leaves held, so that the caller copies the value and
+// endRead subscribes before a write can dirty m. The lock is nil once m is disposed.
+//
+//go:noinline
+func (m *memoCore) beginRead(t *Track) (caller *compNode, held *mutex) {
+	if validateTrack(t) {
+		caller = t.node
+	}
+	if m == nil || m.comp == nil || m.comp.disposed.Load() {
+		return nil, nil
+	}
+	c := m.comp
+	rt := c.rt
+	if rt == nil {
+		return caller, m.freshenUnbound(caller)
+	}
+	rt.mu.Lock()
+	if c.state != stateClean || c.executing || len(rt.inbox) > 0 {
+		m.freshenLocked(caller)
+	}
+	return caller, &rt.mu
+}
+
+// endRead subscribes caller to m, flushes what the read left pending and releases the
+// lock beginRead returned. No evaluation can start under that lock, so the version read
+// here is the one of the value copied after beginRead.
+//
+//go:noinline
+func (m *memoCore) endRead(caller *compNode, held *mutex) {
+	if held == nil {
+		return
+	}
+	c := m.comp
+	if caller != nil && c.state != stateDisposed {
+		caller.trackSource(m, m.ver.Load())
+	}
+	rt := c.rt
+	switch {
+	case rt == nil:
+		held.Unlock()
+	case caller.isForeignTo(rt):
+		foreign, afterFlush := rt.unlockForeignRead()
+		if len(foreign) > 0 {
+			caller.rt.mu.Lock()
+			caller.rt.foreignDirty = append(caller.rt.foreignDirty, foreign...)
+			caller.rt.mu.Unlock()
+		}
+		if afterFlush != nil {
+			afterFlush()
+		}
+	case rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0):
+		rt.flushAndUnlock()
+	default:
+		rt.unlockAndNotify()
+	}
+}
+
+// isForeignTo reports whether the reader c, which may be nil, runs in another runtime.
+func (c *compNode) isForeignTo(rt *Runtime) bool {
+	return c != nil && c.rt != nil && c.rt != rt
+}
+
+func (rt *Runtime) flushAndUnlock() {
+	defer rt.unlockAndNotify()
+	rt.flushLocked()
+}
+
+// freshenLocked drains the inbox and evaluates m until it is clean. rt.mu is held on entry
+// and on return; a panic releases it.
+func (m *memoCore) freshenLocked(caller *compNode) {
+	c := m.comp
+	rt := c.rt
+	fresh := false
+	defer func() {
+		if fresh {
+			return
+		}
+		if caller.isForeignTo(rt) {
+			rt.unlockForeignRead()
+			return
+		}
+		rt.unlockAndNotify()
+	}()
+	if len(rt.inbox) > 0 {
+		rt.drainInboxLocked()
+	}
+	for c.state != stateDisposed && (c.state != stateClean || c.executing) {
+		m.evalLocked(rt, caller)
+	}
+	fresh = true
+}
+
+// freshenUnbound is freshenLocked for a Memo whose Owner has no Runtime. Nothing marks such
+// a Memo dirty, so it compares the versions of its dependencies on every read. It returns
+// the owner lock it holds, or nil when the Memo is disposed.
+func (m *memoCore) freshenUnbound(caller *compNode) *mutex {
+	c := m.comp
+	owner := c.owner
+	if owner == nil {
+		return nil
+	}
+	for {
+		owner.mu.Lock()
+		if c.state == stateDisposed {
+			owner.mu.Unlock()
+			return nil
+		}
+		if c.executing {
+			if isEvalCycle(caller, c) {
+				owner.mu.Unlock()
+				panic(errcode.New(errcode.RXCycle, "", nil))
+			}
+			done := c.evalDone
+			if done == nil {
+				done = make(chan struct{})
+				c.evalDone = done
+			}
+			owner.mu.Unlock()
+			<-done
+			continue
+		}
+		if c.state == stateClean && !c.depVersionsChanged() {
+			return &owner.mu
+		}
+		c.state = stateClean
+		c.executing = true
+		owner.mu.Unlock()
+		c.runUnboundMemo(owner)
+	}
+}
+
+func (c *compNode) depVersionsChanged() bool {
+	for e := c.depsHead; e != nil; e = e.nextDep {
+		if e.src.sourceVersion() != e.seenVersion {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *compNode) runUnboundMemo(owner *Owner) {
+	panicked := true
+	defer func() {
+		owner.mu.Lock()
+		disposed := c.finishEvalLocked(panicked)
+		owner.mu.Unlock()
+		if disposed {
+			c.finishDispose()
+		}
+	}()
+	c.evaluateMemo()
+	panicked = false
+}
+
 // Get returns the Memo's up-to-date value, recomputing lazily if dirty, and tracks t.
 //
 // After the Memo's owner disposes, Get returns the last value cached before
 // disposal: it does not recompute and does not track t. A source change that was
 // never read before disposal is not applied.
 func (m *Memo[T]) Get(t *Track) T {
-	tracked := validateTrack(t)
-
-	if m.comp == nil || m.comp.disposed.Load() {
-		m.mu.RLock()
-		val := m.val
-		m.mu.RUnlock()
-		return val
-	}
-
-	var caller *compNode
-	if tracked {
-		caller = t.node
-	}
-
-	var val T
-	var ver uint64
-	rt := m.comp.rt
-	if rt != nil {
-		crossRTCaller := caller != nil && caller.rt != nil && caller.rt != rt
-		var deferredForeign []*compNode
-		var afterFlush func()
-		rt.mu.Lock()
-		func() {
-			defer func() {
-				if crossRTCaller {
-					if len(rt.inbox) > 0 {
-						rt.drainInboxLocked()
-					}
-					deferredForeign = rt.takeForeignLocked()
-					if rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && rt.queue.len() > 0 {
-						deferredForeign = append(deferredForeign, rt.queue.peek())
-					}
-					if rt.didFlush {
-						rt.didFlush = false
-						afterFlush = rt.afterFlush
-					}
-					rt.mu.Unlock()
-					return
-				}
-				rt.unlockAndNotify()
-			}()
-			if len(rt.inbox) > 0 {
-				rt.drainInboxLocked()
-			}
-			for m.comp.state != stateDisposed && (m.comp.state != stateClean || m.comp.executing) {
-				m.core.ensureFreshLocked(rt, caller)
-			}
-			// Snapshot value/version and subscribe while holding rt.mu (obeying
-			// rt.mu -> m.mu and rt.mu -> m.core.mu) so concurrent dirtying cannot
-			// scan m.core.subsHead before caller is subscribed.
-			m.mu.RLock()
-			val = m.val
-			ver = m.core.ver.Load()
-			m.mu.RUnlock()
-			if tracked && m.comp.state != stateDisposed {
-				caller.trackSource(m.core, ver)
-			}
-			if !crossRTCaller && rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
-				rt.flushLocked()
-			}
-		}()
-		if len(deferredForeign) > 0 {
-			caller.rt.mu.Lock()
-			caller.rt.foreignDirty = append(caller.rt.foreignDirty, deferredForeign...)
-			caller.rt.mu.Unlock()
-		}
-		if afterFlush != nil {
-			afterFlush()
-		}
-		return val
-	}
-
-	if owner := m.comp.owner; owner != nil {
-		for {
-			owner.mu.Lock()
-			if m.comp.state == stateDisposed {
-				owner.mu.Unlock()
-				break
-			}
-			if m.comp.executing {
-				if isEvalCycle(caller, m.comp) {
-					owner.mu.Unlock()
-					panic(errcode.New(errcode.RXCycle, "", nil))
-				}
-				done := m.comp.evalDone
-				if done == nil {
-					done = make(chan struct{})
-					m.comp.evalDone = done
-				}
-				owner.mu.Unlock()
-				<-done
-				continue
-			}
-			needEval := m.comp.state != stateClean
-			if !needEval {
-				for e := m.comp.depsHead; e != nil; e = e.nextDep {
-					if e.src.sourceVersion() != e.seenVersion {
-						needEval = true
-						break
-					}
-				}
-			}
-			if !needEval {
-				m.mu.RLock()
-				val = m.val
-				ver = m.core.ver.Load()
-				m.mu.RUnlock()
-				if tracked {
-					caller.trackSource(m.core, ver)
-				}
-				owner.mu.Unlock()
-				return val
-			}
-			m.comp.state = stateClean
-			m.comp.executing = true
-			owner.mu.Unlock()
-
-			panicked := true
-			func() {
-				defer func() {
-					owner.mu.Lock()
-					if panicked && m.comp.state != stateDisposed {
-						m.comp.state = stateDirty
-					}
-					m.comp.executing = false
-					done := m.comp.evalDone
-					m.comp.evalDone = nil
-					if done != nil {
-						close(done)
-					}
-					disposed := m.comp.state == stateDisposed
-					if disposed {
-						m.comp.gen++
-					}
-					owner.mu.Unlock()
-					if disposed {
-						m.comp.finishDispose()
-					}
-				}()
-				m.evaluate()
-				panicked = false
-			}()
-		}
-	}
-
+	// Nothing between the two calls can panic, so the lock beginRead leaves held needs
+	// no deferred release here.
+	caller, held := m.core.beginRead(t)
 	m.mu.RLock()
-	val = m.val
-	ver = m.core.ver.Load()
+	val := m.val
 	m.mu.RUnlock()
-
-	if tracked && !m.comp.disposed.Load() {
-		caller.trackSource(m.core, ver)
-	}
+	m.core.endRead(caller, held)
 	return val
 }
 
