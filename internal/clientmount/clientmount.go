@@ -84,9 +84,10 @@ func ConfigOf(app any) Config {
 type Pages struct {
 	root *rx.Owner
 
-	mu   sync.Mutex
-	ctx  context.Context
-	page *rx.Owner
+	mu      sync.Mutex
+	ctx     context.Context
+	page    *rx.Owner
+	commits uint64
 }
 
 // NewPages returns a Pages for the app root context ctx, whose owner is root.
@@ -118,11 +119,26 @@ func (p *Pages) Context() context.Context {
 // BindRouter binds mux to the root context at url. onCommit runs for every later
 // navigation that commits another route.
 func (p *Pages) BindRouter(mux *router.Mux, url string, onCommit func(res *router.MatchResult, node h.Node)) *router.Context {
-	rc := mux.Bind(p.Context(), url, onCommit)
+	var wrapped func(res *router.MatchResult, node h.Node)
+	if onCommit != nil {
+		wrapped = func(res *router.MatchResult, node h.Node) {
+			p.mu.Lock()
+			p.commits++
+			p.mu.Unlock()
+			onCommit(res, node)
+		}
+	}
+	rc := mux.Bind(p.Context(), url, wrapped)
 	p.mu.Lock()
 	p.ctx = router.WithContext(p.ctx, rc)
 	p.mu.Unlock()
 	return rc
+}
+
+func (p *Pages) commitCount() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.commits
 }
 
 // Open resolves url with its guards and redirects, renders the page, commits the
@@ -136,6 +152,7 @@ func (p *Pages) BindRouter(mux *router.Mux, url string, onCommit func(res *route
 // The page gets its own owner, so the next page can replace it. With keep, it
 // renders under the root owner instead and lives as long as the app.
 func (p *Pages) Open(mux *router.Mux, rc *router.Context, url string, keep bool, report func(ctx context.Context, err error), mount func(res *router.MatchResult, node h.Node)) (*router.MatchResult, error) {
+	startCommits := p.commitCount()
 	ctx := p.Context()
 	res, err := mux.Resolve(ctx, url)
 	if err != nil {
@@ -165,7 +182,9 @@ func (p *Pages) Open(mux *router.Mux, rc *router.Context, url string, keep bool,
 	rxinternal.BeginMount(rt)
 	defer rxinternal.EndMount(rt)
 	rc.CommitMatch(res)
-	mount(res, node)
+	if p.commitCount() == startCommits && (res.Context == nil || res.Context == rc) {
+		mount(res, node)
+	}
 	return res, nil
 }
 
@@ -193,6 +212,9 @@ func (p *Pages) Restart(res *router.MatchResult) context.Context {
 	}
 	next := p.root.NewChild()
 	p.swap(next)
+	if res != nil {
+		res.SetPageOwner(next)
+	}
 	return p.pageContext(res, next)
 }
 

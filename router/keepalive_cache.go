@@ -373,6 +373,9 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 	c.activeLifecycle = cachedEntry.lc
 	c.activeNode = cachedEntry.node
 	c.keepAlivePattern = cachedEntry.pattern
+	c.pendingHeld = nil
+	c.pendingHeldPath = ""
+	c.pendingHeldOwner = nil
 	reval := c.revalidator
 	if cachedEntry.lc != nil && !isSamePattern {
 		reval = cachedEntry.lc.getRevalidator()

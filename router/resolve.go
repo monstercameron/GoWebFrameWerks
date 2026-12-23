@@ -37,6 +37,8 @@ type MatchResult struct {
 	pageOwner         *rx.Owner
 	lifecycle         lifecycleController
 	inNavigate        bool
+	resolveNavID      uint64
+	hasResolveNavID   bool
 	node              h.Node
 	errPage           func(ctx context.Context, rc *Context, err error) h.Node
 	notFoundPage      PageFunc
@@ -74,8 +76,16 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 	resolveStart := time.Now()
 	timingManaged := parentRC != nil && parentRC.target().inNavigate.Load()
 	var rc *Context
+	var resolveNavID uint64
+	var hasResolveNavID bool
 	if parentRC == nil {
 		rc = NewContext(m, Location{Path: "/"})
+	} else {
+		live := parentRC.target()
+		live.mu.Lock()
+		resolveNavID = live.navID
+		live.mu.Unlock()
+		hasResolveNavID = true
 	}
 	curURL := rawURL
 	redirected := false
@@ -108,14 +118,16 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 				rc.recordRawNav(loc.Path, int64(time.Now().Sub(resolveStart)), 0, 0, false, true)
 			}
 			return &MatchResult{
-				Location:     loc,
-				Page:         m.root.notFound,
-				notFoundPage: m.root.notFound,
-				NotFound:     true,
-				Redirected:   redirected,
-				Status:       404,
-				Context:      rc,
-				errPage:      m.root.errPage,
+				Location:        loc,
+				Page:            m.root.notFound,
+				notFoundPage:    m.root.notFound,
+				NotFound:        true,
+				Redirected:      redirected,
+				Status:          404,
+				Context:         rc,
+				resolveNavID:    resolveNavID,
+				hasResolveNavID: hasResolveNavID,
+				errPage:         m.root.errPage,
 			}, nil
 		}
 
@@ -167,16 +179,18 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 					deniedLayouts = route.layouts[:depth]
 				}
 				stopResult = &MatchResult{
-					Location:   loc,
-					Layouts:    deniedLayouts,
-					ext:        deniedExt,
-					Denied:     true,
-					DenyStatus: status,
-					DenyErr:    res.Err,
-					Redirected: redirected,
-					Status:     status,
-					Context:    rc,
-					errPage:    m.root.errPage,
+					Location:        loc,
+					Layouts:         deniedLayouts,
+					ext:             deniedExt,
+					Denied:          true,
+					DenyStatus:      status,
+					DenyErr:         res.Err,
+					Redirected:      redirected,
+					Status:          status,
+					Context:         rc,
+					resolveNavID:    resolveNavID,
+					hasResolveNavID: hasResolveNavID,
+					errPage:         m.root.errPage,
 				}
 			}
 			if nextTarget != "" || stopResult != nil {
@@ -214,6 +228,8 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			Redirected:        redirected,
 			Status:            200,
 			Context:           rc,
+			resolveNavID:      resolveNavID,
+			hasResolveNavID:   hasResolveNavID,
 			errPage:           m.root.errPage,
 		}, nil
 	}
