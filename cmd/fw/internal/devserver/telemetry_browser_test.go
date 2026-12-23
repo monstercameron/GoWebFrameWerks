@@ -355,12 +355,10 @@ func TestTelemetryManagedBrowser(t *testing.T) {
 	}
 	page := mb.CDP()
 
-	// The page loaded before any tool was called; its first console line is there.
-	if e := findEntry(entriesOf(t, ss.tool(t, "fw_console", map[string]any{"sessionId": sid})), func(e map[string]any) bool {
-		return e["text"] == "fixture loaded"
-	}); e == nil {
-		t.Errorf("the console line logged while the page loaded is missing: capture must start before navigation")
-	}
+	// Capture starts before navigation, so the first line the page logs is there.
+	// The browser counts as open once the dev client connects, which can be before
+	// fixture.js has run; a line that capture missed would never arrive.
+	waitConsoleMatch(t, ss, sid, map[string]any{"contains": "fixture loaded"})
 
 	loadGoFixture(t, page)
 	fireConsoleCases(t, page)
