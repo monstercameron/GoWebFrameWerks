@@ -33,9 +33,9 @@ Pictures|device.ResizeImage makes a picture held as bytes smaller and upright, a
 Dialogs|Also in a11y.DialogOptions and a11y.TrapPart add elements to a focus trap. Tab reaches the buttons of a toast over a dialog.
 Drag and drop|DataTypes and HasFiles tell what is dragged before it is dropped. SetDropEffect sets what the pointer shows.
 Later content|Entrances in swapped branches and new rows end visible, and shapes added to an h.Svg after the first mount are drawn.
-Addresses|One navigation changes the path, its parameters and the whole query at once, so nothing is computed from half of a new address.
+Addresses|A link to ?open=7 stays on the current page, and WithMergeQuery keeps its filters. SetQuery keeps the scroll position. One navigation changes the path, its parameters and the whole query at once, so nothing is computed from half of a new address.
 Testing|testkit supports all attribute operators, fails on a selector it cannot evaluate, and waits for drawings on other goroutines.
-Moving an application|Update the module to v1.22.0, then run fw update --to v1.22.0 --dry-run. Call ApplyUpdate in app.Go, and name the pages that must work offline.`
+Moving an application|Update the module to v1.22.0, then run fw update --to v1.22.0 --dry-run. Call ApplyUpdate in app.Go, name the pages that must work offline, and write /?key=value for a query on the home page.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,

@@ -555,7 +555,7 @@ func (p *itemPage) View(_ context.Context) h.Node {
 					if p.rc.PeekQuery("sort") == "desc" {
 						next = "asc"
 					}
-					p.rc.SetQuery("sort", next, router.WithReplace(), router.WithScroll(false))
+					p.rc.SetQuery("sort", next, router.WithReplace())
 				}),
 				h.T("Toggle Sort"),
 			),

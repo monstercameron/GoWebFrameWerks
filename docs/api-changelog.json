@@ -5762,6 +5762,18 @@
       "summary": "Markdown as elements, also while it streams in; service workers that switch versions safely; the visible part of the page above an on-screen keyboard; focus traps with several parts; drag types before the drop; and a stricter testkit.",
       "added": [
         {
+          "package": "router",
+          "symbol": "WithMergeQuery",
+          "kind": "func",
+          "summary": "Keeps the current query parameters and lays those of the target over them."
+        },
+        {
+          "package": "router",
+          "symbol": "LinkOptions.MergeQuery",
+          "kind": "field",
+          "summary": "WithMergeQuery for a link."
+        },
+        {
           "package": "a11y",
           "symbol": "TrapPart",
           "kind": "func",
@@ -5928,6 +5940,16 @@
       "renamed": [],
       "breaking": [],
       "migrationHints": [
+        {
+          "package": "router",
+          "topic": "Targets without a path",
+          "hint": "?query and #fragment belong to the current page, not to /. Write /?query for the home page."
+        },
+        {
+          "package": "router",
+          "topic": "SetQuery",
+          "hint": "It keeps the scroll position. Pass router.WithScroll(true) to scroll."
+        },
         {
           "package": "testkit",
           "topic": "Selectors",

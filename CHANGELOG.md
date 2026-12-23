@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [1.22.0] - 2026-12-22
 
-@@INTRO@@ Read [Migrating to v1.22.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1220) before upgrading: `testkit` now fails a test with a selector it cannot evaluate, and a service worker no longer keeps visited pages.
+Twenty issues in one release: Markdown drawn as elements, service workers that switch versions safely, relative router targets, and many fixes for content that arrives after the first mount. Application code builds as before. Read [Migrating to v1.22.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1220) before upgrading: `testkit` now fails a test with a selector it cannot evaluate, and a service worker no longer keeps visited pages.
 
 ### Added
 
@@ -20,7 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `a11y`: `Also`, in `FocusTrapOpts`, `DialogOptions` and `DrawerOptions`, takes further elements into a focus trap, and `TrapPart` registers an element that belongs to every open trap (#245).
 - `h`: `Event.DataTypes` and `Event.HasFiles` tell what is dragged before it is dropped, and `Event.SetDropEffect` sets what the pointer shows. `testkit.EventData.DataTypes` and `TestDOM.DropEffect` cover them in tests (#244).
 - `testkit`: selectors support `^=`, `$=`, `*=`, `~=` and `|=` with the flags `i` and `s` (#240).
-@@ADDED@@
+- `router`: `WithMergeQuery` and `LinkOptions.MergeQuery` keep the current query parameters and lay those of the target over them, so a record opens over a list and the list keeps its filters (#247).
+- `fw dev`: a response with the header `X-FW-Dev: off`, or with a policy that has a `sandbox` directive, reaches the browser as the app sent it (#235).
 
 ### Changed
 
@@ -31,7 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `web/pwa`: the service worker does not store visited pages any more, and an installation fails when a file in `PrecacheURLs` is redirected, arrives as a login page, or is a page marked `private` or `no-store` (#249).
 - `web/observers`: a value that cannot be observed is reported in the browser console, or on standard error in native tests, where mocks deliver no updates for it any more (#246).
 - `content/markdown`: `Render` and its options also build for js/wasm. Its output is the same (#250).
-@@CHANGED@@
+- `router`: `Link`, `Navigate`, `Go`, `Replace` and `Prefetch` read a target that starts with `?` or `#`, and the empty target, relative to the current address, as a browser does. `?open=7` on `/budgets` is `/budgets?open=7`; it used to lead to `/?open=7`. The `href` that a link renders is the full address, on the server too (#247).
+- `router`: `SetQuery` keeps the scroll position. `WithScroll(true)` makes it scroll, and now also scrolls to the top when a navigation stays on the page (#248).
+- `router`: `Prefetch` adds the sticky query parameters, as `Navigate` does (#247).
 
 ### Fixed
 
@@ -43,7 +46,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `testkit`: the content of an `h.Portal` is removed with the branch that drew it, as in the browser (#232).
 - `web/pwa`: a running service worker no longer mixes files of two versions and looks only in its own cache. An offline navigation to a page that is not stored shows a short offline page instead of a browser error (#249).
 - `web/observers`: `ObserveIntersection`, `ObserveResize` and `ObserveMutation` work with the `*h.ElRef` from `h.OnMount`. Before, they never reported anything (#246).
-@@FIXED@@
+- `router`: a navigation changes the path, its parameters, the whole query and the modal state at once. A computation that follows two query keys no longer runs with one old and one new value (#237).
+- `rpc`: a stream with nothing to send is no longer cut off after 15 seconds over HTTP/2. `WithStreamWriteTimeout` limits the time one event takes to reach the client, over WebSocket too, and a client that stops reading is still cut off (#230).
+- `fw dev`: the sources of the dev client are added to the `connect-src` an app sends instead of replacing it, in every policy header, report-only ones too (#235).
 
 ## [1.21.0] - 2026-12-22
 
