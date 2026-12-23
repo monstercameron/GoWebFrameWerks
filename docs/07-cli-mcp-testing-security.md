@@ -80,6 +80,7 @@ The header reaches the browser in dev as it does in production, where nothing re
 Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
 
 - **Query changes during a build.** `rc.SetQuery`, or `rc.Navigate` to the same page, called while a page is being built takes effect once the page is on screen. The page is no longer built a second time. Until then `rc.PeekQuery` returns the old value; a tracked `rc.Query(t, ...)` runs again with the new one. A workaround that moved such an effect into `h.OnMount` can stay.
+- **Leaving during the first load.** A page function that calls `rc.Navigate` to another page now leads there on the first load too. Before, the first page was drawn over the second.
 - **App-level effects on the first load.** An `rx.Effect` that was created in `app.WithSetup` and reads the location runs for the first page after it is on screen, not just before.
 - **Keys in tests.** A key that a test dispatches on an input, textarea, select or `contenteditable` element reports `TargetEditable`, as in a browser. So does a key dispatched on the document or window while such an element has the focus, and an `h.Shortcut` with `h.SkipEditable` then ignores it. A test that expected the shortcut to run there has to move the focus first.
 

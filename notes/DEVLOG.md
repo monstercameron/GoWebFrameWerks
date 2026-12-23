@@ -8,6 +8,7 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 - A page built twice (#253). An effect made by a page function runs before the page is committed. At that moment the live context holds the previous page, or on the first load a location without a pattern, so a change of the query looked like a navigation to another page. The request scope now holds such calls and makes them again after the mount. It holds the call and not the address, because two calls of `SetQuery` must add up.
 - The commit and the first mount became one `rxinternal` mount. Applying the query between them would have hydrated server HTML against an address that the server never saw.
+- The same window had a second bug. A page that sent the visitor elsewhere during the first load was mounted over the page it had opened. A match now remembers the navigation count at which it was resolved, and is not committed when a later navigation has started.
 
 ---
 
