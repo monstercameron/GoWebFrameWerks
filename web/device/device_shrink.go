@@ -46,7 +46,7 @@ func (o ShrinkOptions) validate() error {
 // Shrink returns f itself, unchanged, when no side is longer than o.MaxEdge.
 // Type and Quality have no effect then, and the file keeps its metadata, such
 // as the place a photo was taken. A smaller copy has no such metadata, and only
-// the first frame of an animation.
+// the first frame of an animation. ResizeImage always drops the metadata.
 //
 // The error matches ErrUnsupportedType when the browser cannot read the file as
 // a picture, for example HEIC outside Safari. Like Bytes, Shrink waits for the

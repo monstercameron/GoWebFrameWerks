@@ -19,3 +19,8 @@ func (f File) shrink(_ context.Context, o ShrinkOptions) (File, error) {
 	}
 	return File{}, ErrUnavailable
 }
+
+// resizeImage has no browser that could write the picture again.
+func resizeImage(context.Context, string, []byte, ResizeOptions) (Image, error) {
+	return Image{}, ErrUnavailable
+}
