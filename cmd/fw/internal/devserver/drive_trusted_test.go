@@ -80,8 +80,8 @@ func startNamedFixtureServer(t *testing.T, name string) *startedServer {
 		cancel()
 		select {
 		case <-ss.done:
-		case <-time.After(30 * time.Second):
-			t.Errorf("dev server did not stop within 30s of cancel")
+		case <-time.After(stopLimit):
+			t.Errorf("dev server did not stop within %v of cancel", stopLimit)
 		}
 		if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
 			t.Errorf("got profiles %v (err %v) after the dev server stopped, want none", left, err)

@@ -19,6 +19,10 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 )
 
+// stopLimit is how long a dev server with browsers may take to stop. Package cdp
+// gives one browser up to 95 s on a loaded Windows machine.
+const stopLimit = 2 * time.Minute
+
 // startedServer is a dev server running on an ephemeral loopback port.
 type startedServer struct {
 	srv    *Server
@@ -66,8 +70,8 @@ func startServer(t *testing.T, opts Options) *startedServer {
 		cancel()
 		select {
 		case <-ss.done:
-		case <-time.After(30 * time.Second):
-			t.Errorf("dev server did not stop within 30s of cancel")
+		case <-time.After(stopLimit):
+			t.Errorf("dev server did not stop within %v of cancel", stopLimit)
 		}
 	})
 
@@ -96,8 +100,8 @@ func (ss *startedServer) stop(t *testing.T) {
 			t.Fatalf("Start returned %v after cancel", err)
 		}
 		ss.done <- nil
-	case <-time.After(30 * time.Second):
-		t.Fatalf("dev server did not stop within 30s of cancel")
+	case <-time.After(stopLimit):
+		t.Fatalf("dev server did not stop within %v of cancel", stopLimit)
 	}
 }
 
