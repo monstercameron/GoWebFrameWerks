@@ -48,6 +48,23 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw migrate` | Review an offline plan or explicitly apply a migration history. |
 | `fw mcp` | Start the hardened stdio / loopback MCP server for AI coding agents. |
 
+### Content Security Policy under `fw dev`
+
+The dev client of a page connects to the dev server, so `fw dev` adds to the page's policy what that needs: `'self'`, the dev server's address, `ws://localhost:*` and `ws://127.0.0.1:*`. They are appended to the `connect-src` the app sent, in every `Content-Security-Policy` and `Content-Security-Policy-Report-Only` header, and the hosts the app allows stay. Only `'none'` goes, because it does not combine with other sources. When a policy has no `connect-src`, the new one starts with the sources of its `default-src`. Nothing else in a policy changes. A page without a policy gets a strict default while `security.strictCSP` is on.
+
+Some HTML must be the same in dev and in production, such as untrusted content in a frame or a page whose lock-down a test checks. `fw dev` leaves these responses as the app sent them, with no dev client, no session token and no change to the policy:
+
+- a response whose policy has a `sandbox` directive;
+- a response with the header `X-FW-Dev: off`:
+
+<!-- docsnippets:skip fragment of a handler -->
+```go
+w.Header().Set("X-FW-Dev", "off")
+w.Header().Set("Content-Security-Policy", "default-src 'none'")
+```
+
+The header reaches the browser in dev as it does in production, where nothing reads it. Such a page does not reload by itself after a build.
+
 ### Failed builds under `fw dev`
 
 - **Terminal.** Every failed build is printed on stderr in the format of `fw build`: `[CODE] file:line: message`. This covers the client, the app server, invalid `css/tw` classes, and errors outside the source, such as a full disk or a missing `TMPDIR`. A server that builds but does not start is reported as `[FW-DEV-SERVER]`. The first good build after a failure prints `fw dev: build ok`.
