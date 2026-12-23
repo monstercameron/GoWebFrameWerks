@@ -270,7 +270,7 @@ func serveFallbackHTML(w http.ResponseWriter, r *http.Request, code int, page []
 	}
 	body := injectDevMeta(page, browserToken, stateSnapshot)
 	body = insertIntoHead(body, `<style data-fw-css nonce="`+html.EscapeString(nonce)+`"></style>`)
-	applyDevFallbackCSPHeaders(w.Header(), devHost, strictCSP, nonce)
+	applyDevCSP(w.Header(), devHost, strictCSP, nonce)
 	applyDevIsolationHeaders(w.Header(), isolation)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
@@ -488,21 +488,30 @@ func devAssetContentType(name string, data []byte) string {
 // first (gzip and br, the codings the dev proxy can read); a coding it cannot
 // read is passed through untouched rather than injected into. Responses that
 // have no whole document (204, 304, 206 and HEAD) are never given a body.
+//
+// A document that gets no dev tags keeps the policy the app sent: nothing on that
+// page talks to the dev server. See devToolingRefused for how an app asks for it.
 func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) error {
 	// Isolation headers apply to every upstream response, not only HTML: a
 	// worker script must carry COEP itself to load under require-corp.
 	applyDevIsolationHeaders(resp.Header, isolation)
-	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+	if browserToken == "" || devToolingRefused(resp.Header) {
 		return nil
 	}
-	applyDevCSPHeaders(resp.Header, devHost, strictCSP)
-	if browserToken == "" || !devHTMLCanInject(resp) {
+	if resp.StatusCode == http.StatusNotModified {
+		// The browser puts these headers on the document it holds, one with dev tags,
+		// so a policy must fit the dev client here too. A 304 names no content type.
+		applyDevCSP(resp.Header, devHost, false, "")
+		return nil
+	}
+	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") || !devHTMLCanInject(resp) {
 		return nil
 	}
 	coding, ok := devHTMLCoding(resp.Header.Get("Content-Encoding"))
 	if !ok {
 		return nil
 	}
+	applyDevCSP(resp.Header, devHost, strictCSP, "")
 	headOnly := resp.Request != nil && resp.Request.Method == http.MethodHead
 	var src io.Reader = resp.Body
 	if !headOnly {
@@ -761,57 +770,6 @@ func applyDevIsolationHeaders(h http.Header, isolation string) {
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Cross-Origin-Embedder-Policy", isolation)
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-}
-
-// applyDevCSPHeaders sets the dev CSP on responses proxied from the app server or
-// served from dist. When a policy already exists, only connect-src is relaxed.
-func applyDevCSPHeaders(h http.Header, devHost string, strictCSP bool) {
-	applyDevCSPWithStyleNonce(h, devHost, strictCSP, "")
-}
-
-// applyDevFallbackCSPHeaders is applyDevCSPHeaders for HTML served by the dev
-// fallback, whose style-src also allows the response's style nonce.
-func applyDevFallbackCSPHeaders(h http.Header, devHost string, strictCSP bool, nonce string) {
-	applyDevCSPWithStyleNonce(h, devHost, strictCSP, nonce)
-}
-
-// applyDevCSPWithStyleNonce builds the default dev policy. A non-empty styleNonce
-// adds 'nonce-<styleNonce>' to style-src. Fallback responses never carry an
-// upstream policy, so the nonce only reaches the built-in branch; a policy that
-// already exists is relaxed for connect-src alone.
-func applyDevCSPWithStyleNonce(h http.Header, devHost string, strictCSP bool, styleNonce string) {
-	if !strictCSP && h.Get("Content-Security-Policy") == "" {
-		return
-	}
-	connectExtra := "ws://127.0.0.1:* ws://localhost:*"
-	if devHost != "" {
-		connectExtra = fmt.Sprintf("'self' ws://%s http://%s ws://localhost:* ws://127.0.0.1:*", devHost, devHost)
-	}
-	existing := h.Get("Content-Security-Policy")
-	if existing == "" {
-		styleSrc := "'self'"
-		if styleNonce != "" {
-			styleSrc += " 'nonce-" + styleNonce + "'"
-		}
-		h.Set("Content-Security-Policy",
-			"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src "+styleSrc+"; connect-src "+connectExtra+"; worker-src 'self'; object-src 'none'; base-uri 'self'")
-		return
-	}
-	// Relax ONLY connect-src in existing CSP without touching script-src or style-src.
-	parts := strings.Split(existing, ";")
-	foundConnect := false
-	for i, p := range parts {
-		trimmed := strings.TrimSpace(p)
-		if strings.HasPrefix(strings.ToLower(trimmed), "connect-src") {
-			parts[i] = " connect-src " + connectExtra
-			foundConnect = true
-			break
-		}
-	}
-	if !foundConnect {
-		parts = append(parts, " connect-src "+connectExtra)
-	}
-	h.Set("Content-Security-Policy", strings.Join(parts, ";"))
 }
 
 func copyHeaders(dst, src http.Header) {

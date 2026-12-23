@@ -53,6 +53,7 @@ func (c *Context) dispose() {
 	}
 }
 
+// navigateWithConfig navigates to the in-app address to, which must have a path.
 func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	if c == nil {
 		return
@@ -65,9 +66,6 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	checkLeave := c.checkLeave
 	c.mu.Unlock()
 
-	if !cfg.fromHistory && !cfg.noSticky {
-		to = c.mux.sticky().apply(c.locSig.Peek().RawQuery, to)
-	}
 	targetPath, targetQuery, targetHash := parseRawURL(to)
 	cur := c.locSig.Peek()
 
@@ -296,21 +294,22 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		c.mu.Lock()
 		stillValid := !c.disposed && c.navID == myID && !pageOwner.Disposed()
 		var (
-			prevOwner       *rx.Owner
-			prevLC          lifecycleController
-			prevKeepAlive   bool
-			commitHC        *historyController
-			modalPostCommit func()
-			kaEvictCleanup  func()
+			prevOwner      *rx.Owner
+			prevLC         lifecycleController
+			prevKeepAlive  bool
+			commitHC       *historyController
+			modalCleanup   func()
+			modalSignals   func()
+			kaEvictCleanup func()
 		)
 		if stillValid {
 			prevOwner = c.activePageOwner
 			prevLC = c.activeLifecycle
 			if pendingModal != nil {
-				modalPostCommit = pendingModal.commitOpenLocked(c, pageOwner, activeLC, node, !cfg.replace && !cfg.fromHistory)
+				modalCleanup, modalSignals = pendingModal.commitOpenLocked(c, pageOwner, activeLC, node, !cfg.replace && !cfg.fromHistory)
 			} else {
 				if c.modal != nil {
-					modalPostCommit = c.modal.leaveLocked(c, pageOwner, activeLC, prevOwner, prevLC)
+					modalCleanup, modalSignals = c.modal.leaveLocked(c, pageOwner, activeLC, prevOwner, prevLC)
 				}
 				c.activePageOwner = pageOwner
 				c.activeLifecycle = activeLC
@@ -336,12 +335,12 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			return
 		}
 		c.setArrival(cfg.arrival())
-		if res.Context != nil && res.Context != c {
-			res.Context.markCommitted()
+		scope := res.Context
+		if scope != nil {
 			res.Context = c
 		}
-		if modalPostCommit != nil {
-			modalPostCommit()
+		if modalCleanup != nil {
+			modalCleanup()
 		}
 		if pendingModal == nil {
 			if prevLC != nil && prevLC != activeLC {
@@ -357,7 +356,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		if kaEvictCleanup != nil {
 			kaEvictCleanup()
 		}
-		c.setLocation(res.Location)
+		c.arrive(scope, res.Location, modalSignals)
 		if commitHC != nil {
 			commitHC.commit(res.Location, res, node, cfg)
 		}

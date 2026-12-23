@@ -98,7 +98,7 @@ func TestBugfixDevFallbackCSPDistHTML(t *testing.T) {
 }
 
 // TestBugfixDevFallbackCSPProxiedUpstreamUnchanged covers responses proxied from the app server:
-// their policy changes only as applyDevCSPHeaders already did (connect-src), with no style nonce added.
+// their policy changes only as applyDevCSP does (connect-src), with no style nonce added.
 func TestBugfixDevFallbackCSPProxiedUpstreamUnchanged(t *testing.T) {
 	const upstreamCSP = "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,7 +120,7 @@ func TestBugfixDevFallbackCSPProxiedUpstreamUnchanged(t *testing.T) {
 
 	want := http.Header{}
 	want.Set("Content-Security-Policy", upstreamCSP)
-	applyDevCSPHeaders(want, "localhost", true)
+	applyDevCSP(want, "localhost", true, "")
 	if got != want.Get("Content-Security-Policy") {
 		t.Fatalf("proxied CSP = %q, want %q", got, want.Get("Content-Security-Policy"))
 	}

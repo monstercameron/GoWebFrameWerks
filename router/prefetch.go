@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
@@ -150,21 +151,26 @@ func takePrefetched[T any](rc *Context) (T, bool) {
 // (WithPrefetchLoader), and custom prefetch hooks (WithPrefetch). Concurrent
 // calls for the same normalized path+query are deduplicated in-flight, and
 // guarded routes are skipped unless all route guards return GuardAllow.
+//
+// path is resolved as Navigate resolves it, so "?month=2" is the current page with
+// another query, and the sticky parameters of the mux are added. A path that is
+// empty or only a fragment does nothing, since going there loads nothing.
 func Prefetch(ctx context.Context, path string) {
-	if path == "" || isExternalHref(path) {
+	if rel, pathless := pathlessTarget(path); pathless && !strings.HasPrefix(rel, "?") || isExternalHref(path) {
 		return
 	}
 	rc := From(ctx)
 	if rc == nil {
 		return
 	}
+	from := rc.here()
 	live := rc.target()
 	if live == nil || live.mux == nil || live.mux.root == nil {
 		return
 	}
 	root := live.mux.root
 
-	normPath, rawQuery, hash := parseRawURL(path)
+	normPath, rawQuery, hash := parseRawURL(live.mux.resolveTarget(from, path, false, false))
 	route, params := root.match(normPath)
 	if route == nil {
 		return

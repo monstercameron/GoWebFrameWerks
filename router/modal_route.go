@@ -16,12 +16,18 @@ type modalRouteHandler interface {
 
 type modalPendingCommit interface {
 	wrapNode(path string, modalNode h.Node) h.Node
-	commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, pushedHist bool) func()
+	// commitOpenLocked opens the modal. The caller then runs cleanup, which
+	// disposes a modal that this one replaces, and signals, which sets the modal
+	// signals, in the batch that sets the location.
+	commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, pushedHist bool) (cleanup, signals func())
 }
 
 type modalController interface {
 	tryRestore(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, hc *historyController) (restoredPath string, ok bool)
-	leaveLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, prevOwner *rx.Owner, prevLC lifecycleController) func()
+	// leaveLocked closes the modal for a page that replaces it and its background.
+	// Its results are used as those of commitOpenLocked, and are nil when no modal
+	// is open.
+	leaveLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, prevOwner *rx.Owner, prevLC lifecycleController) (cleanup, signals func())
 	disposeLocked(c *Context, activeOwner *rx.Owner, activeLC lifecycleController) func()
 	// follow copies live's modal signals into this request scope's.
 	follow(live *Context)
@@ -45,7 +51,7 @@ func (p *modalPending) wrapNode(path string, modalNode h.Node) h.Node {
 	return wrapModalOverlay(path, p.bgNode, modalNode)
 }
 
-func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, pushedHist bool) func() {
+func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, pushedHist bool) (cleanup, signals func()) {
 	ms := ensureModalStateLocked(c)
 	var prevModalOwn *rx.Owner
 	var prevModalLC lifecycleController
@@ -73,7 +79,7 @@ func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc life
 	}
 	c.keepAlivePattern = ""
 	activeSig, bgPathSig := ms.activeSig, ms.bgPathSig
-	return func() {
+	cleanup = func() {
 		// Dispose only a replaced previous modal, NEVER the preserved background route!
 		if prevModalLC != nil && prevModalLC != lc && prevModalLC != p.bgLC {
 			prevModalLC.deactivate()
@@ -82,12 +88,10 @@ func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc life
 		if prevModalOwn != nil && prevModalOwn != pageOwner && prevModalOwn != p.bgOwner {
 			prevModalOwn.Dispose()
 		}
-		if activeSig != nil {
-			activeSig.Set(true)
-		}
-		if bgPathSig != nil {
-			bgPathSig.Set(p.bgLoc.Path)
-		}
+	}
+	return cleanup, func() {
+		activeSig.Set(true)
+		bgPathSig.Set(p.bgLoc.Path)
 	}
 }
 
@@ -157,13 +161,12 @@ func (ms *modalState) disposeLocked(_ *Context, activeOwner *rx.Owner, activeLC 
 	}
 }
 
-func (ms *modalState) leaveLocked(_ *Context, pageOwner *rx.Owner, lc lifecycleController, prevOwner *rx.Owner, prevLC lifecycleController) func() {
+func (ms *modalState) leaveLocked(_ *Context, pageOwner *rx.Owner, lc lifecycleController, prevOwner *rx.Owner, prevLC lifecycleController) (cleanup, signals func()) {
 	if ms == nil || !ms.activeSig.Peek() {
-		return nil
+		return nil, nil
 	}
 	prevModalOwn, prevModalLC := ms.modalOwner, ms.modalLC
 	prevBgOwn, prevBgLC := ms.bgOwner, ms.bgLC
-	activeSig, bgPathSig := ms.activeSig, ms.bgPathSig
 	ms.bgOwner = nil
 	ms.bgLC = nil
 	ms.bgNode = nil
@@ -174,13 +177,7 @@ func (ms *modalState) leaveLocked(_ *Context, pageOwner *rx.Owner, lc lifecycleC
 	ms.bgLoc = Location{}
 	ms.bgPattern = ""
 	ms.pushedHist = false
-	return func() {
-		if activeSig != nil {
-			activeSig.Set(false)
-		}
-		if bgPathSig != nil {
-			bgPathSig.Set("")
-		}
+	cleanup = func() {
 		if prevModalLC != nil && prevModalLC != lc && prevModalLC != prevLC {
 			prevModalLC.deactivate()
 			prevModalLC.clear()
@@ -196,6 +193,13 @@ func (ms *modalState) leaveLocked(_ *Context, pageOwner *rx.Owner, lc lifecycleC
 			prevBgOwn.Dispose()
 		}
 	}
+	return cleanup, ms.setClosed
+}
+
+// setClosed sets the modal signals to "no modal is open".
+func (ms *modalState) setClosed() {
+	ms.activeSig.Set(false)
+	ms.bgPathSig.Set("")
 }
 
 func (ms *modalState) tryRestore(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, _ *historyController) (string, bool) {
@@ -212,8 +216,6 @@ func (ms *modalState) tryRestore(c *Context, targetPath, targetQuery, targetHash
 	bgRoute := ms.bgRoute
 	modalOwner := ms.modalOwner
 	modalLC := ms.modalLC
-	activeSig := ms.activeSig
-	bgPathSig := ms.bgPathSig
 
 	ms.bgOwner = nil
 	ms.bgLC = nil
@@ -247,12 +249,10 @@ func (ms *modalState) tryRestore(c *Context, targetPath, targetQuery, targetHash
 	if modalOwner != nil && modalOwner != bgOwner {
 		modalOwner.Dispose()
 	}
-	activeSig.Set(false)
-	bgPathSig.Set("")
 	bgLoc.RawQuery = targetQuery
 	bgLoc.Hash = targetHash
 	c.setArrival(cfg.arrival())
-	c.setLocation(bgLoc)
+	c.arrive(nil, bgLoc, ms.setClosed)
 	if hc != nil {
 		var bgPage PageFunc
 		var bgLayouts []LayoutFunc
@@ -420,7 +420,9 @@ func (c *Context) DismissModal() {
 	}
 	c.mu.Lock()
 	ms, _ := c.modal.(*modalState)
-	if c.disposed || ms == nil || !ms.activeSig.Peek() {
+	// Without a modalOwner the modal is being closed right now, and the caller is one
+	// of its own cleanups: the signals change only after those.
+	if c.disposed || ms == nil || !ms.activeSig.Peek() || ms.modalOwner == nil {
 		c.mu.Unlock()
 		return
 	}

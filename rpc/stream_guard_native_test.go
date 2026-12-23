@@ -202,7 +202,7 @@ func TestStreamDeliveryRevokesFullQueue(t *testing.T) {
 		s, cancel := newGuardSession(t, context.Background(), buffer, g)
 		defer cancel()
 		rec := httptest.NewRecorder()
-		go s.writerLoop(rec, nil)
+		go s.writerLoop(rec)
 
 		if err := s.enqueue([]byte("data: secret-0\n\n")); err != nil {
 			t.Fatalf("enqueue: %v", err)
@@ -262,7 +262,7 @@ func TestStreamDeliveryDeadline(t *testing.T) {
 			s, cancel := newGuardSession(t, context.Background(), 4, newTestGuard(tc.check, 20*time.Millisecond))
 			defer cancel()
 			rec := httptest.NewRecorder()
-			go s.writerLoop(rec, nil)
+			go s.writerLoop(rec)
 			if err := s.enqueue([]byte("data: protected\n\n")); err != nil {
 				t.Fatalf("enqueue: %v", err)
 			}
@@ -300,7 +300,7 @@ func TestStreamDeliveryStalledReader(t *testing.T) {
 			defer cancel()
 			w := newStalledResponseWriter(0)
 			defer close(w.unblockCh)
-			go s.writerLoop(w, nil)
+			go s.writerLoop(w)
 			if err := s.enqueue([]byte("data: x\n\n")); err != nil {
 				t.Fatalf("enqueue: %v", err)
 			}
@@ -333,7 +333,7 @@ func TestStreamDeliveryCancelWhilePending(t *testing.T) {
 	}, time.Minute)
 	s, cancel := newGuardSession(t, context.Background(), 2, g)
 	rec := httptest.NewRecorder()
-	go s.writerLoop(rec, nil)
+	go s.writerLoop(rec)
 	if err := s.enqueue([]byte("data: protected\n\n")); err != nil {
 		t.Fatalf("enqueue: %v", err)
 	}
