@@ -19,6 +19,7 @@ type Controller struct {
 	mu              sync.Mutex
 	onlineSig       *rx.Signal[bool]
 	updateSig       *rx.Signal[bool]
+	stateSig        *rx.Signal[WorkerState]
 	canInstSig      *rx.Signal[bool]
 	acceptInst      bool
 	applied         bool
@@ -43,6 +44,7 @@ func NewController() *Controller {
 	return &Controller{
 		onlineSig:       rx.New(true),
 		updateSig:       rx.New(false),
+		stateSig:        rx.New(WorkerState{}),
 		canInstSig:      rx.New(false),
 		locks:           make(map[string]*sync.Mutex),
 		bcListeners:     make(map[string]map[uint64]func()),
@@ -77,7 +79,14 @@ func (c *Controller) SetOnline(online bool) {
 
 // TriggerUpdateAvailable simulates a waiting service worker update.
 func (c *Controller) TriggerUpdateAvailable() {
-	c.updateSig.Set(true)
+	c.SetWorkerState(WorkerState{Phase: WorkerWaiting})
+}
+
+// SetWorkerState simulates what Registration.State reports, such as a failed
+// installation. An update is available in the phase WorkerWaiting only.
+func (c *Controller) SetWorkerState(s WorkerState) {
+	c.stateSig.Set(s)
+	c.updateSig.Set(s.Phase == WorkerWaiting)
 }
 
 // SetInstallable configures the simulated beforeinstallprompt state.
@@ -286,10 +295,11 @@ func Register(ctx context.Context, swURL string) (*Registration, error) {
 	if err := validateSWURL(swURL); err != nil {
 		return nil, err
 	}
-	return &Registration{
-		swURL: swURL,
-		ctrl:  controllerFromContext(ctx),
-	}, nil
+	ctrl := controllerFromContext(ctx)
+	if ctrl.stateSig.Peek().Phase == WorkerNone {
+		ctrl.stateSig.Set(WorkerState{Phase: WorkerActive})
+	}
+	return &Registration{swURL: swURL, ctrl: ctrl}, nil
 }
 
 // IsUpdateAvailable reports reactively whether a waiting service worker update exists.
@@ -297,7 +307,15 @@ func (r *Registration) IsUpdateAvailable(t *rx.Track) bool {
 	return r.ctrl.updateSig.Get(t)
 }
 
-// ApplyUpdate activates the waiting service worker (simulating SKIP_WAITING).
+// State returns reactively the phase of the newest service worker, with the
+// reason when its installation failed.
+func (r *Registration) State(t *rx.Track) WorkerState {
+	return r.ctrl.stateSig.Get(t)
+}
+
+// ApplyUpdate lets the waiting service worker take over and returns nil when it
+// controls the page. In a browser it blocks until then, so call it in app.Go or
+// rx.Action; here the simulated worker takes over at once.
 func (r *Registration) ApplyUpdate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -306,6 +324,9 @@ func (r *Registration) ApplyUpdate(ctx context.Context) error {
 	r.ctrl.applied = true
 	r.ctrl.mu.Unlock()
 	r.ctrl.updateSig.Set(false)
+	if r.ctrl.stateSig.Peek().Phase == WorkerWaiting {
+		r.ctrl.stateSig.Set(WorkerState{Phase: WorkerActive})
+	}
 	return nil
 }
 
@@ -317,6 +338,7 @@ func (r *Registration) Unregister(ctx context.Context) error {
 	r.ctrl.mu.Lock()
 	r.ctrl.unreg = true
 	r.ctrl.mu.Unlock()
+	r.ctrl.SetWorkerState(WorkerState{})
 	return nil
 }
 

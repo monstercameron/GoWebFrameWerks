@@ -226,6 +226,7 @@ func TestServiceWorkerNotificationClickInNode(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got := runWorkerScenario(t, map[string]any{"scope": tc.scope, "data": tc.data, "windows": tc.windows})
 			want := append([]string{"close"}, tc.want...)
 			if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -247,6 +248,7 @@ func TestServiceWorkerPushDataInNode(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got := runWorkerScenario(t, map[string]any{"push": tc.push})
 			if len(got) != 1 || got[0] != tc.want {
 				t.Errorf("push showed %q, want %q", got, tc.want)

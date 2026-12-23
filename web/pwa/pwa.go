@@ -45,8 +45,12 @@ type LaunchParams struct {
 	FileNames []string
 }
 
-// ClearUserCaches deletes user/API caches on logout while preserving static
-// build precaches (prefixed with "fw-precache-").
+// precacheMark is part of the name of every cache that a worker from
+// ServiceWorkerJS fills. It follows ServerConfig.CacheName.
+const precacheMark = "fw-precache-"
+
+// ClearUserCaches deletes user/API caches on logout while preserving the static
+// build caches of service workers, which have "fw-precache-" in their names.
 func ClearUserCaches(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -56,7 +60,7 @@ func ClearUserCaches(ctx context.Context) error {
 		return err
 	}
 	for _, name := range names {
-		if strings.HasPrefix(name, "fw-precache-") {
+		if strings.Contains(name, precacheMark) {
 			continue
 		}
 		if _, err := cache.DeleteCache(ctx, name); err != nil {
