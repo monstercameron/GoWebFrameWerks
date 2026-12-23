@@ -126,7 +126,7 @@ func TestSSEStreamSessionNilAndZeroValue(t *testing.T) {
 			tc.newS().enqueuePing()
 		})
 		t.Run(tc.name+"/writerLoop", func(t *testing.T) {
-			tc.newS().writerLoop(nil, nil)
+			tc.newS().writerLoop(nil)
 		})
 		t.Run(tc.name+"/closeErr", func(t *testing.T) {
 			err := tc.newS().closeErr()

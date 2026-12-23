@@ -2432,6 +2432,35 @@ func TestWSFrameConnWriteDeadlineOnStalledPeer(t *testing.T) {
 	}
 }
 
+// deadlineRecordingConn remembers the last write deadline set on it.
+type deadlineRecordingConn struct {
+	net.Conn
+	last time.Time
+	set  int
+}
+
+func (c *deadlineRecordingConn) SetWriteDeadline(d time.Time) error {
+	c.last = d
+	c.set++
+	return c.Conn.SetWriteDeadline(d)
+}
+
+// TestWSFrameConnClearsWriteDeadline covers #230 for WebSocket frames: a written
+// frame leaves no deadline behind on the idle connection.
+func TestWSFrameConnClearsWriteDeadline(t *testing.T) {
+	cConn, sConn := net.Pipe()
+	t.Cleanup(func() { _ = cConn.Close(); _ = sConn.Close() })
+	go func() { _, _ = io.Copy(io.Discard, sConn) }()
+
+	rec := &deadlineRecordingConn{Conn: cConn}
+	if err := newWSFrameConn(rec, nil, true, 1024).Send([]byte("x")); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if rec.set != 2 || !rec.last.IsZero() {
+		t.Fatalf("after a frame: got %d deadlines, last %v, want 2 and none left", rec.set, rec.last)
+	}
+}
+
 func TestAcceptWebSocketSubprotocolRFC6455(t *testing.T) {
 	defer assertNoGoroutineLeaks(t)
 
