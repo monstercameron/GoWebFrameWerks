@@ -22,7 +22,7 @@ const (
 	siteReleaseNotesFor = "1.23"
 )
 
-const releaseSummary = "A page that writes its state to the address while it is being built is built once. Tests can send a key from a text field. Generic rx code takes less room in Wasm programs. No exported symbol was removed or changed."
+const releaseSummary = "A page that writes its state to the address while it is being built is built once. A page can send the visitor to another page during the first load. Tests can send a key from a text field. No exported symbol was removed or changed."
 
 // Each row pairs a task with its command or migration step.
 const releaseChanges = `State in the address|SetQuery in an rx.Effect of a page function changes the address once the page is on screen, and the page is built once. This holds on the first load and after a navigation, with router.Loaded too.

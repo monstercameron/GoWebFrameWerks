@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [1.23.0] - 2026-12-23
 
-Three issues: a page that writes its state to the address is built once, tests can send a key from a text field, and generic `rx` code takes less room in Wasm programs. Application code builds as before. Read [Migrating to v1.23.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1230) for the small behaviour changes.
+A page that writes its state to the address is built once, a page can send the visitor elsewhere during the first load, and tests can send a key from a text field. Application code builds as before. Read [Migrating to v1.23.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1230) for the small behaviour changes.
 
 ### Added
 

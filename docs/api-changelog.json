@@ -5980,7 +5980,7 @@
     {
       "version": "1.23.0",
       "date": "2026-12-23",
-      "summary": "A page that changes its own query while it is built is built once, testkit reports keys from text fields, and generic rx code takes less room in Wasm programs.",
+      "summary": "A page that changes its own query while it is built is built once, a page can lead elsewhere during the first load, and testkit reports keys from text fields.",
       "added": [
         {
           "package": "testkit",
