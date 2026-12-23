@@ -1,7 +1,7 @@
 // Package observers provides reactive wrappers around browser observer APIs
 // (IntersectionObserver, ResizeObserver, MutationObserver, matchMedia,
 // prefers-reduced-motion, prefers-color-scheme, prefers-contrast, viewport
-// size, window focus, and Page Visibility) with context-injectable mocks
+// size, visual viewport, window focus, and Page Visibility) with context-injectable mocks
 // on native/SSR targets.
 package observers
 

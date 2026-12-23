@@ -27,6 +27,10 @@ type Mocks struct {
 	viewportSigs    []*rx.Signal[SizeEntry]
 	windowFocused   bool
 	windowFocusSigs []*rx.Signal[bool]
+
+	visualViewport     VisualViewportEntry
+	visualViewportSet  bool // SetVisualViewport was called
+	visualViewportSigs []*rx.Signal[VisualViewportEntry]
 }
 
 // NewMocks creates a new isolated Mocks controller defaulting to pageVisible=true and windowFocused=true.
@@ -137,14 +141,22 @@ func (m *Mocks) SetPrefersHighContrast(highContrast bool) {
 	m.SetMediaQuery(highContrastQuery, highContrast)
 }
 
-// SetViewportSize updates the simulated viewport dimensions and notifies subscribers.
+// SetViewportSize updates the simulated viewport dimensions and notifies
+// subscribers, also those of VisualViewport until SetVisualViewport is called.
 func (m *Mocks) SetViewportSize(size SizeEntry) {
 	m.mu.Lock()
 	m.viewportSize = size
 	sigs := append([]*rx.Signal[SizeEntry](nil), m.viewportSigs...)
+	var visual []*rx.Signal[VisualViewportEntry]
+	if !m.visualViewportSet {
+		visual = append(visual, m.visualViewportSigs...)
+	}
 	m.mu.Unlock()
 	for _, sig := range sigs {
 		sig.Set(size)
+	}
+	for _, sig := range visual {
+		sig.Set(wholeViewport(size))
 	}
 }
 
