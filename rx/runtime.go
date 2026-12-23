@@ -41,6 +41,10 @@ func init() {
 			r, _ := rt.(*Runtime)
 			r.setAfterFlush(fn)
 		},
+		SetFlushWatch: func(rt any, fn func(bool)) {
+			r, _ := rt.(*Runtime)
+			r.setFlushWatch(fn)
+		},
 		BeginMount: func(rt any) {
 			r, _ := rt.(*Runtime)
 			r.beginMount()
@@ -102,6 +106,7 @@ type Runtime struct {
 	deferEffects   bool
 	didFlush       bool
 	afterFlush     func()
+	flushWatch     func(active bool)
 	deferred       []*compNode
 	inbox          []inboxItem
 	pendingDispose []*Owner
@@ -166,6 +171,17 @@ func (rt *Runtime) setAfterFlush(fn func()) {
 	}
 	rt.mu.Lock()
 	rt.afterFlush = fn
+	rt.mu.Unlock()
+}
+
+// setFlushWatch registers an optional callback told under the Runtime lock when a
+// flush starts and ends.
+func (rt *Runtime) setFlushWatch(fn func(active bool)) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.flushWatch = fn
 	rt.mu.Unlock()
 }
 
@@ -385,10 +401,25 @@ func (rt *Runtime) finishCheckDeps(c *compNode) {
 	}
 }
 
+// checkDepsLocked reports whether a dependency of c, which is in stateCheck, really changed.
+//
+// c is clean during the check, as it is while it runs: evaluating a Memo releases rt.mu, and
+// a write that arrives then has to mark and queue c again. In stateCheck it would be taken
+// for one that c already knows about, and c would miss it for good. When the result is false,
+// c.state therefore tells whether c is up to date. A panic leaves c in stateCheck.
 func (rt *Runtime) checkDepsLocked(c *compNode) bool {
 	c.executing = true
-	defer rt.finishCheckDeps(c)
-	return c.depsChangedLocked(rt)
+	c.state = stateClean
+	checked := false
+	defer func() {
+		if !checked && c.state == stateClean {
+			c.state = stateCheck
+		}
+		rt.finishCheckDeps(c)
+	}()
+	changed := c.depsChangedLocked(rt)
+	checked = true
+	return changed
 }
 
 func (rt *Runtime) finishRunComp(c *compNode, hadDeps bool) {
@@ -529,6 +560,10 @@ func (rt *Runtime) flushLocked() {
 		return
 	}
 	rt.flushing = true
+	watch := rt.flushWatch
+	if watch != nil {
+		watch(true)
+	}
 	var startMs float64
 	var flushed int
 	if devhook.Enabled {
@@ -537,6 +572,9 @@ func (rt *Runtime) flushLocked() {
 	defer func() {
 		rt.flushing = false
 		rt.diagActive = false
+		if watch != nil {
+			watch(false)
+		}
 		if devhook.Enabled && flushed > 0 {
 			rt.mu.Unlock()
 			defer rt.mu.Lock()
@@ -598,10 +636,7 @@ func (rt *Runtime) flushLocked() {
 		}
 		if c.state == stateCheck {
 			if !rt.checkDepsLocked(c) {
-				if c.state == stateCheck {
-					c.state = stateClean
-				}
-				continue
+				continue // clean, or marked and queued again meanwhile
 			}
 			if c.state == stateDisposed {
 				continue

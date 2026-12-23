@@ -316,6 +316,9 @@ func (em *eventManager) attachGlobal(ctx context.Context, gh view.GlobalEventHan
 	}
 	owner, _ := rx.OwnerFromContext(ctx)
 	em.attachDirect(ctx, owner, target, gh.Handler)
+	if gh.OnAttach != nil {
+		gh.OnAttach(ctx)
+	}
 }
 
 func (em *eventManager) attachDirect(ctx context.Context, owner *rx.Owner, el js.Value, h view.EventHandler) {

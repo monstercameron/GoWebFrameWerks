@@ -49,10 +49,11 @@ func (g *ResizeGroup) close() {
 }
 
 // Observe adds el and returns its ID. It accepts the same values as
-// ElementSize. It returns 0 when el is not mounted, the group has stopped, or
-// the browser has no ResizeObserver.
+// ObserveResize, and refuses the others in the same way. In the browser it also
+// returns 0 when el is not mounted or there is no ResizeObserver. It returns 0
+// when the group has stopped.
 func (g *ResizeGroup) Observe(el any) int {
-	if g == nil || el == nil {
+	if g == nil || !observable("ResizeGroup.Observe", el) {
 		return 0
 	}
 	g.mu.Lock()

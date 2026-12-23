@@ -62,3 +62,34 @@ func TestSnapshotEventDataEditableOnlyForKeys(t *testing.T) {
 		})
 	}
 }
+
+// Issue #239: click, auxclick and contextmenu are PointerEvents, so a handler
+// can tell a finger from a mouse. Without the fields both stay empty.
+func TestIssue239ClickHasPointerType(t *testing.T) {
+	cases := []struct {
+		typ      string
+		fields   map[string]any
+		wantID   int
+		wantType string
+	}{
+		{"click", map[string]any{"pointerId": 7, "pointerType": "touch"}, 7, "touch"},
+		{"auxclick", map[string]any{"pointerId": 1, "pointerType": "mouse"}, 1, "mouse"},
+		{"contextmenu", map[string]any{"pointerId": 2, "pointerType": "pen"}, 2, "pen"},
+		{"click", nil, 0, ""},
+		{"mousedown", map[string]any{"pointerId": 7, "pointerType": "touch"}, 0, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.typ+" "+tc.wantType, func(t *testing.T) {
+			target := js.ValueOf(map[string]any{"tagName": "DIV"})
+			ev := js.ValueOf(map[string]any{"type": tc.typ, "target": target})
+			for k, v := range tc.fields {
+				ev.Set(k, v)
+			}
+			stopped := false
+			d := SnapshotEventData(ev, target, &stopped)
+			if d.PointerID != tc.wantID || d.PointerType != tc.wantType {
+				t.Fatalf("pointer got (%d, %q), want (%d, %q)", d.PointerID, d.PointerType, tc.wantID, tc.wantType)
+			}
+		})
+	}
+}

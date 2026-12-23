@@ -13,31 +13,17 @@ import (
 )
 
 // bugfixShortcutTimerParts splits a Shortcut item into its document listener
-// and optional mount hook, accepting both the bare listener and an ItemGroup.
-func bugfixShortcutTimerParts(t *testing.T, item h.Item) (view.GlobalEventHandler, *view.MountHook) {
+// and what the client runs once the listener is attached, nil when nothing.
+func bugfixShortcutTimerParts(t *testing.T, item h.Item) (view.GlobalEventHandler, func(context.Context)) {
 	t.Helper()
-	var gh view.GlobalEventHandler
-	var hook *view.MountHook
-	var visit func(h.Item)
-	visit = func(it h.Item) {
-		switch v := it.(type) {
-		case view.GlobalEventHandler:
-			gh = v
-		case view.MountHook:
-			hook = &v
-		case view.ItemGroup:
-			for _, sub := range v.Items {
-				visit(sub)
-			}
-		default:
-			t.Fatalf("unexpected Shortcut item part %T", it)
-		}
+	gh, ok := item.(view.GlobalEventHandler)
+	if !ok {
+		t.Fatalf("Shortcut item got %T, want a bare view.GlobalEventHandler, which a fragment can hold", item)
 	}
-	visit(item)
 	if gh.Handler.Fn == nil {
 		t.Fatal("Shortcut item has no document listener")
 	}
-	return gh, hook
+	return gh, gh.OnAttach
 }
 
 func bugfixShortcutTimerAdvance(d time.Duration) {
@@ -69,7 +55,7 @@ func TestBugfixShortcutTimerStopsOnOwnerDispose(t *testing.T) {
 				var calls atomic.Int32
 				gh, hook := bugfixShortcutTimerParts(t, h.Shortcut("Mod+S", func(h.Event) { calls.Add(1) }, tc.opt))
 				if hook != nil {
-					hook.Fn(ctx, nil)
+					hook(ctx)
 				}
 				for range tc.presses {
 					press(gh)
@@ -91,9 +77,9 @@ func TestBugfixShortcutTimerStopsOnOwnerDispose(t *testing.T) {
 				var calls atomic.Int32
 				gh, hook := bugfixShortcutTimerParts(t, h.Shortcut("Mod+S", func(h.Event) { calls.Add(1) }, tc.opt))
 				if hook == nil {
-					t.Fatal("delayed Shortcut has no mount hook")
+					t.Fatal("delayed Shortcut takes no owner on attach")
 				}
-				hook.Fn(ctx, nil)
+				hook(ctx)
 				for range tc.presses {
 					press(gh)
 				}
@@ -118,7 +104,7 @@ func TestBugfixShortcutTimerStopsOnOwnerDispose(t *testing.T) {
 			gh, hook := bugfixShortcutTimerParts(t, h.Shortcut("Mod+S", func(h.Event) { calls.Add(1) }, h.Debounce(50*time.Millisecond)))
 			press(gh)
 			if hook != nil {
-				hook.Fn(ctx, nil)
+				hook(ctx)
 			}
 			owner.Dispose()
 			bugfixShortcutTimerAdvance(time.Second)

@@ -75,7 +75,7 @@ func (sc *scopeCursor) hydrateErrorBoundary(ctx context.Context, n *view.ErrorBo
 		fbCtx := rx.WithOwner(ctx, subOwner)
 		fbNode := n.Fallback(err, resetFn)
 		p := closeC.Get("parentNode")
-		subRange, _ = mountNode(fbCtx, sc.rt, p, closeC, fbNode)
+		subRange, _ = mountNodeInParent(fbCtx, sc.rt, p, closeC, fbNode)
 	}
 
 	rx.WatchSync(ctx, func(t *rx.Track) {
@@ -151,7 +151,7 @@ func (sc *scopeCursor) hydrateErrorBoundary(ctx context.Context, n *view.ErrorBo
 				}
 			}()
 			p := closeC.Get("parentNode")
-			subRange, _ = mountNode(childCtx, sc.rt, p, closeC, n.Child(childCtx))
+			subRange, _ = mountNodeInParent(childCtx, sc.rt, p, closeC, n.Child(childCtx))
 		}()
 		if caught != nil {
 			showFallback(caught)
@@ -291,7 +291,7 @@ func (sc *scopeCursor) hydrateAwait(ctx context.Context, n *view.AwaitNode, isLa
 		}
 		subCtx := rx.WithOwner(ctx, subOwner)
 		p := closeC.Get("parentNode")
-		subRange, _ = mountNode(subCtx, sc.rt, p, closeC, resolved)
+		subRange, _ = mountNodeInParent(subCtx, sc.rt, p, closeC, resolved)
 		if hasTracker && tracker != nil {
 			tracker.setPending(trackID, false)
 		}

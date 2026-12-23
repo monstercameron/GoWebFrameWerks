@@ -212,6 +212,7 @@ func mountForBuild(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.V
 	if n == nil || (n.Rows == nil && n.RowsFast == nil) {
 		return mountedRange{}
 	}
+	inSVG := rt.inSVG
 	var endMarker js.Value
 	if !soleChild {
 		endMarker = rt.js.newComment("/$f")
@@ -251,6 +252,7 @@ func mountForBuild(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.V
 				curParent = p
 			}
 		}
+		defer rt.enterSVG(inSVG)()
 		rows = reconcileForWithRowsOwner(ctx, rt, parentOwner, &rowsOwner, curParent, endMarker, soleChild, n, rows, next)
 	})
 

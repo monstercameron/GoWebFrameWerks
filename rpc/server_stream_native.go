@@ -209,7 +209,36 @@ func (s *sseStreamSession) enqueuePing() {
 	}
 }
 
-func (s *sseStreamSession) writerLoop(w http.ResponseWriter, flusher http.Flusher) {
+// writeWithDeadline runs write, which writes to rc's response, flushes it, and
+// lets the pair take at most timeout. A client that does not read by then makes it
+// return ErrStreamWriteTimeout.
+//
+// The deadline is cleared once the bytes are out. Over HTTP/2 it is a timer on the
+// stream that resets it even when nothing is being written, so one that is left
+// set would end a stream that merely has nothing to send. Clearing it also lifts
+// the server's own WriteTimeout, which a stream has to outlive.
+func writeWithDeadline(rc *http.ResponseController, timeout time.Duration, write func() error) error {
+	_ = rc.SetWriteDeadline(time.Now().Add(timeout))
+	err := write()
+	if err == nil {
+		// Flush blocks while the client's flow-control window is full, so a stalled
+		// client is often noticed only here.
+		if err = rc.Flush(); errors.Is(err, http.ErrNotSupported) {
+			err = nil
+		}
+	}
+	if err == nil {
+		_ = rc.SetWriteDeadline(time.Time{})
+		return nil
+	}
+	var ne net.Error
+	if (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.DeadlineExceeded) {
+		return ErrStreamWriteTimeout
+	}
+	return err
+}
+
+func (s *sseStreamSession) writerLoop(w http.ResponseWriter) {
 	if s == nil {
 		return
 	}
@@ -222,20 +251,12 @@ func (s *sseStreamSession) writerLoop(w http.ResponseWriter, flusher http.Flushe
 	rc := http.NewResponseController(w)
 
 	writeFrame := func(frame []byte) bool {
-		if s.writeTimeout > 0 {
-			_ = rc.SetWriteDeadline(time.Now().Add(s.writeTimeout))
-		}
-		_, err := w.Write(frame)
-		if err == nil && flusher != nil {
-			flusher.Flush()
-		}
+		err := writeWithDeadline(rc, s.writeTimeout, func() error {
+			_, err := w.Write(frame)
+			return err
+		})
 		if err != nil {
-			var ne net.Error
-			if (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.DeadlineExceeded) {
-				s.fail(ErrStreamWriteTimeout)
-			} else {
-				s.fail(err)
-			}
+			s.fail(err)
 			return false
 		}
 		return true
@@ -308,17 +329,15 @@ func serveStream(
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	rc := http.NewResponseController(w)
-	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
-	w.WriteHeader(http.StatusOK)
-
-	flusher, _ := w.(http.Flusher)
-	if flusher != nil {
-		flusher.Flush()
-	}
+	// A failure here also fails the first frame, which ends the session.
+	_ = writeWithDeadline(rc, writeTimeout, func() error {
+		w.WriteHeader(http.StatusOK)
+		return nil
+	})
 
 	session := newSSEStreamSession(streamCtx, cancelStream, maxBuffer, writeTimeout)
 	session.guard = guard
-	go session.writerLoop(w, flusher)
+	go session.writerLoop(w)
 
 	factory := m.streamFactory.(func(*sseStreamSession, Codec) any)
 	swAny := factory(session, m.codec)
@@ -382,4 +401,7 @@ func serveStream(
 
 	session.finish()
 	<-session.doneCh
+	// net/http still writes the end of the response, which must not wait forever
+	// for a client that stopped reading. It drops the deadline with the request.
+	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 }

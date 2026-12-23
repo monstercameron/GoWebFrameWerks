@@ -34,10 +34,18 @@ func (d *TestDOM) portalTarget(parent *domNode, selector string) *domNode {
 // syntax the testkit matcher cannot evaluate. Such a selector would match
 // nothing and the portal would render into the root without any signal.
 func (d *TestDOM) requireSupportedPortalSelector(selector string) {
+	d.requireSupportedSelector("h.Portal target", selector)
+}
+
+// requireSupportedSelector fails the test, and returns false, when selector uses
+// syntax the testkit matcher cannot evaluate.
+func (d *TestDOM) requireSupportedSelector(what, selector string) bool {
+	d.t.Helper()
 	if supportedSelector(selector) {
-		return
+		return true
 	}
-	d.t.Errorf("testkit: h.Portal target %q uses a selector testkit cannot resolve; supported are tags, *, #id, .class, [attr], [attr=value], compounds of these, and descendant or child combinators", selector)
+	d.t.Errorf("testkit: %s %q uses a selector testkit cannot resolve; supported are tags, roles, *, #id, .class, [attr], [attr=value] with =, ^=, $=, *=, ~= or |=, compounds of these, descendant or child combinators, and commas", what, selector)
+	return false
 }
 
 // findSelectorFrom returns the first element matching selector, searching d's
@@ -139,30 +147,24 @@ func (d *TestDOM) ByRole(role string, name ...string) *TestEl {
 	if d == nil {
 		return &TestEl{desc: "role " + role}
 	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-
 	wantName := ""
 	hasName := len(name) > 0 && name[0] != ""
 	if hasName {
 		wantName = collapseSpace(name[0])
 	}
 
-	found := findNodeDFS(d.root, func(n *domNode) bool {
-		if n.kind != kindElement || implicitRole(n) != role {
-			return false
-		}
-		if !hasName {
-			return true
-		}
-		return accessibleNameLocked(d.root, n) == wantName
-	})
-
 	desc := fmt.Sprintf("role=%q", role)
 	if hasName {
 		desc = fmt.Sprintf("role=%q name=%q", role, name[0])
 	}
-	return &TestEl{t: d.t, dom: d, node: found, desc: desc}
+	return d.query(desc, func() *domNode {
+		return findNodeDFS(d.root, func(n *domNode) bool {
+			if n.kind != kindElement || implicitRole(n) != role {
+				return false
+			}
+			return !hasName || accessibleNameLocked(d.root, n) == wantName
+		})
+	})
 }
 
 // ByTestID finds the first element with data-testid equal to id.
@@ -171,12 +173,11 @@ func (d *TestDOM) ByTestID(id string) *TestEl {
 	if d == nil {
 		return &TestEl{desc: "testid " + id}
 	}
-	d.mu.RLock()
-	found := findNodeDFS(d.root, func(n *domNode) bool {
-		return n.kind == kindElement && n.attrs["data-testid"] == id
+	return d.query(fmt.Sprintf("data-testid=%q", id), func() *domNode {
+		return findNodeDFS(d.root, func(n *domNode) bool {
+			return n.kind == kindElement && n.attrs["data-testid"] == id
+		})
 	})
-	d.mu.RUnlock()
-	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("data-testid=%q", id)}
 }
 
 // ByLabel finds the form control associated with label via <label for="id">,
@@ -188,9 +189,10 @@ func (d *TestDOM) ByLabel(label string) *TestEl {
 	if d == nil {
 		return &TestEl{desc: "label " + label}
 	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
+	return d.query(fmt.Sprintf("label=%q", label), func() *domNode { return d.findByLabelLocked(label) })
+}
 
+func (d *TestDOM) findByLabelLocked(label string) *domNode {
 	want := collapseSpace(label)
 	var found *domNode
 	// 1. <label for="id"> or wrapped <label>
@@ -211,7 +213,7 @@ func (d *TestDOM) ByLabel(label string) *TestEl {
 			return n.kind == kindElement && collapseSpace(n.attrs["aria-label"]) == want
 		})
 	}
-	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("label=%q", label)}
+	return found
 }
 
 // ByText finds the most specific element whose trimmed text equals text
@@ -221,9 +223,10 @@ func (d *TestDOM) ByText(text string) *TestEl {
 	if d == nil {
 		return &TestEl{desc: "text " + text}
 	}
-	d.mu.RLock()
-	defer d.mu.RUnlock()
+	return d.query(fmt.Sprintf("text=%q", text), func() *domNode { return d.findByTextLocked(text) })
+}
 
+func (d *TestDOM) findByTextLocked(text string) *domNode {
 	var exact, partial []*domNode
 	collectNodesDFS(d.root, func(n *domNode) bool {
 		if n.kind != kindElement {
@@ -247,32 +250,74 @@ func (d *TestDOM) ByText(text string) *TestEl {
 	} else if len(partial) > 0 {
 		found = partial[len(partial)-1]
 	}
-	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("text=%q", text)}
+	return found
 }
 
-// QueryAll returns all elements matching a simple selector (#id, .class,
-// [attr], [attr=val], tag) or ARIA/semantic role.
+// QueryAll returns all elements matching a CSS selector or an ARIA or semantic
+// role, in document order.
+//
+// A selector is made of tags, *, #id, .class, [attr], and [attr=value] with the
+// operators =, ^=, $=, *=, ~= and |=, joined by descendant and child (>)
+// combinators, with commas between alternatives. Anything else, such as a
+// pseudo-class, fails the test: it would find nothing, and a check that
+// something is absent would always pass.
 func (d *TestDOM) QueryAll(selectorOrRole string) []*TestEl {
 	d.t.Helper()
 	if d == nil || selectorOrRole == "" {
 		return nil
 	}
+	if !d.requireSupportedSelector("QueryAll", selectorOrRole) {
+		return nil
+	}
+	d.settle()
+	gen := d.foreignDrawings()
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
-	var matches []*domNode
-	collectNodesDFS(d.root, func(n *domNode) bool {
-		if n.kind != kindElement {
-			return false
-		}
-		return matchSelectorOrRole(n, selectorOrRole)
-	}, &matches)
-
+	matches := d.matchAllLocked(selectorOrRole)
 	out := make([]*TestEl, len(matches))
 	for i, m := range matches {
-		out[i] = &TestEl{t: d.t, dom: d, node: m, desc: selectorOrRole}
+		out[i] = &TestEl{t: d.t, dom: d, node: m, desc: selectorOrRole, drawings: gen, again: func() *domNode {
+			// With another number of matches the same place may hold another thing.
+			if now := d.matchAllLocked(selectorOrRole); len(now) == len(matches) {
+				return now[i]
+			}
+			return nil
+		}}
 	}
 	return out
+}
+
+func (d *TestDOM) matchAllLocked(selector string) []*domNode {
+	var matches []*domNode
+	collectNodesDFS(d.root, func(n *domNode) bool {
+		return n.kind == kindElement && matchSelectorOrRole(n, selector)
+	}, &matches)
+	return matches
+}
+
+// query finds one element with find, which runs under d.mu, once no other
+// goroutine is drawing the page.
+func (d *TestDOM) query(desc string, find func() *domNode) *TestEl {
+	d.settle()
+	gen := d.foreignDrawings()
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return &TestEl{t: d.t, dom: d, node: find(), desc: desc, drawings: gen, again: find}
+}
+
+// settle waits until no other goroutine is drawing the page; see Env.Flush.
+func (d *TestDOM) settle() {
+	if d != nil && d.env != nil {
+		d.env.gate.wait(drawWaitLimit)
+	}
+}
+
+func (d *TestDOM) foreignDrawings() uint64 {
+	if d.env == nil {
+		return 0
+	}
+	return d.env.gate.foreignDrawings()
 }
 
 func matchSelectorOrRole(n *domNode, q string) bool {
@@ -281,7 +326,7 @@ func matchSelectorOrRole(n *domNode, q string) bool {
 		return false
 	}
 	if strings.ContainsRune(q, ',') {
-		for _, part := range strings.Split(q, ",") {
+		for _, part := range splitSelectorList(q) {
 			if matchComplexCSS(n, strings.TrimSpace(part)) {
 				return true
 			}
@@ -323,24 +368,11 @@ func matchSimpleCSS(n *domNode, q string) bool {
 			}
 			matchedAny = true
 		case '[':
-			end := strings.IndexByte(q[i:], ']')
-			if end < 0 {
+			sel, n2, ok := parseAttrSelector(q[i:])
+			if !ok || !sel.matches(n) {
 				return false
 			}
-			inner := q[i+1 : i+end]
-			i += end + 1
-			if k, v, ok := strings.Cut(inner, "="); ok {
-				k = strings.TrimSpace(k)
-				v = strings.Trim(strings.TrimSpace(v), `"'`)
-				if n.attrs[k] != v {
-					return false
-				}
-			} else {
-				k = strings.TrimSpace(inner)
-				if _, ok := n.attrs[k]; !ok && !n.bools[k] {
-					return false
-				}
-			}
+			i += n2
 			matchedAny = true
 		default:
 			start := i

@@ -581,9 +581,14 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 						buttonStyle,
 						h.T("Update Now"),
 						h.Click(func() {
-							if reg != nil {
-								_ = reg.ApplyUpdate(ctx)
-							}
+							app.Go(ctx, func(ctx context.Context) {
+								ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+								defer cancel()
+								// The banner stays when the new version did not take over.
+								if err := reg.ApplyUpdate(ctx); err == nil {
+									reloadPage()
+								}
+							})
 						}),
 					),
 				)

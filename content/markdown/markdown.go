@@ -1,5 +1,3 @@
-//go:build !js || !wasm
-
 package markdown
 
 import (
@@ -9,16 +7,17 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
 
-// maxSourceBytes caps the source Render accepts, so one request cannot make it
-// build an unbounded document.
+// maxSourceBytes caps the source that is accepted, so one request or message
+// cannot build an unbounded document.
 const maxSourceBytes = 4 << 20
 
-// ErrTooLarge is returned by Render when the source exceeds 4 MiB.
+// ErrTooLarge is returned by Render and Nodes, and reported by Live, when the
+// source exceeds 4 MiB.
 var ErrTooLarge = errors.New("markdown: source exceeds 4 MiB")
 
 // Heading is one heading in document order.
 type Heading struct {
-	Level int    // 1 to 6
+	Level int    // 1 to 6, after WithHeadingLevel
 	Text  string // plain text of the heading
 	ID    string // the id attribute on the rendered heading
 }
@@ -43,10 +42,38 @@ type config struct {
 	excerptRunes   int
 	wordsPerMinute int
 	imageSize      func(src string) (width, height int, ok bool)
+	images         ImageMode
+	headingShift   int // added to every heading level
+	idPrefix       string
+	bareLinks      bool
+	focusCode      bool // code blocks get a tab stop, a role and a name
+	codeLabel      func(language string) string
 }
 
-// Option configures Render.
+func newConfig(opts []Option) config {
+	cfg := config{excerptRunes: 160, wordsPerMinute: 200}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return cfg
+}
+
+// Option configures Render, Nodes and Live.
 type Option func(*config)
+
+// ImageMode says how an image in the source is shown. See WithImages.
+type ImageMode uint8
+
+const (
+	// ImagesInline shows an image as an img element. It is the default.
+	ImagesInline ImageMode = iota
+	// ImagesAsLinks shows a link to the image, with the alt text as its text, so
+	// nothing is loaded until the reader follows it. An image without alt text
+	// shows its address, and an image inside a link leaves only its text.
+	ImagesAsLinks
+)
 
 // WithExcerptLength sets the maximum excerpt length in runes. The default is 160.
 // Values below 4 are ignored.
@@ -77,7 +104,65 @@ func WithImageSize(fn func(src string) (width, height int, ok bool)) Option {
 	}
 }
 
-// Render converts Markdown source to sanitized HTML and document metadata.
+// WithImages chooses between an image and a link to it. Loading a remote image
+// tells its server that the page was read, which matters for text that other
+// people or a language model wrote.
+func WithImages(mode ImageMode) Option {
+	return func(c *config) {
+		c.images = mode
+	}
+}
+
+// WithHeadingLevel sets the level that a top-level heading (#) becomes, so that
+// the text fits the outline of the page around it. Deeper headings move by the
+// same amount and stop at 6. The default is 1. Values outside 1 to 6 are
+// ignored.
+func WithHeadingLevel(n int) Option {
+	return func(c *config) {
+		if n >= 1 && n <= 6 {
+			c.headingShift = n - 1
+		}
+	}
+}
+
+// WithIDPrefix puts prefix before every heading ID and the links to it. Give each
+// text its own prefix when one page shows several, such as the messages of a
+// chat, because an ID must be unique in the page. A prefix may hold ASCII
+// letters, digits, "-" and "_". Any other prefix is ignored.
+func WithIDPrefix(prefix string) Option {
+	return func(c *config) {
+		for i := range len(prefix) {
+			if b := prefix[i]; !isASCIIAlnum(b) && b != '-' && b != '_' {
+				return
+			}
+		}
+		c.idPrefix = prefix
+	}
+}
+
+// WithBareLinks chooses whether a URL without angle brackets becomes a link, by
+// the rules of the GitHub Flavored Markdown autolink extension: it starts with
+// http://, https:// or www., and punctuation that ends a sentence is not part of
+// it. The default is off for Render and on for Nodes and Live. Email addresses
+// are not linked.
+func WithBareLinks(on bool) Option {
+	return func(c *config) {
+		c.bareLinks = on
+	}
+}
+
+// WithCodeLabel sets the accessible name of a code block in Nodes and Live, for
+// example to translate it. language is the first word of the fence's info string,
+// or "" when there is none. The default is "Code" or "Code: go". Render does not
+// use it.
+func WithCodeLabel(fn func(language string) string) Option {
+	return func(c *config) {
+		c.codeLabel = fn
+	}
+}
+
+// Render converts Markdown source to sanitized HTML and document metadata. Nodes
+// returns elements for the same source.
 //
 // Supported syntax:
 //
@@ -99,8 +184,9 @@ func WithImageSize(fn func(src string) (width, height int, ok bool)) Option {
 //
 // Not supported, and kept as literal text: raw HTML, both block and inline (it
 // is escaped and shown as written); reference-style links and link reference
-// definitions; email autolinks; bare URLs without angle brackets; task list
-// boxes; footnotes; HTML entities outside the named set of the html package.
+// definitions; email autolinks; bare URLs without angle brackets, unless
+// WithBareLinks turns them on; task list boxes; footnotes; HTML entities outside
+// the named set of the html package.
 //
 // Links are checked with sanitize.URL. A destination that fails, such as
 // javascript:, is dropped, and its text is kept. External http and https links
@@ -116,18 +202,10 @@ func Render(src []byte, opts ...Option) (sanitize.SafeHTML, Meta, error) {
 	if len(src) > maxSourceBytes {
 		return sanitize.SafeHTML{}, Meta{}, ErrTooLarge
 	}
-	cfg := config{excerptRunes: 160, wordsPerMinute: 200}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-	lines := normalizeLines(string(src))
-	blocks := parseBlocks(lines, 0)
-	r := &renderer{cfg: cfg, used: make(map[string]bool), nextSuffix: make(map[string]int)}
-	r.renderBlocks(blocks, false)
-	meta := r.meta()
-	return sanitize.HTML(r.sb.String(), sanitize.ProsePolicy()), meta, nil
+	out := &htmlSink{}
+	r := &renderer{cfg: newConfig(opts), out: out, ids: newIDSet(nil)}
+	r.renderBlocks(parseBlocks(normalizeLines(string(src)), 0), false)
+	return sanitize.HTML(out.sb.String(), sanitize.ProsePolicy()), r.meta(), nil
 }
 
 // normalizeLines splits the source into lines, converting CRLF and CR to LF,

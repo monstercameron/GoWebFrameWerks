@@ -588,6 +588,7 @@ func (s *htmlRowScanner) scanChild(ctx context.Context, node view.Node, childEle
 				})
 				continue
 			}
+			warnFragmentItem(item)
 			if ch, ok := item.(view.Node); ok {
 				if !s.scanChild(ctx, ch, childElemIdx, childNodeIdx, inTextRun) {
 					return false

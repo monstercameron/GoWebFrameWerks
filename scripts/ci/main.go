@@ -80,6 +80,7 @@ var wasmDepsPackages = []string{
 	"./web/vitals",
 	"./replay",
 	"./column",
+	"./content/markdown",
 }
 
 var wasmTestPackages = []string{
@@ -114,9 +115,11 @@ var wasmTestPackages = []string{
 	"./web/storage",
 	"./web/storage/idb",
 	"./web/interop",
+	"./web/pwa",
 	"./web/scheduler",
 	"./web/vitals",
 	"./column",
+	"./content/markdown",
 	"./app",
 }
 

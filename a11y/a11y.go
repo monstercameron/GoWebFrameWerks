@@ -68,6 +68,13 @@ type FocusTrapOpts struct {
 	// nil, unmounted or disabled, focus falls back to the first tabbable
 	// descendant or the trapped container itself.
 	InitialFocus *h.ElRef
+	// Also names further elements that belong to the trap although they are
+	// drawn elsewhere. Tab goes from the last focusable element of the trapped
+	// one to the first of Also[0], and so on, then round to the start; Shift+Tab
+	// goes the other way. They stay out of the inert background. An element
+	// that is not in the page is passed over. For parts that the code of the
+	// trap does not know, such as a toast, see TrapPart.
+	Also []*h.ElRef
 }
 
 var scopeKey = rx.NewKey[*runtimeState]()
@@ -81,7 +88,11 @@ type runtimeState struct {
 	routeFocusMoves []string
 	nextTrapID      uint64
 	activeTraps     map[uint64]*trapRecord
-	platform        platformState
+	// trapParts are the elements registered with TrapPart, and trapRefresh
+	// tells every open trap that they changed.
+	trapParts   []*trapPart
+	trapRefresh map[uint64]func()
+	platform    platformState
 }
 
 type trapRecord struct {

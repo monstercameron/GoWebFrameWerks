@@ -393,13 +393,15 @@ func (hc *historyController) replaceBrowserState(loc Location, idx int) {
 
 // recordQueryOnly records a same-route navigation whose path did not change.
 // A hash-only navigation scrolls to its fragment as commit does, so a click on
-// a link to the current hash scrolls again. History (popstate) navigation does
-// not scroll, because the browser restores the position itself.
+// a link to the current hash scrolls again. Without a fragment to go to it stays
+// where it is, unless WithScroll(true) asks for the top. History (popstate)
+// navigation does not scroll, because the browser restores the position itself.
 func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
 	if !hc.recordQueryOnlyState(loc, cfg) {
 		return
 	}
-	if cfg.fromHistory || loc.Hash == "" || (cfg.hasScroll && !cfg.scroll) {
+	toTop := cfg.hasScroll && cfg.scroll
+	if cfg.fromHistory || (loc.Hash == "" && !toTop) || (cfg.hasScroll && !cfg.scroll) {
 		return
 	}
 	hc.mu.Lock()
@@ -409,7 +411,9 @@ func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
 	if win.IsUndefined() || win.IsNull() {
 		return
 	}
-	scrollToFragment(win, loc.Hash)
+	if !scrollToFragment(win, loc.Hash) && toTop && win.Get("scrollTo").Type() == js.TypeFunction {
+		win.Call("scrollTo", 0, 0)
+	}
 }
 
 // recordQueryOnlyState writes the new location to history. It reports false

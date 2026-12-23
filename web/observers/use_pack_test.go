@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -160,7 +161,7 @@ func TestIdleTimeoutResetAndCleanup(t *testing.T) {
 
 func TestElementSize(t *testing.T) {
 	ctx, m, owner := testObserverCtx(t)
-	el := "panel"
+	el := new(h.ElRef)
 
 	size := ElementSize(ctx, el)
 	var got SizeEntry
@@ -200,24 +201,25 @@ func TestResizeGroup(t *testing.T) {
 	if isWasmTarget() {
 		return // Real elements are covered by tests/browser/virtual-measure.test.mjs.
 	}
-	a, b := g.Observe("a"), g.Observe("b")
+	refA, refB := new(h.ElRef), new(h.ElRef)
+	a, b := g.Observe(refA), g.Observe(refB)
 	if a == 0 || a == b {
 		t.Fatalf("IDs: got %d and %d, want two different ones", a, b)
 	}
-	m.TriggerResize("b", SizeEntry{Width: 3, Height: 4})
+	m.TriggerResize(refB, SizeEntry{Width: 3, Height: 4})
 	g.Unobserve(b)
 	g.Unobserve(b)
-	m.TriggerResize("b", SizeEntry{Width: 5, Height: 6})
+	m.TriggerResize(refB, SizeEntry{Width: 5, Height: 6})
 	if len(got) != 1 || got[0] != (ResizeGroupEntry{ID: b, Size: SizeEntry{Width: 3, Height: 4}}) {
 		t.Fatalf("changes: got %+v, want one for ID %d", got, b)
 	}
 
 	owner.Dispose()
-	m.TriggerResize("a", SizeEntry{Width: 1, Height: 1})
+	m.TriggerResize(refA, SizeEntry{Width: 1, Height: 1})
 	if len(got) != 1 {
 		t.Fatalf("changes after disposal: got %+v", got)
 	}
-	if id := g.Observe("c"); id != 0 {
+	if id := g.Observe(new(h.ElRef)); id != 0 {
 		t.Fatalf("Observe after disposal: got %d, want 0", id)
 	}
 }

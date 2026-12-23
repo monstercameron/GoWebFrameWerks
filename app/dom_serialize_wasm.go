@@ -571,6 +571,8 @@ func (st *serializeState) trySerializeSoleFor(ctx context.Context, parentOwner *
 		if jsNil(parentEl) {
 			parentEl = batch.getEl(parentElemIdx)
 		}
+		// Only lists whose rows are HTML are serialised inline.
+		defer rt.enterSVG(false)()
 		rows = reconcileForWithRowsOwner(forCtx, rt, forOwner, &rowsOwner, parentEl, js.Undefined(), true, n, rows, next)
 	})
 	if !inlinedOK {

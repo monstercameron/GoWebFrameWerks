@@ -70,6 +70,7 @@ type TestDOM struct {
 	captures           map[int]*domNode // pointerID -> element holding pointer capture
 	title              string
 	titleTmpl          string
+	dropEffect         string // last effect set by a drag handler
 	meta               map[string]string
 	globalEvents       map[string][]globalEventEntry
 	removableListeners map[uint64]removableListenerRef
@@ -102,12 +103,13 @@ func (d *TestDOM) QueryAllHandles(selector string) []view.ElementHandle {
 	if d == nil || selector == "" {
 		return nil
 	}
+	if !d.requireSupportedSelector("QueryAllHandles", selector) {
+		return nil
+	}
+	d.settle()
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	var matches []*domNode
-	collectNodesDFS(d.root, func(n *domNode) bool {
-		return n.kind == kindElement && matchSelectorOrRole(n, selector)
-	}, &matches)
+	matches := d.matchAllLocked(selector)
 	if len(matches) == 0 {
 		return nil
 	}

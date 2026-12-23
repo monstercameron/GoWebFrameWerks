@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -62,12 +63,32 @@ func TestRegistrationLifecycle(t *testing.T) {
 	if updateAvail || !ctrl.UpdateApplied() {
 		t.Fatalf("expected UpdateAvailable=false and UpdateApplied=true")
 	}
+	if got := reg.State(rx.Untracked()); got != (WorkerState{Phase: WorkerActive}) {
+		t.Fatalf("state after ApplyUpdate: got %+v, want active", got)
+	}
+	failed := WorkerState{Phase: WorkerFailed, Reason: "QuotaExceededError"}
+	ctrl.SetWorkerState(failed)
+	if got := reg.State(rx.Untracked()); got != failed || updateAvail {
+		t.Fatalf("got state %+v and update available %v, want %+v and false", got, updateAvail, failed)
+	}
 
 	if err := reg.Unregister(ctx); err != nil {
 		t.Fatalf("Unregister error: %v", err)
 	}
 	if !ctrl.Unregistered() {
 		t.Fatal("expected Unregistered=true")
+	}
+	if got := reg.State(rx.Untracked()); got != (WorkerState{}) {
+		t.Fatalf("state after Unregister: got %+v, want none", got)
+	}
+}
+
+func TestWorkerPhaseString(t *testing.T) {
+	want := []string{"none", "installing", "waiting", "active", "failed", "unknown"}
+	for i, name := range want {
+		if got := WorkerPhase(i).String(); got != name {
+			t.Errorf("WorkerPhase(%d): got %q, want %q", i, got, name)
+		}
 	}
 }
 
@@ -126,6 +147,10 @@ func TestClearUserCaches(t *testing.T) {
 	}
 	_ = precache.Put(ctx, "/_fw/assets/app.wasm", cache.Entry{Body: []byte("wasm")})
 
+	if _, err := cache.Open(ctx, "myapp-fw-precache-abc123"); err != nil {
+		t.Fatal(err)
+	}
+
 	userCache, err := cache.Open(ctx, "user-api-cache")
 	if err != nil {
 		t.Fatal(err)
@@ -140,8 +165,9 @@ func TestClearUserCaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(names) != 1 || names[0] != "fw-precache-abc123" {
-		t.Fatalf("remaining caches got %v, want [fw-precache-abc123]", names)
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"fw-precache-abc123", "myapp-fw-precache-abc123"}) {
+		t.Fatalf("remaining caches got %v, want the two of service workers", names)
 	}
 }
 

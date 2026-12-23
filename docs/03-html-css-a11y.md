@@ -13,6 +13,8 @@ Every element constructor (`h.Div`, `h.Main`, `h.Section`, `h.Button`, `h.Input`
 - **Static text & numbers:** `h.T("...")`, `h.Int(n)`, `h.Float(v, prec)` — zero `fmt.Sprintf`.
 - **Reactive text & attributes:** `h.Text(fn)`, `h.TextInt(fn)`, `h.BindAttr(k, fn)`, `h.BindBoolAttr(k, fn)` mutate a single cached DOM node/attribute directly without re-rendering parent elements.
 - **Events:** Use canonical zero-arg helpers `h.Click(func())` and `h.Submit(func())` (auto-prevents default), or `h.On("click", func(e h.Event), opts...)` / `h.On("submit", func(e h.Event), h.Prevent())` whenever you need the `h.Event` payload; typed helpers `h.OnInput`, `h.OnChange`, `h.OnKeyDown`, `h.OnFocus`, `h.OnBlur`, etc. also accept `func(h.Event)`. Event options: `h.Prevent()`, `h.Stop()`, `h.Capture()`, `h.Passive()`, `h.AllowDefault()`, `h.Debounce(d)`, `h.Throttle(d)`.
+- **Drag and drop:** while something is dragged over the page a browser keeps back the files and the text, so `FilesCount`, `Files` and `DataText` are empty until the drop. `ev.DataTypes()` and `ev.HasFiles()` work all along, and `ev.SetDropEffect(h.DropCopy)`, called in an `h.OnDragOver` handler together with `ev.PreventDefault()`, sets what the pointer shows. A click says which device it came from in `ev.PointerType()`: `"mouse"`, `"touch"` or `"pen"`, or `""` in a browser that does not tell.
+- **Fragments:** an `h.Fragment` draws no element. Child nodes, `head` items, `h.Shortcut`, `h.OnDocument` and `h.OnWindow` work in it. An attribute, a class, a style, a ref, a mount hook or a listener for an element has nothing to attach to: a development build warns in the console, and `testkit` writes it to the test log.
 - **IME-safe controlled bindings:** `h.BindValue(sig)` and `h.BindChecked(sig)` bind `<input>`/`<textarea>` directly to `*rx.Signal` without disrupting active CJK/mobile IME composition.
 - **Refs & Post-Mount JS Interop:** `var ref h.ElRef` passed via `h.Ref(&ref)` attaches to the live DOM element on mount; combine with `h.OnMount(func(mCtx context.Context, el *h.ElRef) { ... })`, `rx.WatchSync`, and `rx.OnCleanup` to wrap third-party JS widgets under Strict CSP (see [09 — Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md)).
 
@@ -150,8 +152,36 @@ Security is enforced at the builder boundary with zero reflection and zero `rege
 - **URL attributes (`href`, `src`, `action`, `formaction`, `xlink:href`):** Automatically pass through `sanitize.URL`, blocking `javascript:`, `vbscript:`, and unsafe `data:` URIs (`FW-SEC-UNSAFE-URL`). Only audited `h.UnsafeURL(attr, raw)` bypasses URL filtering (flagged by `fw vet` via `FW-VET-UNSAFE-URL`).
 - **Blocked attributes:** Inline event handlers (`on*`) and `srcdoc` are rejected by `sanitize.IsBlockedAttr` (`FW-SEC-UNSAFE-ATTR`). Use typed `h.On*` / `h.Click` / `h.Submit` instead.
 - **HTML injection guard:** `h.RawHTML` accepts **only** `sanitize.SafeHTML`, produced via `sanitize.HTML(raw, sanitize.DefaultPolicy())` (or audited `sanitize.TrustedHTML`). Passing a raw `string` fails at compile time.
-- **Long-form rich text (Markdown output):** `sanitize.ProsePolicy()` is `DefaultPolicy` plus what Markdown renderers emit and `DefaultPolicy` drops: `id`, `class`, `figure`, `del`, `sup`, `details`/`summary`, `dl`, `picture`/`source` and more. Its rules: `id` must match `[A-Za-z0-9_:-]+` (the colon keeps goldmark footnote ids), `class` tokens must start with `language-`, `lang-` or `footnote` and contain only `[A-Za-z0-9_+#-]`, and each `srcset` candidate is sanitized separately. `cite` is a URL. `DefaultPolicy` does not change. The godoc on `sanitize.ProsePolicy` covers the DOM-clobbering decision: ids are not namespaced, so a page must not rely on undeclared globals. `content/markdown` (native server builds) renders Markdown to HTML that passes this policy. Its supported syntax is listed in the `markdown.Render` godoc. Load a collection of Markdown files with `content.LoadCollection(fsys, "posts", markdown.Loader(decode, opts...), nil)`: each `Entry` then holds a `markdown.Page[T]` with `HTML sanitize.SafeHTML`, a table of contents (`Meta.TOC`, headings with unique IDs), an excerpt, a word count and a reading time. Heading IDs use ASCII letters, digits and underscores only; `markdown.WithImageSize` supplies width and height for images that have no size attribute; `markdown.ErrTooLarge` is returned for sources over 4 MiB.
+- **Long-form rich text (Markdown output):** `sanitize.ProsePolicy()` is `DefaultPolicy` plus what Markdown renderers emit and `DefaultPolicy` drops: `id`, `class`, `figure`, `del`, `sup`, `details`/`summary`, `dl`, `picture`/`source` and more. Its rules: `id` must match `[A-Za-z0-9_:-]+` (the colon keeps goldmark footnote ids), `class` tokens must start with `language-`, `lang-` or `footnote` and contain only `[A-Za-z0-9_+#-]`, and each `srcset` candidate is sanitized separately. `cite` is a URL. `DefaultPolicy` does not change. The godoc on `sanitize.ProsePolicy` covers the DOM-clobbering decision: ids are not namespaced, so a page must not rely on undeclared globals. `markdown.Render` in `content/markdown` renders Markdown to HTML that passes this policy. Its supported syntax is listed in the `markdown.Render` godoc. Load a collection of Markdown files with `content.LoadCollection(fsys, "posts", markdown.Loader(decode, opts...), nil)`: each `Entry` then holds a `markdown.Page[T]` with `HTML sanitize.SafeHTML`, a table of contents (`Meta.TOC`, headings with unique IDs), an excerpt, a word count and a reading time. Heading IDs use ASCII letters, digits and underscores only; `markdown.WithImageSize` supplies width and height for images that have no size attribute; `markdown.ErrTooLarge` is returned for sources over 4 MiB.
 - **Extending a policy:** `policy.With(tags, attrs)` returns a copy with extra names, and `policy.Clone()` returns a deep copy. Use them rather than copying the maps by hand. Dangerous names stay blocked however they are added.
+
+### Markdown at Run Time (`content/markdown`)
+
+`markdown.Render` returns one string of sanitized HTML. For text that arrives while the page is open, such as notes, imported files or the answer of an assistant, use `markdown.Nodes` or `markdown.Live`. Both build in `js/wasm` and in native code, so a server and `testkit` render the same elements.
+
+```go
+// note shows text that does not change.
+func note(ctx context.Context, src []byte) (h.Node, error) {
+	body, _, err := markdown.Nodes(ctx, src, markdown.WithHeadingLevel(3))
+	return body, err
+}
+
+// answerView shows text that grows while it streams in.
+func answerView(ctx context.Context, answer *rx.Signal[string]) h.Node {
+	return markdown.Live(ctx, answer.Get,
+		markdown.WithHeadingLevel(3),
+		markdown.WithIDPrefix("answer-12-"),
+		markdown.WithImages(markdown.ImagesAsLinks))
+}
+```
+
+- **Same document as `Render`:** the parser, the link rules (`sanitize.URL`), the heading IDs, `Meta` and the 4 MiB limit (`markdown.ErrTooLarge`) are shared. HTML in the source is shown as text, and no raw HTML is inserted.
+- **Bare links:** `https://go.dev` and `www.example.com` become links in `Nodes` and `Live`. `Render` keeps them as text unless you pass `markdown.WithBareLinks(true)`.
+- **Code blocks:** each `<pre>` has `tabindex="0"`, `role="group"` and a name (`Code: go`), so the keyboard can scroll a long line into view. Translate the name with `markdown.WithCodeLabel`.
+- **Images:** `markdown.WithImages(markdown.ImagesAsLinks)` shows a link in place of each image. Loading a remote image tells its server that the page was read, so prefer links for text you did not write.
+- **Heading IDs:** an ID must be unique in the page. Give each text its own `markdown.WithIDPrefix` when a page shows several.
+- **Streaming:** `Live` keeps the elements of every block that has not changed, so a selection, the focus and a scroll position survive. A growing list, table, quote or open code block keeps its container and its earlier parts too. The text run that is growing is written again, so a selection inside that one run is lost. When later text turns a block into another one, as `---` below a paragraph makes a heading, only that block is replaced. Appended text is cheap: finished blocks are not parsed again.
+- **Limits of `Live`:** above 4 MiB it keeps the last text within the limit and reports `markdown.ErrTooLarge` to the nearest error handler, such as `h.ErrorBoundary`. It returns no `Meta`; call `Nodes` on the finished text for that.
 
 ---
 
@@ -226,6 +256,7 @@ func statusChip(active *rx.Signal[bool], pct *rx.Signal[float64]) h.Node {
 - `a11y.UseID(ctx, prefix)` generates deterministic IDs identical across SSR and client hydration (for `for` / `aria-describedby` wiring).
 - `a11y.Announce(ctx, msg, a11y.Polite)` pushes messages to an accessible ARIA live region.
 - `a11y.FocusTrap(ctx, &modalRef, a11y.FocusTrapOpts{...})` traps Tab/Shift+Tab focus inside modals and restores focus on release. `InitialFocus`, here and in `a11y.DialogOptions`, takes the `h.ElRef` of any focusable element: a control, a link, an SVG element, or a container with `h.TabIndex(-1)`, so a dialog can start at its contents. A disabled control is skipped, and focus goes to the first tabbable element.
+- **More than one element in a trap.** `Also`, in `a11y.FocusTrapOpts`, `a11y.DialogOptions` and `a11y.DrawerOptions`, lists elements elsewhere on the page that belong to the trap: Tab goes on to them after the trapped element and then round again, and they do not become inert. For something that appears over any dialog, call `a11y.TrapPart(ctx, el)` in its `h.OnMount`; every open trap takes it in. `ToastManager.Region()` does this, so the Undo button of a toast can be reached by keyboard while a dialog is open.
 - `a11y.SkipLink("main-content", "Skip to main content")` renders a keyboard-accessible skip link. Its focused colors, radius and padding read the `--fw-fg`, `--fw-bg`, `--fw-radius-sm` and `--fw-space-sm`/`--fw-space-md` theme tokens, so it follows the theme and dark mode; without those tokens it falls back to the original values. `a11y.SkipLinkWith(target, label, css.Style(...))` adds an override applied after the default style.
 - `a11y.MoveFocusOnRoute(ctx, "h1")` manages focus after route transitions (or enable globally via `router.WithA11yFocus()`).
 - **Headless WAI-ARIA widgets:** `a11y.NewDialog`, `a11y.NewTabs`, `a11y.NewMenu`, `a11y.NewCombobox`, and `a11y.NewTooltip` provide complete keyboard navigation, ARIA attributes, focus trapping, and SSR/CSR parity with zero prescribed styling (see [10 — End-to-End Full-Stack Tutorial](10-end-to-end-tutorial.md) for `NewDialog` and `NewTabs` in action).

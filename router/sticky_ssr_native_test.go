@@ -33,3 +33,31 @@ func TestStickyLinkSSRMatchesClientHref(t *testing.T) {
 		t.Fatalf("SSR link = %q, want it to contain %s", out, want)
 	}
 }
+
+// TestBugfixIssue247SSRLink renders links without a path through SSR. Each must
+// carry the address of the page that is rendered.
+func TestBugfixIssue247SSRLink(t *testing.T) {
+	m := router.New()
+	m.Handle("/budgets", func(context.Context, *router.Context) h.Node {
+		return h.Nav(
+			router.Link("?open=7", h.T("open")),
+			router.LinkWith("?open=8", router.LinkOptions{MergeQuery: true}, h.T("open and keep")),
+		)
+	})
+	ctx, owner := rx.NewRootContext(context.Background())
+	t.Cleanup(owner.Dispose)
+	res, err := m.Resolve(ctx, "/budgets?month=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := res.Render(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := app.RenderNodeSSR(router.WithContext(ctx, res.Context), node, nil, nil, nil)
+	for _, want := range []string{`href="/budgets?open=7"`, `href="/budgets?month=1&amp;open=8"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("SSR = %q, want it to contain %s", out, want)
+		}
+	}
+}

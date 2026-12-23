@@ -16,25 +16,26 @@ import (
 const (
 	// siteVersion is the release line shown in the header, the footer and the
 	// build hash.
-	siteVersion = "1.21"
+	siteVersion = "1.22"
 	// siteReleaseNotesFor names the release line that releaseSummary and
 	// releaseChanges were written for.
-	siteReleaseNotesFor = "1.21"
+	siteReleaseNotesFor = "1.22"
 )
 
-const releaseSummary = "Passkeys can unlock data encrypted on the device, virtual lists measure rows whose height is only known once drawn, and applications can print, shrink photos, preview files they hold as bytes and open an address from a notification, all without syscall/js. Tests can mount an application without server HTML, and fw dev reports every failed build. Test names now match the browser's, so read the migration notes before upgrading. Application code still builds unchanged."
+const releaseSummary = "Markdown is drawn as elements, also while it streams in. A service worker switches versions without mixing their files, and an application can start offline at any address. A fixed bar can stay above the on-screen keyboard, and a focus trap can have several parts. Content that is drawn after the first mount now behaves like content that was there from the start. testkit fails a test with a selector it cannot evaluate, so read the migration notes before upgrading."
 
 // Each row pairs a task with its command or migration step.
-const releaseChanges = `Passkeys|auth.PasskeyPRF asks a passkey for a secret that unlocks data encrypted on the device. The results stay out of JSON and logs.
-Long lists|virtual.Options.Measure lays out rows whose height is only known once drawn, and StickToEnd follows the end of a chat or a log.
-Printing|device.Print opens the print window once pending renders are on the page. PrintWithOptions names the saved PDF.
-Photos and files|File.Shrink makes a photo smaller before its bytes enter Wasm memory. device.PreviewBytes and device.OpenBlob show pictures and PDFs the application holds as bytes.
-Notifications|device.NotificationOptions.URL is the address a press opens, also through the service worker and after the page has been closed.
-Failed refetches|rx.WithKeepOnError keeps the last value next to the error. rpc.WithKeepDataOnError does the same for rpc.UseQuery.
-Routing|A guard redirect on the first load shows the target in the address bar. rc.Location and rc.Path are tracked while a page is built.
-Testing|testkit Env.MountApp starts an application the way a browser does, without server HTML. Role and label names leave out hidden text.
-Development|fw dev prints every failed build and rebuilds when a file named only by go:embed appears. The dev overlay has Signals, Tree and Why tabs.
-Moving an application|Update the module to v1.21.0, then run fw update --to v1.21.0 --dry-run. Remove hidden decoration from the names in your tests.`
+const releaseChanges = `Markdown|markdown.Nodes gives elements instead of one block of HTML, in the browser and on the server. markdown.Live follows text that streams in and keeps the elements of finished blocks.
+Offline apps|pwa.ServerConfig.Shell answers every navigation from the store of the running version. Files stores large files all or none and checks their SHA-256.
+App updates|Registration.State(t) tells whether a new version is installing, waiting, active or failed. ApplyUpdate returns when the new version controls the page.
+On-screen keyboard|observers.VisualViewport follows the visible part of the page. Its Covered says how far a fixed bar must move up.
+Pictures|device.ResizeImage makes a picture held as bytes smaller and upright, and removes its metadata.
+Dialogs|Also in a11y.DialogOptions and a11y.TrapPart add elements to a focus trap. Tab reaches the buttons of a toast over a dialog.
+Drag and drop|DataTypes and HasFiles tell what is dragged before it is dropped. SetDropEffect sets what the pointer shows.
+Later content|Entrances in swapped branches and new rows end visible, and shapes added to an h.Svg after the first mount are drawn.
+Addresses|A link to ?open=7 stays on the current page, and WithMergeQuery keeps its filters. SetQuery keeps the scroll position. One navigation changes the path, its parameters and the whole query at once, so nothing is computed from half of a new address.
+Testing|testkit supports all attribute operators, fails on a selector it cannot evaluate, and waits for drawings on other goroutines.
+Moving an application|Update the module to v1.22.0, then run fw update --to v1.22.0 --dry-run. Call ApplyUpdate in app.Go, name the pages that must work offline, and write /?key=value for a query on the home page.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,
@@ -44,7 +45,7 @@ func releaseSection(ctx context.Context) h.Node {
 		}, textRows(releaseChanges)),
 		linkRow(ctx,
 			extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1210", "Migration guide"),
+			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1220", "Migration guide"),
 			extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")),
 	)
 }

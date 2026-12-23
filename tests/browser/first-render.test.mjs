@@ -439,6 +439,30 @@ describe("GoWebFrameWerks animations started while a route first renders, in Chr
     expect(pageErrors).toEqual([]);
   });
 
+  guarded("#238 entrances in a branch swapped by h.Key and in later rows end visible", async () => {
+    await open("#/swap");
+    for (let i = 1; i <= 3; i++) {
+      await expectVisible(["sw-key", "sw-key-div", "sw-key-key", "sw-if-key", `sw-row--${i}`, "sw-row-0", `sw-row-${i}`], `swap ${i}`);
+      await ev(`document.querySelector('[data-testid="fr-swap"]').click()`);
+      await cdp.waitFor(`!!document.querySelector('[data-testid="sw-row-${i + 1}"]')`, 5000);
+    }
+  });
+
+  guarded("#234 shapes drawn in an svg after the first mount are SVG elements", async () => {
+    await open("#/svg");
+    const shapes = (id) => ev(`(() => [...document.querySelectorAll('[data-testid="${id}"] circle, [data-testid="${id}"] image, [data-testid="${id}"] img')]
+      .map((el) => el.localName + ":" + (el.namespaceURI === "http://www.w3.org/2000/svg" ? "svg" : "html") + ":" + (el.getBoundingClientRect().width > 0 ? "drawn" : "not drawn")))()`);
+    const pair = ["circle:svg:drawn", "image:svg:drawn"];
+    for (let n = 1; n <= 3; n++) {
+      await cdp.waitFor(`document.querySelector('[data-testid="svg-html"] p')?.textContent === '${n}'`, 5000);
+      expect(await shapes("svg-key")).toEqual(pair);
+      expect(await shapes("svg-if")).toEqual(n > 1 ? pair : []);
+      expect(await shapes("svg-for")).toEqual(Array(n).fill(pair).flat());
+      expect(await ev(`document.querySelector('[data-testid="svg-html"] p').namespaceURI`)).toBe("http://www.w3.org/1999/xhtml");
+      await ev(`document.querySelector('[data-testid="fr-more"]').click()`);
+    }
+  });
+
   test("Zero uncaught page exceptions or console errors", async () => {
     expect(pageErrors).toEqual([]);
   });

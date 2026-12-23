@@ -67,6 +67,7 @@ func (sc *scopeCursor) hydrateNode(ctx context.Context, node view.Node, isLast b
 				sc.rt.events.attachGlobal(ctx, gh)
 				continue
 			}
+			warnFragmentItem(item)
 			if child, ok := item.(view.Node); ok {
 				if !isStaticSubtree(child, 0) {
 					lastActive = i
@@ -223,7 +224,7 @@ func (sc *scopeCursor) hydratePortal(ctx context.Context, n *view.PortalNode, is
 		closeC = sc.rt.js.newComment("/$p:" + scope)
 		target.Call("appendChild", openC)
 		target.Call("appendChild", closeC)
-		_, _ = mountNode(childCtx, sc.rt, target, closeC, n.Child(childCtx))
+		_, _ = mountNodeInParent(childCtx, sc.rt, target, closeC, n.Child(childCtx))
 	}
 	if parentOwner != nil {
 		parentOwner.OnCleanup(func() {
@@ -676,6 +677,6 @@ func hydrateFallbackRemount(
 	}
 	nextCtx := rx.WithOwner(ctx, nextOwner)
 	p := closeC.Get("parentNode")
-	mr, _ := mountNode(nextCtx, rt, p, closeC, renderFn(nextCtx))
+	mr, _ := mountNodeInParent(nextCtx, rt, p, closeC, renderFn(nextCtx))
 	return nextOwner, mr
 }

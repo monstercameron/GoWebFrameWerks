@@ -6,6 +6,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.22.0] - 2026-12-22
+
+Twenty issues in one release: Markdown drawn as elements, service workers that switch versions safely, relative router targets, and many fixes for content that arrives after the first mount. Application code builds as before. Read [Migrating to v1.22.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1220) before upgrading: `testkit` now fails a test with a selector it cannot evaluate, and a service worker no longer keeps visited pages.
+
+### Added
+
+- `content/markdown`: `Nodes` renders Markdown as elements, in the browser and on the server, with the syntax, link rules and size limit of `Render`. HTML in the source is shown as text. `Live` shows Markdown that streams in or is edited; blocks that have not changed keep their elements, so selection and focus survive. New options: `WithHeadingLevel`, `WithImages`, `WithIDPrefix`, `WithBareLinks` and `WithCodeLabel` (#250).
+- `web/pwa`: `ServerConfig.Shell` answers every navigation from the store of the running version, so an app starts offline at any address. `Network` lists path prefixes the worker never touches. `Files` are stored all or none and checked against a SHA-256; a `.gz` file is stored compressed. `CacheName` keeps several apps on one origin apart (#249).
+- `web/pwa`: `Registration.State(t)` tells whether a new version is installing, waiting, active or failed, with the reason. `Controller.SetWorkerState` simulates it in native tests, and `ErrUpdateReplaced` reports a waiting version that was discarded (#249).
+- `web/observers`: `VisualViewport` follows the part of the page a person sees. Its `Covered` says how far a fixed bar must move up to stand above the on-screen keyboard, and stays 0 while someone only zooms in. `Mocks.SetVisualViewport` sets it in tests (#242).
+- `web/device`: `ResizeImage` makes a picture held as bytes smaller and upright, and always removes its metadata, such as the place a photo was taken. `WithImageResizeProvider` supplies a result or an error in tests (#243).
+- `a11y`: `Also`, in `FocusTrapOpts`, `DialogOptions` and `DrawerOptions`, takes further elements into a focus trap, and `TrapPart` registers an element that belongs to every open trap (#245).
+- `h`: `Event.DataTypes` and `Event.HasFiles` tell what is dragged before it is dropped, and `Event.SetDropEffect` sets what the pointer shows. `testkit.EventData.DataTypes` and `TestDOM.DropEffect` cover them in tests (#244).
+- `testkit`: selectors support `^=`, `$=`, `*=`, `~=` and `|=` with the flags `i` and `s` (#240).
+- `router`: `WithMergeQuery` and `LinkOptions.MergeQuery` keep the current query parameters and lay those of the target over them, so a record opens over a list and the list keeps its filters (#247).
+- `fw dev`: a response with the header `X-FW-Dev: off`, or with a policy that has a `sandbox` directive, reaches the browser as the app sent it (#235).
+
+### Changed
+
+- `testkit`: a selector that cannot be evaluated fails the test in `QueryAll`, `QueryAllHandles`, `h.Delegate` and the lookups of `h.ElRef`. It used to match nothing, so a check that something is absent always passed (#240).
+- `testkit`: `Flush`, the queries and the actions wait for a drawing on another goroutine, as a browser's single thread does (#236).
+- `a11y`: Tab reaches the buttons of a toast in `ToastManager.Region` while a dialog or drawer is open (#245).
+- `web/pwa`: `ApplyUpdate` returns when the new version controls the page, or when its context ends, so call it in `app.Go`. `fw vet` reports a direct call in an event handler (#249).
+- `web/pwa`: the service worker does not store visited pages any more, and an installation fails when a file in `PrecacheURLs` is redirected, arrives as a login page, or is a page marked `private` or `no-store` (#249).
+- `web/observers`: a value that cannot be observed is reported in the browser console, or on standard error in native tests, where mocks deliver no updates for it any more (#246).
+- `content/markdown`: `Render` and its options also build for js/wasm. Its output is the same (#250).
+- `router`: `Link`, `Navigate`, `Go`, `Replace` and `Prefetch` read a target that starts with `?` or `#`, and the empty target, relative to the current address, as a browser does. Guard redirects do too. `?open=7` on `/budgets` is `/budgets?open=7`; it used to lead to `/?open=7`. The `href` that a link renders is the full address, on the server too (#247).
+- `router`: `SetQuery` keeps the scroll position. `WithScroll(true)` makes it scroll, and now also scrolls to the top when a navigation stays on the page (#248).
+- `router`: `Prefetch` adds the sticky query parameters, as `Navigate` does (#247).
+
+### Fixed
+
+- `app`, `anim`: an entrance inside a branch that `h.Key` swaps, or in a list row that arrives later, plays and ends visible. Mount hooks of such content run once it is in the page. An entrance whose element is not in the page is skipped, so its content is never left invisible (#238).
+- `app`: a branch or row that is drawn inside an `h.Svg` after the first mount is made of SVG elements. Before, the browser did not draw it (#234).
+- `app`, `testkit`: `h.Shortcut` with a delay, `h.OnDocument` and `h.OnWindow` work in an `h.Fragment`, mounted and hydrated. An item that needs an element is named in the console of a development build and in the test log (#241).
+- `h`: `Event.PointerType` and `Event.PointerID` are set for `click`, `auxclick` and `contextmenu` (#239).
+- `rx`: a computation no longer misses an update for good when another goroutine writes a signal while the memos it reads are being checked (#231).
+- `testkit`: the content of an `h.Portal` is removed with the branch that drew it, as in the browser (#232).
+- `web/pwa`: a running service worker no longer mixes files of two versions and looks only in its own cache. An offline navigation to a page that is not stored shows a short offline page instead of a browser error (#249).
+- `web/observers`: `ObserveIntersection`, `ObserveResize` and `ObserveMutation` work with the `*h.ElRef` from `h.OnMount`. Before, they never reported anything (#246).
+- `router`: a navigation changes the path, its parameters, the whole query and the modal state at once. A computation that follows two query keys no longer runs with one old and one new value (#237).
+- `rpc`: a stream with nothing to send is no longer cut off after 15 seconds over HTTP/2. `WithStreamWriteTimeout` limits the time one event takes to reach the client, over WebSocket too, and a client that stops reading is still cut off (#230).
+- `router`: a click on a link with `NoStickyQuery` goes to the address its `href` shows (#247).
+- `fw dev`: the sources of the dev client are added to the `connect-src` an app sends instead of replacing it, in every policy header, report-only ones too (#235).
+
 ## [1.21.0] - 2026-12-22
 
 Passkeys that can unlock encrypted data, lists whose row heights are only known once drawn, printing, photo shrinking and safe previews of held bytes, notifications that open an address, a testkit mount without server HTML, and a `fw dev` that never fails a build silently. `testkit` names now match the browser's, so read [Migrating to v1.21.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1210) if your tests write decoration into a name.

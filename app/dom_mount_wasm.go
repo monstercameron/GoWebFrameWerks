@@ -202,6 +202,11 @@ func mountNode(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value
 				rt.head.apply(ctx, hd)
 				continue
 			}
+			if gh, ok := item.(view.GlobalEventHandler); ok {
+				rt.events.attachGlobal(ctx, gh)
+				continue
+			}
+			warnFragmentItem(item)
 			if child, ok := item.(view.Node); ok {
 				r, err := mountNode(ctx, rt, parent, beforeNode, child)
 				if owner != nil && owner.Disposed() {

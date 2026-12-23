@@ -35,12 +35,7 @@ func animHandle(el view.ElementHandle) view.ElementHandle {
 	return jsHandle{el}
 }
 
-// observeSeen reports the intersection of el with the viewport. ObserveIntersection
-// takes a js.Value, which ElRef exposes through JS.
+// observeSeen reports the intersection of el with the viewport.
 func observeSeen(ctx context.Context, el *h.ElRef) rx.Getter[observers.IntersectionEntry] {
-	v, ok := el.JS()
-	if !ok {
-		return rx.New(observers.IntersectionEntry{}).Get
-	}
-	return observers.ObserveIntersection(ctx, v, revealOpts)
+	return observers.ObserveIntersection(ctx, el, revealOpts)
 }

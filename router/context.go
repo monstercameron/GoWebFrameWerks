@@ -157,8 +157,8 @@ func (c *Context) CommitMatch(res *MatchResult) {
 		return
 	}
 	c = c.target()
-	if res.Context != nil && res.Context != c {
-		res.Context.markCommitted()
+	scope := res.Context
+	if scope != nil {
 		res.Context = c
 	}
 	po := res.PageOwner()
@@ -195,10 +195,41 @@ func (c *Context) CommitMatch(res *MatchResult) {
 		c.activeNode = res.node
 		c.mu.Unlock()
 	}
-	c.setLocation(res.Location)
+	c.arrive(scope, res.Location, nil)
 	if lc != nil {
 		lc.activate()
 	}
+}
+
+// arrive makes loc the location of c when a page was swapped. scope is the
+// request scope the page was built with, and modal sets the modal signals when
+// they change with the page; both may be nil. It is one batch, so a computation
+// sees the state before the navigation or the one after it. It runs after the
+// previous page is gone, so that page's last hooks still see where they are.
+func (c *Context) arrive(scope *Context, loc Location, modal func()) {
+	c.runtime().Batch(func() {
+		if scope != c {
+			scope.markCommitted()
+		}
+		if modal != nil {
+			modal()
+		}
+		c.publishLocation(loc)
+	})
+}
+
+// runtime returns the reactive runtime c navigates in. It is nil, on which Batch
+// just runs its function, for a Context that no app or page owns.
+func (c *Context) runtime() *rx.Runtime {
+	c.mu.Lock()
+	hc, owner := c.history, c.activePageOwner
+	c.mu.Unlock()
+	if hc != nil {
+		if rt, ok := rx.RuntimeFromContext(hc.ctx); ok {
+			return rt
+		}
+	}
+	return owner.Runtime()
 }
 
 // NewContext creates a new router *Context bound to mux and initial Location.
@@ -277,11 +308,8 @@ func (c *Context) PeekPathValue(k string) string {
 	return loc.Params[k]
 }
 
-// pathValueRead returns a reactive read-only signal for route parameter k.
-func (c *Context) pathValueRead(k string) rx.Read[string] {
-	if c == nil {
-		return nil
-	}
+// pathSignal returns the signal that wakes the readers of route parameter k.
+func (c *Context) pathSignal(k string) *rx.Signal[string] {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.pathSignals == nil {
@@ -299,14 +327,28 @@ func (c *Context) pathValueRead(k string) rx.Read[string] {
 
 // PathValue returns route parameter k.
 func (c *Context) PathValue(t *rx.Track, k string) string {
-	r := c.reader(t).pathValueRead(k)
-	if r == nil {
+	c = c.reader(t)
+	if c == nil {
 		return ""
 	}
-	return r.Get(t)
+	_ = c.pathSignal(k).Get(t)
+	return c.locSig.Peek().Params[k]
 }
 
+// setLocation moves c and the pages that follow it to loc in one batch.
 func (c *Context) setLocation(loc Location) {
+	c.runtime().Batch(func() { c.publishLocation(loc) })
+}
+
+// publishLocation sets the location of c, wakes the readers of the parameters and
+// query keys that changed, and passes loc on to the followers.
+//
+// The location is one signal and is set first. PathValue, Query and QueryAll
+// subscribe to a signal per name, which only wakes them, and take the value from
+// the location. So no reader combines an old and a new value, not even one that
+// runs before the batch ends: a computation of another runtime, or one that a
+// Flush on another goroutine runs.
+func (c *Context) publishLocation(loc Location) {
 	next := cloneLocation(loc)
 	old := c.locSig.Peek()
 	c.locSig.Set(next)
@@ -327,7 +369,7 @@ func (c *Context) setLocation(loc Location) {
 // follow brings the signals of request scope c up to date with live, whose
 // location is now next. Signals whose value did not change wake nobody.
 func (c *Context) follow(live *Context, next Location) {
-	c.setLocation(next)
+	c.publishLocation(next)
 	c.mu.Lock()
 	modal := c.modal
 	c.mu.Unlock()

@@ -2,6 +2,7 @@ package a11y
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -36,6 +37,9 @@ type DialogOptions struct {
 	// h.TabIndex(-1). Falls back to the first tabbable element or dialog
 	// container when nil, unmounted or disabled.
 	InitialFocus *h.ElRef
+	// Also names elements outside the dialog that the keyboard can reach while
+	// it is open; see FocusTrapOpts.Also.
+	Also []*h.ElRef
 	// BackdropAttrs specifies optional attributes applied to the backdrop
 	// element rendered by Panel.
 	BackdropAttrs []h.Item
@@ -60,6 +64,7 @@ type Dialog struct {
 	onOpenChange           func(open bool)
 	announceTitle          string
 	initialFocus           *h.ElRef
+	also                   []*h.ElRef
 	backdropAttrs          []h.Item
 	panelAttrs             []h.Item
 
@@ -97,6 +102,7 @@ func NewDialog(ctx context.Context, opts DialogOptions) *Dialog {
 		onOpenChange:           opts.OnOpenChange,
 		announceTitle:          opts.AnnounceTitle,
 		initialFocus:           opts.InitialFocus,
+		also:                   slices.Clone(opts.Also),
 		backdropAttrs:          backdropAttrs,
 		panelAttrs:             panelAttrs,
 	}
@@ -147,6 +153,7 @@ func (d *Dialog) trapOpts() FocusTrapOpts {
 		InertBackground: d.modal && !d.disableInertBackground,
 		LockScroll:      d.modal && !d.disableScrollLock,
 		InitialFocus:    d.initialFocus,
+		Also:            d.also,
 	}
 	if d.closeOnEscape {
 		opts.OnEscape = d.Close

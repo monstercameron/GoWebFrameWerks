@@ -1,5 +1,3 @@
-//go:build !js || !wasm
-
 package markdown
 
 import (
@@ -74,6 +72,8 @@ type backtickRun struct{ pos, n int }
 
 type inlineParser struct {
 	src          string
+	bare         bool // link bare URLs, see bareLinkAt
+	noBareBefore int  // no bare link starts before this offset
 	toks         []tok
 	brackets     []bracket
 	dhead, dtail int
@@ -82,9 +82,9 @@ type inlineParser struct {
 }
 
 // parseInline turns the inline Markdown of one paragraph, heading or cell into
-// tokens.
-func parseInline(src string) []tok {
-	p := &inlineParser{src: src, dhead: -1, dtail: -1}
+// tokens. bare turns on links for URLs without angle brackets.
+func parseInline(src string, bare bool) []tok {
+	p := &inlineParser{src: src, bare: bare, dhead: -1, dtail: -1}
 	p.scanBackticks()
 	p.run()
 	p.processEmphasis(-1)
@@ -190,6 +190,23 @@ func (p *inlineParser) run() {
 				p.add(tok{kind: tSoft})
 			}
 			pos++
+		case p.bare && (c == 'h' || c == 'H' || c == 'w' || c == 'W') && pos >= p.noBareBefore && len(p.brackets) == 0:
+			end, scanned := bareLinkAt(src, pos)
+			if end == 0 {
+				p.noBareBefore = scanned
+				buf = append(buf, c)
+				pos++
+				continue
+			}
+			flush()
+			text := src[pos:end]
+			ld := &linkData{dest: text}
+			if c == 'w' || c == 'W' {
+				ld.dest = "http://" + text
+			}
+			ld.href, ld.safe = sanitizeHref(ld.dest)
+			p.add(tok{kind: tAutolink, text: text, link: ld})
+			pos = end
 		default:
 			buf = append(buf, c)
 			pos++

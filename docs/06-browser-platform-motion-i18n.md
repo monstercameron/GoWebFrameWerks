@@ -14,10 +14,10 @@ All 18 `web/*` packages live under `github.com/monstercameron/GoWebFrameWerks/we
 | `web/storage/idb` | IndexedDB (`idb.Open`, versioned `Migration`s, stores/indexes, transactional `Fut[T]` + `Then` chains: `TxGet`, `TxPut`, `TxDelete`, `TxCount`, `TxByIndex`, `TxPutIndex`). | `idb.NewMemoryManager()` + `idb.WithManager(ctx, m)` |
 | `web/storage/idb/sync` (`package idbsync`) | Local-first sync engine (`idbsync.New`, `idbsync.NewCollection`), durable IndexedDB outbox + pull cursor, Hybrid Logical Clocks (`NewClock`, `LastWriteWinsHLC`, `FieldMerge`), single-leader tab sharing, and peer presence. Imports directly alongside stdlib `"sync"` without an alias. | Shared `idb.NewMemoryManager()` + `realtime.NewBroadcastHub()` |
 | `web/cache` | Cache Storage API (`window.caches`: `CacheNames`, `DeleteCache`, cache strategies). | Thread-safe in-memory cache store via `cache.WithStorage` |
-| `web/pwa` | Service Worker `Register`, reactive `Online(ctx)`, `Install(ctx)` prompt, `ClearUserCaches`, durable `MutationQueue[T]` with conflict handling, and server-side `ManifestJSON`/`ServiceWorkerJS` (wired via `app.WithPWA`). | `pwa.NewController()` + `pwa.WithController(ctx, c)` |
+| `web/pwa` | Service Worker `Register` with `State(t)` and `ApplyUpdate`, reactive `Online(ctx)`, `Install(ctx)` prompt, `ClearUserCaches`, durable `MutationQueue[T]` with conflict handling, and server-side `ManifestJSON`/`ServiceWorkerJS` (wired via `app.WithPWA`). | `pwa.NewController()` + `pwa.WithController(ctx, c)` |
 | `web/realtime` | `DialWebSocket` (exponential `BackoffDelay` + jitter reconnect), `OpenEventSource` (SSE with `LastEventID`), and `OpenChannel` (`BroadcastBus` cross-tab pub/sub, `TypedChannel`, `LeaderElection`, `Presence`). | `realtime.NewBroadcastHub()` + `OpenChannelWithHub` |
-| `web/observers` | Reactive `ObserveIntersection`, `ScrollSpy(ctx, sectionIDs, fn)` (calls `fn` with the id of the section in the top 40% of the viewport), `ObserveResize`, `ObserveMutation`, `MediaQuery`, `ReducedMotion`, `PrefersDark`, `PrefersHighContrast`, `ViewportSize`, `WindowFocused`, `PageVisibility`, `OnBeforeUnload`, `OnPageHide`. | `observers.NewMocks()` + `observers.WithMocks(ctx, m)` |
-| `web/device` | Clipboard text & images (``ClipboardReadText`/`ClipboardWriteText`, `ClipboardWriteTextAsync` (the portable copy for a click handler: it reports a failure such as `ErrPermissionDenied` or `ErrUnavailable` to a callback and records on the Mock), `ReadClipboardImage`/`WriteClipboardImage`), Geolocation (`CurrentPosition`, `WatchPosition`), Pointer Lock (`RequestPointerLock`, `ExitPointerLock`, `PointerLocked`), rich Notifications (`ShowNotification`, `ShowNotificationWithOptions`, `RequestNotificationPermission`), App Badging (`SetAppBadge`, `ClearAppBadge`), Web Share (`Share`/`CanShare`), Fullscreen, Permissions, Wake Lock, Gamepads, `Network`, `ScreenOrientation`, `HardwareConcurrency`, `PreferredLanguages`, `Vibrate`, `DownloadBlob`, printing (`Print`, `PrintWithOptions`), `PreviewBytes` and `OpenBlob` (show a picture or a PDF the app holds as bytes; only types a browser never runs), `OpenFile`/`SaveFile`, `BindFiles`, and `File.Shrink` (a smaller, upright copy of a picture, made in the browser before its bytes enter Wasm memory). | `device.NewMock()` + `device.WithMock(ctx, m)` |
+| `web/observers` | Reactive `ObserveIntersection` (every element observer takes the `*h.ElRef` from `h.OnMount`; a value that cannot be observed is reported in the browser console, and on standard error in native tests), `ScrollSpy(ctx, sectionIDs, fn)` (calls `fn` with the id of the section in the top 40% of the viewport), `ObserveResize`, `ObserveMutation`, `MediaQuery`, `ReducedMotion`, `PrefersDark`, `PrefersHighContrast`, `ViewportSize`, `VisualViewport` (the part of the page that a person sees; its `Covered` is how far a fixed bar must move up to stand above the on-screen keyboard), `WindowFocused`, `PageVisibility`, `OnBeforeUnload`, `OnPageHide`. | `observers.NewMocks()` + `observers.WithMocks(ctx, m)` |
+| `web/device` | Clipboard text & images (``ClipboardReadText`/`ClipboardWriteText`, `ClipboardWriteTextAsync` (the portable copy for a click handler: it reports a failure such as `ErrPermissionDenied` or `ErrUnavailable` to a callback and records on the Mock), `ReadClipboardImage`/`WriteClipboardImage`), Geolocation (`CurrentPosition`, `WatchPosition`), Pointer Lock (`RequestPointerLock`, `ExitPointerLock`, `PointerLocked`), rich Notifications (`ShowNotification`, `ShowNotificationWithOptions`, `RequestNotificationPermission`), App Badging (`SetAppBadge`, `ClearAppBadge`), Web Share (`Share`/`CanShare`), Fullscreen, Permissions, Wake Lock, Gamepads, `Network`, `ScreenOrientation`, `HardwareConcurrency`, `PreferredLanguages`, `Vibrate`, `DownloadBlob`, printing (`Print`, `PrintWithOptions`), `PreviewBytes` and `OpenBlob` (show a picture or a PDF the app holds as bytes; only types a browser never runs), `OpenFile`/`SaveFile`, `BindFiles`, `File.Shrink` (a smaller, upright copy of a picture, made in the browser before its bytes enter Wasm memory), and `ResizeImage` (the same for a picture the app holds as bytes; always drops metadata such as the place a photo was taken). | `device.NewMock()` + `device.WithMock(ctx, m)`; `device.WithImageResizeProvider(ctx, p)` for `ResizeImage` |
 | `web/media` | Camera/microphone capture (`UserMedia`), chunked recording (`NewRecorder`, `IsTypeSupported`), and OS media controls (`SetMediaSession`, `SetPlaybackState`) with automatic `rx.Owner` cleanup. | `media.WithProvider(ctx, p)` / `media.SetProvider` |
 | `web/push` | Client `PushManager` subscriptions (`Subscribe`, `Subscription`, `Unsubscribe`, `Supported`) plus zero-dependency server-side RFC 8291 (`aes128gcm`) `EncryptPayload`, RFC 8292 `GenerateVAPIDKeys` / `BuildVAPIDHeader`, and `Send`. | `push.NewClientController()` + `push.WithClientController` & `DecryptPayloadForTest` |
 | `web/vitals` | Real-User Core Web Vitals (`Observe` for LCP, INP, CLS, FCP, TTFB), official Google thresholds (`Rate`), W3C session-window `CLSAccumulator`, and P98 `INPAccumulator`. | `vitals.NewReporter()` + `vitals.WithReporter(ctx, r)` |
@@ -138,6 +138,65 @@ if err != nil {
 - `Data` stays a plain string in the browser's `Notification.data`, unless `URL` is set. Then it is the object `{url, data}`.
 
 In native tests, `mock.TriggerNotificationClick(i)` adds the address to `mock.OpenedURLs`.
+
+### Starting Without a Network, and Updates in One Piece (`pwa.ServerConfig`, `Registration.State`)
+
+`app.WithPWA` serves `/sw.js`, a service worker that keeps one version of the app on the device. For an app whose router works in the browser, name the page that starts it, the program, and the addresses that belong to the server:
+
+```go
+// buildHash must change with every deploy.
+func offlineApp(buildHash, wasmGzipSHA256 string) app.HandlerOption {
+	return app.WithPWA(pwa.ServerConfig{
+		Name:      "My App",
+		BuildHash: buildHash,
+		CacheName: "myapp-",
+		Shell:     "/index.html",
+		Network:   []string{"/api/", "/console/"},
+		Files: []pwa.File{
+			{URL: "/app.wasm", From: "/app.wasm.gz", SHA256: wasmGzipSHA256},
+		},
+	})
+}
+```
+
+- **`Shell` answers every navigation**, also to an address that was never visited, from the store of the running version. List in `Network` every path prefix whose pages, downloads or sign-in callbacks come from the server: the worker does not touch requests under them. A navigation to an address in `Files`, or under `/_fw/`, does not get the shell either.
+- **Files are stored all or none.** The installation fails, and the running version stays, when a file does not answer 200, is redirected, arrives as an HTML page in place of another type (a login page), does not match its `SHA256`, or does not fit on the disk. `PrecacheURLs` get the same checks without a digest.
+- **`SHA256` is that of the file at `From` as it is on the server**, so for `app.wasm.gz` what `sha256sum app.wasm.gz` prints. Give one for each file that a deploy can change while a browser is installing, the shell too: list its URL in `Files`.
+- **A `From` that ends in `.gz` is stored compressed** and unpacked each time it is served, with the content type of `URL`. The server must send it without `Content-Encoding`; otherwise the browser unpacks it on the way, and the installation fails and says so. This saves space, not time: the page gets an answer that the worker builds, and a browser may then compile the program at every start instead of keeping the compiled code. Leave `From` out when a fast start matters more.
+- **A version that waits also takes over when every tab of the app is closed.** Browsers do this without asking. `ApplyUpdate` only makes it happen sooner.
+- **Two versions never share a store.** The cache is named `CacheName` + `fw-precache-` + `BuildHash` + a digest of the worker. On activation the worker deletes only the caches of its own app that carry another version. Give each app on one origin its own `CacheName`. `pwa.ClearUserCaches` keeps these caches.
+- **Visited pages are not stored**, because a page rendered for somebody who is signed in would stay on the device. HTML is stored only for the addresses you name in `Shell`, `Files` and `PrecacheURLs`, which must be the same for everybody. A page that the server marks `private` or `no-store` fails the installation, unless its `SHA256` is given. An offline navigation to any other page gets a short "You are offline" page with status 503.
+
+Without `Shell`, for an app whose pages come from the server, navigations go to the network, and a page in `PrecacheURLs` is the fallback offline. A stored file is then answered without asking the network only if its address belongs to one version: a hash in the name, as `fw build` writes, or an answer marked `immutable`. Any other file is asked from the network first, because the page may already be of a newer version.
+
+`Registration.State(t)` tells what the newest worker does, and `ApplyUpdate` returns when it controls the page, which is the moment to reload:
+
+```go
+func updateBar(ctx context.Context, reg *pwa.Registration, reload func()) h.Node {
+	return h.Div(
+		h.Text(func(t *rx.Track) string {
+			switch s := reg.State(t); s.Phase {
+			case pwa.WorkerWaiting:
+				return "A new version is ready."
+			case pwa.WorkerFailed:
+				return "The update could not be stored: " + s.Reason
+			}
+			return ""
+		}),
+		h.Button(h.T("Update"), h.Click(func() {
+			app.Go(ctx, func(ctx context.Context) {
+				ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+				if err := reg.ApplyUpdate(ctx); err == nil {
+					reload()
+				}
+			})
+		})),
+	)
+}
+```
+
+`ApplyUpdate` waits, so call it in `app.Go` or `rx.Action`. Called directly in an event handler with the component's `ctx`, it asks the worker to take over and returns an error at once; with a context that does not come from the app it would block the page. Other open tabs are taken over too and see `WorkerActive`. In native tests, `Controller.SetWorkerState` simulates each phase.
 
 ### Server-Side Storage Is Per Request (`web/storage`)
 

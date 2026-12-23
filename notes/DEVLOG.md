@@ -4,6 +4,17 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.22.0 — Content That Arrives After The First Mount, And A Stricter Testkit (`2026-12-22`)
+
+- Two paths, two bugs (#234, #238). The first mount and an update take different routes to the DOM. An update parsed its markup in a plain `<template>`, so a shape inside an `h.Svg` became an HTML element of the same name, and mount hooks ran on a row before it was in the page, so an entrance measured nothing and stayed at its first frame. Updates now parse inside an `<svg>` wrapper where the parent asks for it, and hold their mount hooks until the insert. Content staged by `h.Suspense` can still run its hooks detached; the entrance is skipped there rather than left invisible.
+- A selector that matches nothing looks like a passing test (#240). `testkit` ignored attribute operators it did not know, so every check that something is absent passed. It now fails the test instead of guessing.
+- Waiting for a drawing (#236). A browser has one thread, so a test never sees half a drawing there. In native tests a query could run in the middle of one on another goroutine. Tests now wait at a gate, except on the goroutine that draws, where waiting would be a deadlock.
+- Service worker versions (#249). One cache for all versions let a running worker answer with a file of the next one. Each version has its own cache, named by a digest of its contents, and looks nowhere else. Visited pages had to go: a stored page names the assets of the version that drew it.
+- Observers that never observed (#246). `*h.ElRef` was not a value that the observers recognised, and nothing said so. Native mocks delivered updates for any value, which hid it; now they accept only what a browser accepts.
+- A quiet stream was reset after 15 s over HTTP/2 (#230). The write deadline is a timer on the stream there, not a limit that only counts during a write, so it has to be lifted after each frame.
+
+---
+
 ## v1.21.0 — Rows Measured After Drawing, Reads During a Build, And Tests That Judge Growth (`2026-12-22`)
 
 - Measured rows (#213). Holding the top visible row still jumped by about 20 px, because that row can be unmeasured. The list holds the first visible row that is already measured. In Chrome, no visible row moved more than 1 px over 350 painted frames with 1,200 rows. The option is chosen at run time, so every app that uses `virtual.List` grows: example 07 went from 1,367,612 to 1,411,622 bytes gzipped (3%).

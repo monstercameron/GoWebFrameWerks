@@ -61,6 +61,42 @@ func parseQuery(rawQuery string) map[string][]string {
 	return out
 }
 
+// nextQueryValue returns the first value of parameter key in rawQuery and what
+// follows it. It allocates only to decode an escaped name or value.
+func nextQueryValue(rawQuery, key string) (val, rest string, ok bool) {
+	for rawQuery != "" {
+		var part string
+		part, rawQuery, _ = strings.Cut(rawQuery, "&")
+		if part == "" {
+			continue
+		}
+		k, v, _ := strings.Cut(part, "=")
+		if queryUnescape(k) == key {
+			return queryUnescape(v), rawQuery, true
+		}
+	}
+	return "", "", false
+}
+
+// firstQueryValue returns the first value of parameter key in rawQuery, or "".
+func firstQueryValue(rawQuery, key string) string {
+	v, _, _ := nextQueryValue(rawQuery, key)
+	return v
+}
+
+// queryValues returns all values of parameter key in rawQuery, or nil.
+func queryValues(rawQuery, key string) []string {
+	var out []string
+	for {
+		v, rest, ok := nextQueryValue(rawQuery, key)
+		if !ok {
+			return out
+		}
+		out = append(out, v)
+		rawQuery = rest
+	}
+}
+
 func setQueryParam(rawQuery, key, val string) string {
 	type kv struct {
 		k string

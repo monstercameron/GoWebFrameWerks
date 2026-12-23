@@ -48,6 +48,23 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw migrate` | Review an offline plan or explicitly apply a migration history. |
 | `fw mcp` | Start the hardened stdio / loopback MCP server for AI coding agents. |
 
+### Content Security Policy under `fw dev`
+
+The dev client of a page connects to the dev server, so `fw dev` adds to the page's policy what that needs: `'self'`, the dev server's address, `ws://localhost:*` and `ws://127.0.0.1:*`. They are appended to the `connect-src` the app sent, in every `Content-Security-Policy` and `Content-Security-Policy-Report-Only` header, and the hosts the app allows stay. Only `'none'` goes, because it does not combine with other sources. When a policy has no `connect-src`, the new one starts with the sources of its `default-src`. Nothing else in a policy changes. A page without a policy gets a strict default while `security.strictCSP` is on.
+
+Some HTML must be the same in dev and in production, such as untrusted content in a frame or a page whose lock-down a test checks. `fw dev` leaves these responses as the app sent them, with no dev client, no session token and no change to the policy:
+
+- a response whose policy has a `sandbox` directive;
+- a response with the header `X-FW-Dev: off`:
+
+<!-- docsnippets:skip fragment of a handler -->
+```go
+w.Header().Set("X-FW-Dev", "off")
+w.Header().Set("Content-Security-Policy", "default-src 'none'")
+```
+
+The header reaches the browser in dev as it does in production, where nothing reads it. Such a page does not reload by itself after a build.
+
 ### Failed builds under `fw dev`
 
 - **Terminal.** Every failed build is printed on stderr in the format of `fw build`: `[CODE] file:line: message`. This covers the client, the app server, invalid `css/tw` classes, and errors outside the source, such as a full disk or a missing `TMPDIR`. A server that builds but does not start is reported as `[FW-DEV-SERVER]`. The first good build after a failure prints `fw dev: build ok`.
@@ -58,7 +75,24 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.21.0
+## Migrating to v1.22.0
+
+Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
+
+- **Selectors in tests.** `testkit` fails a test whose selector it cannot evaluate, where it used to find nothing. A check that something is absent may have passed without looking. `[href*="x"]` and the other attribute operators now work, and `[class="a b"]` compares the whole attribute.
+- **`Flush` in tests.** `testkit` waits for a drawing that runs on another goroutine. A test that looks at the page halfway through a drawing sees it finished. `GOMAXPROCS(1)` in a test helper is no longer needed for this.
+- **Toasts and dialogs.** Tab reaches the buttons of a toast in `ToastManager.Region()` while a dialog or drawer is open. Remove a key listener of your own that did this.
+- **Entrances.** `anim.Presence`, `anim.If` and `anim.ForFLIP` show content without its entrance when its element is not in the page.
+- **Router targets without a path.** `?open=7` and `#notes` belong to the current page, not to `/`. Write `/?open=7` where you mean the home page. A link without a path always counts as active.
+- **`SetQuery` and scrolling.** `rc.SetQuery` stays where the reader is. Remove `router.WithScroll(false)` from these calls, or pass `router.WithScroll(true)` to scroll as before.
+- **Service worker updates.** `Registration.ApplyUpdate` returns when the new version controls the page. Call it in `app.Go` with a deadline and reload afterwards; `fw vet` reports a direct call in an event handler.
+- **Offline pages.** The service worker does not store visited pages any more. Name the pages that must work offline in `PrecacheURLs`, or set `Shell`. An installation fails when a file in `PrecacheURLs` is redirected or is a page marked `private` or `no-store`.
+- **Cache names.** Each version has its own cache with a digest in its name. Setting `CacheName` for the first time leaves the old `fw-precache-*` caches behind; delete them once with `cache.DeleteCache`.
+- **Observer mocks.** `web/observers` mocks deliver no updates for a value that a browser cannot observe, such as a string. Use the `*h.ElRef` from `h.OnMount`.
+
+---
+
+## Migrating to v1.21.0 <!-- fw:history -->
 
 Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
 
@@ -530,6 +564,9 @@ func TestEventsPage(t *testing.T) {
 
 ### Additional `testkit` Capabilities
 
+- **Selectors:** `QueryAll` takes tags, `*`, roles, `#id`, `.class`, `[attr]` and `[attr=value]` with the operators `=`, `^=`, `$=`, `*=`, `~=` and `|=` and the flags `i` and `s`, compounds of these, descendant and child combinators, and commas. Any other selector, such as one with a pseudo-class, fails the test, as it does for `QueryAllHandles`, `h.Portal` targets, `h.Delegate` and the `Find`, `FindAll` and `Closest` methods of `h.ElRef`.
+- **Drawing on another goroutine:** an answer that arrives on another goroutine draws the page there. `Flush`, the queries and the actions wait for such a drawing, because in a browser it is over before anybody can press. An element that it replaced between a query and a press is looked up again. A drawing that itself waits for the test is given up on after two seconds.
+- **Drag and drop:** `DispatchEventData("dragover", testkit.EventData{DataTypes: "Files"})` is a drag of files over an element, and `TestDOM.DropEffect` returns what the page answered with `h.Event.SetDropEffect`. `DropFiles` and `PasteFiles` deliver the files.
 - **Accessible queries:** `ByRole(role, name...)`, `ByLabel`, `ByText`, `ByTestID`, `QueryAll`. Names in `ByRole` and `FindByRole`, and label text in `ByLabel`, are what a screen reader gets: text inside `aria-hidden="true"`, `hidden` or `inert` is left out, so `<button>More<span aria-hidden="true">▾</span></button>` is found by `"More"`. `aria-labelledby` is followed, also to a hidden element, and an `aria-label` inside the content replaces the text it labels. `ByText` still matches all text. Hiding done by CSS is not seen, and `title`, `placeholder` and the `alt` of an image inside another element are not used as names.
 - **Deterministic async fakes:** `testkit.MockQuery`, `testkit.DeferredQuery`, `testkit.DeferredAction`, `testkit.MockTask`, `testkit.DeferredTask`, `env.Clock()` (`FakeClock`), `env.Storage()`, `env.Observers()`, `env.SetOnline(bool)`, `env.SetReducedMotion(bool)`.
 - **Hydration mismatch testing:** `testkit.RoundTripHydrateMismatch(t, a, path, mutateHTML)`.

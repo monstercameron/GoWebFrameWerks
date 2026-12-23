@@ -3,6 +3,7 @@
 package testkit
 
 import (
+	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/web/device"
 )
@@ -29,6 +30,20 @@ func (e *TestEl) PasteFiles(files ...device.File) bool {
 	e.t.Helper()
 	e.mustExist("PasteFiles")
 	return e.dispatchTransfer("paste", files)
+}
+
+// DropEffect returns what a handler last passed to h.Event.SetDropEffect, or ""
+// when none did.
+func (d *TestDOM) DropEffect() h.DropEffect {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return h.DropEffect(d.dropEffect)
+}
+
+func (d *TestDOM) setDropEffect(effect string) {
+	d.mu.Lock()
+	d.dropEffect = effect
+	d.mu.Unlock()
 }
 
 func (e *TestEl) dispatchTransfer(name string, files []device.File) bool {

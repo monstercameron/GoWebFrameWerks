@@ -156,8 +156,7 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 			if item == nil {
 				continue
 			}
-			if hd, ok := item.(view.HeadDirective); ok {
-				hy.dom.applyHeadDirective(hd, ctx)
+			if hy.dom.mountFragmentItem(ctx, item) {
 				continue
 			}
 			if child, ok := item.(view.Node); ok {

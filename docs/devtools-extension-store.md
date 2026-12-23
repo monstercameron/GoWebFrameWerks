@@ -7,7 +7,7 @@ The release workflow submits the [DevTools extension](devtools-extension.md) to 
 Google's API can update an item but cannot create one, so the first upload is by hand.
 
 1. **Developer account.** Open the [Developer Dashboard](https://chrome.google.com/webstore/devconsole), sign in with the Google account that will own the extension, and pay the one-time registration fee. The account needs 2-step verification.
-2. **First upload.** Download `gowebframewerks-devtools-extension.zip` from the latest [release](https://github.com/monstercameron/GoWebFrameWerks/releases). In the dashboard choose **Add new item** and upload it. Use a release that carries the icon and images described below, v1.21.0 or later.
+2. **First upload.** Download `gowebframewerks-devtools-extension.zip` from the latest [release](https://github.com/monstercameron/GoWebFrameWerks/releases). In the dashboard choose **Add new item** and upload it. Use a release that carries the icon and images described below, v1.21.0 or later. <!-- fw:history -->
 3. **Listing.** Fill in the **Store listing**, **Privacy** and **Distribution** tabs from the sections below. Submit the item for review and wait until it is published.
 4. **IDs.** The **item ID** is the 32-letter ID on the item's **Package** tab. The **publisher ID** is under **Publisher > Settings**.
 5. **API access.** In the [Google Cloud Console](https://console.cloud.google.com/) create a project and enable the **Chrome Web Store API**. Set up the OAuth consent screen as **External**, then set its publishing status to **In production**. A refresh token from an app in **Testing** stops working after 7 days.

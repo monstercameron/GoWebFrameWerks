@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
@@ -20,11 +21,19 @@ type LinkOptions struct {
 	// NoStickyQuery leaves the href as written, without the query parameters
 	// that StickyQuery keeps across navigations.
 	NoStickyQuery bool
+	// MergeQuery keeps the current query parameters and lays those of the href over
+	// them, as WithMergeQuery does for Navigate.
+	MergeQuery bool
 }
 
 // Link renders an <a> element that automatically sets aria-current="page"
 // when active and intercepts local left-clicks (without Ctrl/Cmd/Shift/Alt,
 // target="_blank", or download) to call rc.Navigate(href).
+//
+// An href without a path is relative to the current address, as Navigate
+// describes, and the rendered attribute follows that address: "?open=7" on
+// /budgets renders /budgets?open=7. Such a link is on every page it is shown on,
+// so it always has aria-current, like the same link written with its path.
 func Link(href string, items ...h.Item) h.Node {
 	return LinkWith(href, LinkOptions{}, items...)
 }
@@ -35,30 +44,29 @@ func Link(href string, items ...h.Item) h.Node {
 func LinkWith(href string, opts LinkOptions, items ...h.Item) h.Node {
 	var hasBlankTarget, hasDownload bool
 	scanLinkAttrs(items, &hasBlankTarget, &hasDownload)
-	targetPath, _, _ := parseRawURL(href)
 	external := isExternalHref(href)
-	exact := !opts.MatchPrefix
+	active := activeMatch(href, !opts.MatchPrefix)
 
 	return &view.CondNode{
 		When: func(view.TrackToken) bool { return true },
 		Then: func(ctx context.Context) view.Node {
 			rc := From(ctx)
 			aItems := make([]h.Item, 0, len(items)+4)
-			var sticky *stickyQuery
-			if rc != nil && !external && !opts.NoStickyQuery {
-				sticky = rc.mux.sticky()
-			}
-			if sticky != nil {
-				aItems = append(aItems, h.BindAttr("href", stickyBound(rc, sticky, href)))
-			} else {
-				aItems = append(aItems, h.Href(linkHref(rc, href, external)))
+			switch {
+			case rc == nil || external:
+				aItems = append(aItems, h.Href(href))
+			case linkFollowsLocation(rc.mux, href, opts):
+				aItems = append(aItems, h.BindAttr("href", func(t *rx.Track) string {
+					return rc.mux.linkHref(rc.Location(t), href, opts)
+				}))
+			case rc.mux.HashMode():
+				aItems = append(aItems, h.Href(rc.mux.linkHref(Location{}, href, opts)))
+			default:
+				aItems = append(aItems, h.Href(href))
 			}
 			if rc != nil && !external {
-				active := func(t *rx.Track) bool {
-					return isPathActive(rc.Path(t), targetPath, exact)
-				}
 				aItems = append(aItems, h.BindAttr("aria-current", func(t *rx.Track) string {
-					if active(t) {
+					if active(rc, t) {
 						return "page"
 					}
 					return ""
@@ -71,7 +79,7 @@ func LinkWith(href string, opts LinkOptions, items ...h.Item) h.Node {
 							if tr == nil {
 								tr = rx.Untracked()
 							}
-							return active(tr)
+							return active(rc, tr)
 						},
 					})
 				}
@@ -82,7 +90,7 @@ func LinkWith(href string, opts LinkOptions, items ...h.Item) h.Node {
 						}
 						ev.PreventDefault()
 						dispatchNav(func() {
-							rc.Navigate(href)
+							rc.navigateLink(href, opts)
 						})
 					}))
 				}
@@ -91,4 +99,27 @@ func LinkWith(href string, opts LinkOptions, items ...h.Item) h.Node {
 			return h.A(aItems...)
 		},
 	}
+}
+
+// linkFollowsLocation reports whether the href attribute of an in-app link
+// depends on the current address. "#fragment" alone does not outside hash mode:
+// the browser resolves it against the address bar, where the location already is.
+func linkFollowsLocation(m *Mux, href string, opts LinkOptions) bool {
+	rel, pathless := pathlessTarget(href)
+	if strings.HasPrefix(rel, "#") {
+		return m.HashMode()
+	}
+	return pathless || opts.MergeQuery || !opts.NoStickyQuery && m.sticky() != nil
+}
+
+// navigateLink follows a link that was clicked, to the address its href shows.
+func (c *Context) navigateLink(href string, opts LinkOptions) {
+	var nav []NavOption
+	if opts.MergeQuery {
+		nav = append(nav, WithMergeQuery())
+	}
+	if opts.NoStickyQuery {
+		nav = append(nav, WithoutStickyQuery())
+	}
+	c.Navigate(href, nav...)
 }

@@ -334,7 +334,13 @@ func (c *wsFrameConn) writeFrameLocked(opcode byte, payload []byte) error {
 		timeout = defaultWSWriteTimeout
 	}
 	_ = c.conn.SetWriteDeadline(time.Now().Add(timeout))
-	return writeAll(c.conn, frame)
+	if err := writeAll(c.conn, frame); err != nil {
+		return err
+	}
+	// The deadline is for this frame, not for the silence after it: TLS writes
+	// records of its own while the connection is idle.
+	_ = c.conn.SetWriteDeadline(time.Time{})
+	return nil
 }
 
 func writeAll(w io.Writer, buf []byte) error {

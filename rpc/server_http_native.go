@@ -81,6 +81,8 @@ func WithPingInterval(d time.Duration) HTTPHandlerOption {
 // WithStreamWriteTimeout sets the per-event write deadline and buffer backpressure
 // timeout for SSE streams (default 15s). Stalled or slow SSE clients exceeding
 // this deadline are terminated cleanly.
+// The deadline covers one event being written and is lifted when the event is
+// out, so a stream may stay silent for any length of time.
 func WithStreamWriteTimeout(d time.Duration) HTTPHandlerOption {
 	return func(c *httpHandlerConfig) {
 		if d > 0 {

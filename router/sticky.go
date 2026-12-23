@@ -3,8 +3,6 @@ package router
 import (
 	"slices"
 	"strings"
-
-	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 // stickyQuery is the set of query parameters a Mux keeps across in-app
@@ -26,7 +24,7 @@ type stickyQuery struct {
 // the parameter is added to the target. The target's own value always wins.
 // The rule applies to the href that Link and LinkWith render (so server markup
 // and the client agree and the href follows the query), to Navigate, Go,
-// SetQuery and Replace, and to local guard redirects. It never applies to
+// SetQuery, Replace and Prefetch, and to local guard redirects. It never applies to
 // external URLs, other schemes, hash-only links, or history entries, which go
 // back to the URL the browser recorded. WithoutStickyQuery and
 // LinkOptions.NoStickyQuery opt out of a single navigation or link.
@@ -148,18 +146,4 @@ func (s *stickyQuery) apply(rawQuery, to string) string {
 		b.WriteString(queryEscape(p.v))
 	}
 	return formatURL(path, b.String(), hash)
-}
-
-// stickyLinkHref returns the href a Link renders for the current location.
-// The sticky set is applied, then linkHref adds the hash-mode prefix.
-func stickyLinkHref(rc *Context, s *stickyQuery, rawQuery, href string) string {
-	return linkHref(rc, s.apply(rawQuery, href), false)
-}
-
-// stickyBound is the bound href of a Link under a sticky mux. It reads the
-// whole location, so it follows every query change.
-func stickyBound(rc *Context, s *stickyQuery, href string) rx.Getter[string] {
-	return func(t *rx.Track) string {
-		return stickyLinkHref(rc, s, rc.Location(t).RawQuery, href)
-	}
 }

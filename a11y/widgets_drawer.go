@@ -44,6 +44,9 @@ type DrawerOptions struct {
 	BackdropAttrs   []h.Item
 	PanelAttrs      []h.Item
 	OnOpenChange    func(open bool)
+	// Also names elements outside the drawer that the keyboard can reach while
+	// it is open; see FocusTrapOpts.Also.
+	Also []*h.ElRef
 }
 
 // Drawer wraps Dialog with edge placement metadata covering left/right sidenav
@@ -67,6 +70,7 @@ func NewDrawer(ctx context.Context, opts DrawerOptions) *Drawer {
 		BackdropAttrs:   opts.BackdropAttrs,
 		PanelAttrs:      panelAttrs,
 		OnOpenChange:    opts.OnOpenChange,
+		Also:            opts.Also,
 	})
 	return &Drawer{
 		dialog:       dlg,

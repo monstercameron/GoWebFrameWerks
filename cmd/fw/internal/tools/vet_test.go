@@ -946,6 +946,39 @@ func CleanPLT18(ctx context.Context, db *idb.DB) h.Node {
 	})
 }
 
+// ApplyUpdate waits until the new service worker controls the page (issue #249),
+// so a handler must not call it directly.
+func TestVetBlockingApplyUpdate(t *testing.T) {
+	const page = `package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
+)
+
+func Page(ctx context.Context, reg *pwa.Registration) h.Node {
+	return h.Div(
+		h.Button(h.Click(func() { _ = reg.ApplyUpdate(ctx) })),
+		h.Button(h.Click(func() {
+			app.Go(ctx, func(c context.Context) { _ = reg.ApplyUpdate(c) })
+		})),
+	)
+}
+`
+	dir := t.TempDir()
+	writeTempGoFile(t, dir, "ui/page.go", page)
+	res, err := RunVet(dir)
+	if err != nil {
+		t.Fatalf("RunVet() err = %v", err)
+	}
+	if got := countCode(res, "FW-VET-BLOCKING-HANDLER"); got != 1 {
+		t.Fatalf("got %d FW-VET-BLOCKING-HANDLER diagnostics, want 1 for the direct call: %+v", got, res.Diagnostics)
+	}
+}
+
 func TestVetAuthLegacyLockoutSEC13(t *testing.T) {
 	dir := t.TempDir()
 	writeTempGoFile(t, dir, "server/auth_check.go", `package server

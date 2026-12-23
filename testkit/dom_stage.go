@@ -138,21 +138,6 @@ func (d *TestDOM) commitStageIf(target, stage *domNode, cond func() bool) bool {
 	return true
 }
 
-func (d *TestDOM) appendStage(target, stage *domNode) {
-	if target == nil || stage == nil {
-		return
-	}
-	d.mu.Lock()
-	for _, c := range stage.children {
-		if c != nil {
-			c.parent = target
-			target.children = append(target.children, c)
-		}
-	}
-	stage.children = nil
-	d.mu.Unlock()
-}
-
 func (d *TestDOM) clearChildren(parent *domNode) {
 	if parent == nil {
 		return

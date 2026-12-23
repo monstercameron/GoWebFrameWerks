@@ -300,7 +300,7 @@ func (st *flipState) onRowMount(key string, el view.ElementHandle) {
 	reduced := st.reduced
 	st.mu.Unlock()
 
-	if !reduced && st.opts.Enter != nil && len(st.opts.Enter.Enter) > 0 && el != nil {
+	if !reduced && st.opts.Enter != nil && len(st.opts.Enter.Enter) > 0 && el != nil && canPlay(el) {
 		dur := st.opts.Enter.Duration
 		if dur <= 0 {
 			dur = st.opts.Duration

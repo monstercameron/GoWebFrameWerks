@@ -59,6 +59,12 @@ func (st *serializeState) serializeChildNode(
 				rt.head.apply(ctx, hd)
 				continue
 			}
+			if gh, ok := item.(view.GlobalEventHandler); ok {
+				st.sideEffects++
+				rt.events.attachGlobal(ctx, gh)
+				continue
+			}
+			warnFragmentItem(item)
 			if sub, ok := item.(view.Node); ok {
 				childNodeIdx, prevWasText = st.serializeChildNode(ctx, sub, elemIdx, childSVG, owner, childNodeIdx, prevWasText)
 			}

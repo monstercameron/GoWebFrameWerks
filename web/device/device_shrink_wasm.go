@@ -14,36 +14,100 @@ import (
 var errShrinkEncode = errors.New("device: the browser could not write the smaller picture")
 
 func (f File) shrink(ctx context.Context, o ShrinkOptions) (File, error) {
-	devhook.AssertNotInEventDispatch(ctx, "device.File.Shrink")
-	if jsutil.InEventDispatch(ctx) {
-		return File{}, jsutil.ErrBlockingInEventHandler
+	if err := refuseInEventHandler(ctx, "device.File.Shrink"); err != nil {
+		return File{}, err
 	}
 	blob, err := f.browserBlob()
 	if err != nil {
 		return File{}, err
 	}
-	header := blobHeader{ctx: ctx, blob: blob}
-	info, err := readImageInfo(header.at)
+	out, err := redraw(ctx, blob, f.Type, ResizeOptions{MaxEdge: o.MaxEdge, Type: o.Type, Quality: o.Quality}, true)
 	if err != nil {
 		return File{}, err
 	}
-	if info.w > 0 && max(info.w, info.h) <= o.MaxEdge {
+	if !out.blob.Truthy() {
 		return f, nil
+	}
+	res := File{
+		Name:         f.Name,
+		Type:         out.blob.Get("type").String(),
+		Size:         int64(out.blob.Get("size").Float()),
+		LastModified: f.LastModified,
+		native:       filePlatform{jsVal: out.blob, isJS: true},
+	}
+	if res.Type != out.srcType {
+		res.Name = shrunkName(f.Name, res.Type)
+	}
+	return res, nil
+}
+
+func resizeImage(ctx context.Context, mimeType string, data []byte, o ResizeOptions) (Image, error) {
+	if err := refuseInEventHandler(ctx, "device.ResizeImage"); err != nil {
+		return Image{}, err
+	}
+	if normalizeImageType(o.Type) == "" {
+		o.Type = defaultResizeType
+	}
+	if o.Quality == 0 {
+		o.Quality = defaultResizeQuality
+	}
+	blob, err := newBlob("", mimeType, data)
+	if err != nil {
+		return Image{}, err
+	}
+	out, err := redraw(ctx, blob, mimeType, o, false)
+	if err != nil {
+		return Image{}, err
+	}
+	encoded, err := filePlatform{jsVal: out.blob, isJS: true}.readBytes(ctx)
+	if err != nil {
+		return Image{}, err
+	}
+	return Image{Data: encoded, Type: out.blob.Get("type").String(), Width: out.w, Height: out.h}, nil
+}
+
+func refuseInEventHandler(ctx context.Context, name string) error {
+	devhook.AssertNotInEventDispatch(ctx, name)
+	if jsutil.InEventDispatch(ctx) {
+		return jsutil.ErrBlockingInEventHandler
+	}
+	return nil
+}
+
+// redrawn is a picture that was drawn upright and encoded again. blob is
+// undefined when the source was left as it is.
+type redrawn struct {
+	blob    js.Value
+	w, h    int
+	srcType string // type of the source, from its header when that gives one
+}
+
+// redraw makes the picture in blob upright and no larger than o.MaxEdge. blob
+// is typ according to its owner. An empty o.Type keeps the type when the browser
+// can write it. With keepSmall, a picture that is small enough is not touched.
+func redraw(ctx context.Context, blob js.Value, typ string, o ResizeOptions, keepSmall bool) (redrawn, error) {
+	header := blobHeader{ctx: ctx, blob: blob}
+	info, err := readImageInfo(header.at)
+	if err != nil {
+		return redrawn{}, err
+	}
+	if keepSmall && info.w > 0 && max(info.w, info.h) <= o.MaxEdge {
+		return redrawn{}, nil
 	}
 
 	bitmap, err := decodeForShrink(ctx, blob, info, o.MaxEdge)
 	if err != nil {
-		return File{}, err
+		return redrawn{}, err
 	}
 	defer closeBitmap(bitmap)
 	bw, bh := bitmap.Get("width").Int(), bitmap.Get("height").Int()
-	if info.w == 0 && max(bw, bh) <= o.MaxEdge {
-		return f, nil // the header did not give the size, but the decoder did
+	if keepSmall && info.w == 0 && max(bw, bh) <= o.MaxEdge {
+		return redrawn{}, nil // the header did not give the size, but the decoder did
 	}
 
 	srcType := info.typ
 	if srcType == "" {
-		srcType = normalizeImageType(f.Type)
+		srcType = normalizeImageType(typ)
 	}
 	want := normalizeImageType(o.Type)
 	if want == "" {
@@ -53,28 +117,18 @@ func (f File) shrink(ctx context.Context, o ShrinkOptions) (File, error) {
 		}
 	}
 
-	c, err := drawUpright(bitmap, info.orient, o.MaxEdge, want == "image/jpeg")
+	c, err := drawUpright(bitmap, info.orient, o.MaxEdge, want == "image/jpeg", o.Matte)
 	if err != nil {
-		return File{}, err
+		return redrawn{}, err
 	}
 	defer c.release()
 	closeBitmap(bitmap) // the encoder does not need it, so free its pixels now
 
 	out, err := c.encodeAs(ctx, want, o.Quality, srcType != "image/jpeg")
 	if err != nil {
-		return File{}, err
+		return redrawn{}, err
 	}
-	res := File{
-		Name:         f.Name,
-		Type:         out.Get("type").String(),
-		Size:         int64(out.Get("size").Float()),
-		LastModified: f.LastModified,
-		native:       filePlatform{jsVal: out, isJS: true},
-	}
-	if res.Type != srcType {
-		res.Name = shrunkName(f.Name, res.Type)
-	}
-	return res, nil
+	return redrawn{blob: out, w: c.w, h: c.h, srcType: srcType}, nil
 }
 
 // browserBlob returns the file's Blob, and makes one for a memory file.
@@ -82,9 +136,7 @@ func (f File) browserBlob() (js.Value, error) {
 	if f.native.hasJS() {
 		return f.native.jsVal, nil
 	}
-	u8 := js.Global().Get("Uint8Array").New(len(f.data))
-	js.CopyBytesToJS(u8, f.data)
-	return newImageBlob(f.Type, u8)
+	return newBlob("", f.Type, f.data)
 }
 
 func newImageBlob(typ string, parts ...any) (js.Value, error) {
@@ -98,7 +150,7 @@ func newImageBlob(typ string, parts ...any) (js.Value, error) {
 // blobHeader reads small parts of a Blob and keeps the last one, so a header
 // normally costs one read.
 type blobHeader struct {
-	ctx  context.Context // lives only as long as one Shrink call
+	ctx  context.Context // lives only as long as one redraw call
 	blob js.Value
 	off  int64
 	buf  []byte
@@ -124,8 +176,8 @@ func (r *blobHeader) at(off int64, n int) ([]byte, error) {
 	return r.buf[start:min(end-r.off, int64(len(r.buf)))], nil
 }
 
-// decodeForShrink decodes blob, at the target size when the header gave the
-// stored size. Only the longer side is passed, so the browser keeps the shape.
+// decodeForShrink decodes blob, at the target size when the header says that it
+// is larger. Only the longer side is passed, so the browser keeps the shape.
 //
 // A rotated JPEG is decoded from a Blob that has the file's data but says
 // "upright", and drawUpright does the rotation. So it does not matter whether a
@@ -151,7 +203,7 @@ func decodeForShrink(ctx context.Context, blob js.Value, info imageInfo, edge in
 		}
 	}
 	args := []any{blob}
-	if info.w > 0 {
+	if max(info.w, info.h) > edge {
 		side := "resizeWidth"
 		if info.h > info.w {
 			side = "resizeHeight"
@@ -227,9 +279,10 @@ func (c shrinkCanvas) release() {
 }
 
 // drawUpright draws bitmap on a new canvas that fits edge, turned by the EXIF
-// orientation. A browser that ignored the requested size is scaled here. White
-// goes under a picture for a type without transparency, which would be black.
-func drawUpright(bitmap js.Value, orient, edge int, white bool) (c shrinkCanvas, err error) {
+// orientation. A browser that ignored the requested size is scaled here. With
+// opaque, for a type without transparency, matte goes under the picture. An
+// empty matte is white; without any, clear pixels would become black.
+func drawUpright(bitmap js.Value, orient, edge int, opaque bool, matte string) (c shrinkCanvas, err error) {
 	dw, dh := fitEdge(bitmap.Get("width").Int(), bitmap.Get("height").Int(), edge)
 	w, h := dw, dh
 	if orient >= 5 {
@@ -244,9 +297,11 @@ func drawUpright(bitmap js.Value, orient, edge int, white bool) (c shrinkCanvas,
 			err = panicValToDeviceError(r)
 		}
 	}()
-	if white {
-		c.ctx2d.Set("fillStyle", "#fff")
-		c.ctx2d.Call("fillRect", 0, 0, w, h)
+	if opaque {
+		if err := c.fill(matte); err != nil {
+			c.release()
+			return c, err
+		}
 	}
 	c.ctx2d.Set("imageSmoothingQuality", "high")
 	switch orient {
@@ -267,6 +322,29 @@ func drawUpright(bitmap js.Value, orient, edge int, white bool) (c shrinkCanvas,
 	}
 	c.ctx2d.Call("drawImage", bitmap, 0, 0, dw, dh)
 	return c, nil
+}
+
+// fill covers the canvas with white and then with matte, so a matte that is
+// itself see-through still gives an opaque picture.
+func (c shrinkCanvas) fill(matte string) error {
+	if matte != "" {
+		// A canvas ignores a color it cannot read and keeps the one before it.
+		c.ctx2d.Set("fillStyle", "#000")
+		c.ctx2d.Set("fillStyle", matte)
+		first := c.ctx2d.Get("fillStyle").String()
+		c.ctx2d.Set("fillStyle", "#fff")
+		c.ctx2d.Set("fillStyle", matte)
+		if c.ctx2d.Get("fillStyle").String() != first {
+			return errResizeMatte
+		}
+	}
+	c.ctx2d.Set("fillStyle", "#fff")
+	c.ctx2d.Call("fillRect", 0, 0, c.w, c.h)
+	if matte != "" {
+		c.ctx2d.Set("fillStyle", matte)
+		c.ctx2d.Call("fillRect", 0, 0, c.w, c.h)
+	}
+	return nil
 }
 
 // encodeAs writes the canvas as want. When want is empty or the browser cannot
