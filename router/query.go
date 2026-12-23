@@ -10,18 +10,12 @@ func (c *Context) PeekQuery(k string) string {
 	if c == nil || k == "" {
 		return ""
 	}
-	vals := parseQuery(c.locSig.Peek().RawQuery)
-	if len(vals[k]) == 0 {
-		return ""
-	}
-	return vals[k][0]
+	return firstQueryValue(c.locSig.Peek().RawQuery, k)
 }
 
-// queryRead returns a reactive read-only signal for the first value of query parameter k.
-func (c *Context) queryRead(k string) rx.Read[string] {
-	if c == nil {
-		return nil
-	}
+// querySignal returns the signal that wakes the readers of the first value of
+// query parameter k.
+func (c *Context) querySignal(k string) *rx.Signal[string] {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.querySignals == nil {
@@ -31,30 +25,24 @@ func (c *Context) queryRead(k string) rx.Read[string] {
 	if sig, ok := c.querySignals[k]; ok {
 		return sig
 	}
-	vals := parseQuery(c.locSig.Peek().RawQuery)
-	var cur string
-	if len(vals[k]) > 0 {
-		cur = vals[k][0]
-	}
-	sig := rx.New(cur)
+	sig := rx.New(firstQueryValue(c.locSig.Peek().RawQuery, k))
 	c.querySignals[k] = sig
 	return sig
 }
 
 // Query returns the first value of query parameter k.
 func (c *Context) Query(t *rx.Track, k string) string {
-	r := c.reader(t).queryRead(k)
-	if r == nil {
+	c = c.reader(t)
+	if c == nil {
 		return ""
 	}
-	return r.Get(t)
+	_ = c.querySignal(k).Get(t)
+	return firstQueryValue(c.locSig.Peek().RawQuery, k)
 }
 
-// queryAllRead returns a reactive read-only signal for all values of query parameter k.
-func (c *Context) queryAllRead(k string) rx.Read[[]string] {
-	if c == nil {
-		return nil
-	}
+// queryAllSignal returns the signal that wakes the readers of all values of query
+// parameter k.
+func (c *Context) queryAllSignal(k string) *rx.Signal[[]string] {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.queryAllSignals == nil {
@@ -64,20 +52,19 @@ func (c *Context) queryAllRead(k string) rx.Read[[]string] {
 	if sig, ok := c.queryAllSignals[k]; ok {
 		return sig
 	}
-	vals := parseQuery(c.locSig.Peek().RawQuery)
-	cur := copyStrings(vals[k])
-	sig := rx.NewEqual(cur, stringsEqual)
+	sig := rx.NewEqual(queryValues(c.locSig.Peek().RawQuery, k), stringsEqual)
 	c.queryAllSignals[k] = sig
 	return sig
 }
 
 // QueryAll returns all values of query parameter k.
 func (c *Context) QueryAll(t *rx.Track, k string) []string {
-	r := c.reader(t).queryAllRead(k)
-	if r == nil {
+	c = c.reader(t)
+	if c == nil {
 		return nil
 	}
-	return r.Get(t)
+	_ = c.queryAllSignal(k).Get(t)
+	return queryValues(c.locSig.Peek().RawQuery, k)
 }
 
 // SetQuery updates query parameter k to v (or removes k when v == "") and navigates
