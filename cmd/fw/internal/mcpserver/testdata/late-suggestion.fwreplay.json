@@ -1,0 +1,19 @@
+{
+  "formatVersion": 1,
+  "appVersion": "1.16.0",
+  "initialURL": "/",
+  "seed": 79,
+  "steps": [
+    {"seq": 1, "kind": "click", "selector": "testid:suggest"},
+    {"seq": 2, "kind": "input", "selector": "testid:title", "value": "Human edit"},
+    {
+      "seq": 3,
+      "kind": "rpc_response",
+      "target": "fixture.suggest",
+      "value": "{\"title\":\"Assistant suggestion\"}",
+      "meta": {"proc": "fixture.Suggest", "kind": "query", "deferred": "true", "call": "lateSuggestion"}
+    },
+    {"seq": 4, "kind": "signal_set", "target": "testid:draft", "value": "Human edit"}
+  ],
+  "expectedError": "none"
+}
