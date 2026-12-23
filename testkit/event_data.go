@@ -10,10 +10,17 @@ import "github.com/monstercameron/GoWebFrameWerks/internal/view"
 // outside GoWebFrameWerks can build a snapshot without importing internal/view.
 // Unset fields keep their zero value, as they would for a browser event.
 type EventData struct {
-	Value                                                                                    string
-	Checked                                                                                  bool
-	Key, Code                                                                                string
-	Repeat, IsComposing                                                                      bool
+	Value               string
+	Checked             bool
+	Key, Code           string
+	Repeat, IsComposing bool
+	// TargetEditable reports whether a keyboard event's target is editable
+	// (an input, textarea, select, or a node inside a contenteditable host),
+	// as h.Event.TargetEditable reads it. It is for document and window
+	// dispatches when no element has focus; on a TestEl (or when an element
+	// has focus in the TestDOM for a document or window key event), the
+	// element decides, and an explicit true still counts.
+	TargetEditable                                                                           bool
 	CtrlKey, MetaKey, ShiftKey, AltKey                                                       bool
 	Button, Buttons, Detail                                                                  int
 	ClientX, ClientY, PageX, PageY, ScreenX, ScreenY, OffsetX, OffsetY, MovementX, MovementY float64
@@ -36,7 +43,7 @@ type EventData struct {
 func (d EventData) viewData() view.EventData {
 	return view.EventData{
 		Value: d.Value, Checked: d.Checked, Key: d.Key, Code: d.Code, Repeat: d.Repeat,
-		IsComposing: d.IsComposing, CtrlKey: d.CtrlKey, MetaKey: d.MetaKey, ShiftKey: d.ShiftKey, AltKey: d.AltKey,
+		IsComposing: d.IsComposing, TargetEditable: d.TargetEditable, CtrlKey: d.CtrlKey, MetaKey: d.MetaKey, ShiftKey: d.ShiftKey, AltKey: d.AltKey,
 		Button: d.Button, Buttons: d.Buttons, Detail: d.Detail, ClientX: d.ClientX, ClientY: d.ClientY,
 		PageX: d.PageX, PageY: d.PageY, ScreenX: d.ScreenX, ScreenY: d.ScreenY, OffsetX: d.OffsetX, OffsetY: d.OffsetY,
 		MovementX: d.MovementX, MovementY: d.MovementY, PointerID: d.PointerID, PointerType: d.PointerType,

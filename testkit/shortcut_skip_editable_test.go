@@ -45,3 +45,50 @@ func TestDocumentShortcutSkipEditable(t *testing.T) {
 		})
 	}
 }
+
+// TestDispatchEventTargetEditable checks that TestEl.DispatchEvent (the
+// internal view.EventData entry point) derives TargetEditable from the element
+// for keyboard events and leaves non-keyboard events false.
+func TestDispatchEventTargetEditable(t *testing.T) {
+	cases := []struct {
+		name  string
+		build func(onEv func(h.Event)) h.Node
+		event string
+		data  view.EventData
+		want  bool
+	}{
+		{
+			name:  "input_keydown",
+			build: func(onEv func(h.Event)) h.Node { return h.Input(h.TestID("t"), h.OnKeyDown(onEv)) },
+			event: "keydown",
+			data:  view.EventData{Key: "a"},
+			want:  true,
+		},
+		{
+			name:  "input_click",
+			build: func(onEv func(h.Event)) h.Node { return h.Input(h.TestID("t"), h.OnClick(onEv)) },
+			event: "click",
+			data:  view.EventData{},
+			want:  false,
+		},
+		{
+			name:  "div_keydown_explicit",
+			build: func(onEv func(h.Event)) h.Node { return h.Div(h.TestID("t"), h.OnKeyDown(onEv)) },
+			event: "keydown",
+			data:  view.EventData{Key: "a", TargetEditable: true},
+			want:  true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bool
+			dom := testkit.Mount(t, func(context.Context) h.Node {
+				return tc.build(func(e h.Event) { got = e.TargetEditable() })
+			})
+			dom.ByTestID("t").DispatchEvent(tc.event, tc.data)
+			if got != tc.want {
+				t.Fatalf("TargetEditable: got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
