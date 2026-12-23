@@ -32,7 +32,7 @@ Twenty issues in one release: Markdown drawn as elements, service workers that s
 - `web/pwa`: the service worker does not store visited pages any more, and an installation fails when a file in `PrecacheURLs` is redirected, arrives as a login page, or is a page marked `private` or `no-store` (#249).
 - `web/observers`: a value that cannot be observed is reported in the browser console, or on standard error in native tests, where mocks deliver no updates for it any more (#246).
 - `content/markdown`: `Render` and its options also build for js/wasm. Its output is the same (#250).
-- `router`: `Link`, `Navigate`, `Go`, `Replace` and `Prefetch` read a target that starts with `?` or `#`, and the empty target, relative to the current address, as a browser does. `?open=7` on `/budgets` is `/budgets?open=7`; it used to lead to `/?open=7`. The `href` that a link renders is the full address, on the server too (#247).
+- `router`: `Link`, `Navigate`, `Go`, `Replace` and `Prefetch` read a target that starts with `?` or `#`, and the empty target, relative to the current address, as a browser does. Guard redirects do too. `?open=7` on `/budgets` is `/budgets?open=7`; it used to lead to `/?open=7`. The `href` that a link renders is the full address, on the server too (#247).
 - `router`: `SetQuery` keeps the scroll position. `WithScroll(true)` makes it scroll, and now also scrolls to the top when a navigation stays on the page (#248).
 - `router`: `Prefetch` adds the sticky query parameters, as `Navigate` does (#247).
 
@@ -48,6 +48,7 @@ Twenty issues in one release: Markdown drawn as elements, service workers that s
 - `web/observers`: `ObserveIntersection`, `ObserveResize` and `ObserveMutation` work with the `*h.ElRef` from `h.OnMount`. Before, they never reported anything (#246).
 - `router`: a navigation changes the path, its parameters, the whole query and the modal state at once. A computation that follows two query keys no longer runs with one old and one new value (#237).
 - `rpc`: a stream with nothing to send is no longer cut off after 15 seconds over HTTP/2. `WithStreamWriteTimeout` limits the time one event takes to reach the client, over WebSocket too, and a client that stops reading is still cut off (#230).
+- `router`: a click on a link with `NoStickyQuery` goes to the address its `href` shows (#247).
 - `fw dev`: the sources of the dev client are added to the `connect-src` an app sends instead of replacing it, in every policy header, report-only ones too (#235).
 
 ## [1.21.0] - 2026-12-22

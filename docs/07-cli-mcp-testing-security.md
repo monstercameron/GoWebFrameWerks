@@ -83,7 +83,7 @@ Application code builds as before: no exported symbol was removed or changed. Ch
 - **`Flush` in tests.** `testkit` waits for a drawing that runs on another goroutine. A test that looks at the page halfway through a drawing sees it finished. `GOMAXPROCS(1)` in a test helper is no longer needed for this.
 - **Toasts and dialogs.** Tab reaches the buttons of a toast in `ToastManager.Region()` while a dialog or drawer is open. Remove a key listener of your own that did this.
 - **Entrances.** `anim.Presence`, `anim.If` and `anim.ForFLIP` show content without its entrance when its element is not in the page.
-- **Router targets without a path.** `?open=7` and `#notes` belong to the current page, not to `/`. Write `/?open=7` where you mean the home page.
+- **Router targets without a path.** `?open=7` and `#notes` belong to the current page, not to `/`. Write `/?open=7` where you mean the home page. A link without a path always counts as active.
 - **`SetQuery` and scrolling.** `rc.SetQuery` stays where the reader is. Remove `router.WithScroll(false)` from these calls, or pass `router.WithScroll(true)` to scroll as before.
 - **Service worker updates.** `Registration.ApplyUpdate` returns when the new version controls the page. Call it in `app.Go` with a deadline and reload afterwards; `fw vet` reports a direct call in an event handler.
 - **Offline pages.** The service worker does not store visited pages any more. Name the pages that must work offline in `PrecacheURLs`, or set `Shell`. An installation fails when a file in `PrecacheURLs` is redirected or is a page marked `private` or `no-store`.
