@@ -120,7 +120,7 @@ func TestBugfixDevFallbackCSPProxiedUpstreamUnchanged(t *testing.T) {
 
 	want := http.Header{}
 	want.Set("Content-Security-Policy", upstreamCSP)
-	applyDevCSP(want, "localhost", true, "")
+	applyDevCSP(want, "localhost", true, "", false)
 	if got != want.Get("Content-Security-Policy") {
 		t.Fatalf("proxied CSP = %q, want %q", got, want.Get("Content-Security-Policy"))
 	}

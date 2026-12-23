@@ -1561,12 +1561,27 @@ func LoaderJS() string {
       if (!a || !b || a === b) return;
       const p = a.parentNode;
       if (!p || b.parentNode !== p) return;
+      const move = (node, before) => {
+        if (node.isConnected && typeof p.moveBefore === "function") {
+          try {
+            p.moveBefore(node, before || null);
+            return;
+          } catch (_) {}
+        }
+        const doc = p.ownerDocument || (typeof document !== "undefined" ? document : null);
+        const active = doc && doc.activeElement;
+        const hadFocus = !!(active && node.contains && node.contains(active));
+        p.insertBefore(node, before || null);
+        if (hadFocus && active.isConnected && doc.activeElement !== active && typeof active.focus === "function") {
+          active.focus({ preventScroll: true });
+        }
+      };
       const aNext = a.nextSibling;
-      if (aNext === b) p.insertBefore(b, a);
-      else if (b.nextSibling === a) p.insertBefore(a, b);
+      if (aNext === b) move(b, a);
+      else if (b.nextSibling === a) move(a, b);
       else {
-        p.insertBefore(a, b.nextSibling);
-        p.insertBefore(b, aNext);
+        move(a, b.nextSibling);
+        move(b, aNext);
       }
     },
     flushOps(opBytes, opCount, strData) {

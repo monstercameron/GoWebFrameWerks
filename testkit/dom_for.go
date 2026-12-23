@@ -156,7 +156,7 @@ func (d *TestDOM) mountFor(ctx context.Context, parent *domNode, n *view.ForNode
 			rows = n.Rows(t)
 		}
 		rec.reconcile(rows, func(children []*domNode) {
-			d.setChildren(container, children)
+			d.moveChildren(container, children)
 		})
 	})
 }

@@ -150,6 +150,14 @@ func (hc *historyController) dispose() {
 	}
 }
 
+func (hc *historyController) saveScrollBeforeSwap() {
+	hc.mu.Lock()
+	if !hc.disposed {
+		hc.saveCurrentScrollLocked()
+	}
+	hc.mu.Unlock()
+}
+
 func (hc *historyController) saveCurrentScrollLocked() {
 	if hc.window.IsUndefined() || hc.window.IsNull() {
 		return
@@ -462,7 +470,9 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 	if cfg.fromHistory {
 		hc.idx = cfg.historyIdx
 	} else {
-		hc.saveCurrentScrollLocked()
+		if !cfg.scrollSaved {
+			hc.saveCurrentScrollLocked()
+		}
 		if cfg.replace {
 			idx := hc.idx
 			hc.mu.Unlock()
@@ -490,6 +500,10 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 
 	if cb != nil && res != nil && node != nil {
 		cb(res, node)
+	} else if node == nil && res != nil && res.KeepAlive {
+		if hc.rc != nil {
+			hc.rc.runReuseFocus()
+		}
 	}
 
 	// A partial host may lack scrollTo; calling a non-function panics.

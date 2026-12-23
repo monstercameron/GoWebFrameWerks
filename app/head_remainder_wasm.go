@@ -3,9 +3,11 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"syscall/js"
 
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
 
@@ -125,19 +127,23 @@ func linkHasAttrs(el js.Value, attrs []linkAttr) bool {
 // applyPreload upserts a managed <link rel="preload"> for href and as, the
 // same key the server collector deduplicates on. A preload whose crossorigin,
 // type or fetchpriority changed is replaced, not edited.
-func (hm *headManager) applyPreload(href, value string) {
+func (hm *headManager) applyPreload(ctx context.Context, href, value string) {
 	safe, _ := sanitize.URL(href)
 	if safe == "" {
 		return
 	}
 	as, crossOrigin, mimeType, fetchPriority := decodeHeadPreloadValue(value)
-	hm.upsertManagedLink(`link[rel="preload"][data-fw-head]`+attrSelector("href", safe)+attrSelector("as", as), "", []linkAttr{
+	sel := `link[rel="preload"][data-fw-head]` + attrSelector("href", safe) + attrSelector("as", as)
+	attrs := []linkAttr{
 		{"rel", "preload"},
 		{"as", as},
 		{"crossorigin", crossOrigin},
 		{"type", mimeType},
 		{"fetchpriority", fetchPriority},
 		{"href", safe},
+	}
+	hm.pushNodeEntry(ctx, "preload:"+safe+"\x00"+as, sel, func() {
+		hm.upsertManagedLink(sel, "", attrs)
 	})
 }
 
@@ -145,7 +151,7 @@ func (hm *headManager) applyPreload(href, value string) {
 // unsafe href becomes about:blank, as sanitize.URL returns it. The selector
 // skips head.Link nodes (data-fw-link), so an alternate link with the same
 // hreflang is never taken for this one and replaced.
-func (hm *headManager) applyAlternate(hreflang, href string) {
+func (hm *headManager) applyAlternate(ctx context.Context, hreflang, href string) {
 	if hreflang == "" {
 		return
 	}
@@ -153,23 +159,31 @@ func (hm *headManager) applyAlternate(hreflang, href string) {
 	if safe == "" {
 		return
 	}
-	hm.upsertManagedLink(`link[rel="alternate"][data-fw-head]:not([data-fw-link])`+attrSelector("hreflang", hreflang), "", []linkAttr{
+	sel := `link[rel="alternate"][data-fw-head]:not([data-fw-link])` + attrSelector("hreflang", hreflang)
+	attrs := []linkAttr{
 		{"rel", "alternate"},
 		{"hreflang", hreflang},
 		{"href", safe},
+	}
+	hm.pushNodeEntry(ctx, "alternate:"+hreflang, sel, func() {
+		hm.upsertManagedLink(sel, "", attrs)
 	})
 }
 
 // applyCanonical upserts the managed <link rel="canonical">. There is one per
 // page, so a new href replaces the old node.
-func (hm *headManager) applyCanonical(href string) {
+func (hm *headManager) applyCanonical(ctx context.Context, href string) {
 	safe, _ := sanitize.URL(href)
 	if safe == "" {
 		return
 	}
-	hm.upsertManagedLink(`link[rel="canonical"][data-fw-head]`, "", []linkAttr{
+	sel := `link[rel="canonical"][data-fw-head]`
+	attrs := []linkAttr{
 		{"rel", "canonical"},
 		{"href", safe},
+	}
+	hm.pushNodeEntry(ctx, "canonical", sel, func() {
+		hm.upsertManagedLink(sel, "", attrs)
 	})
 }
 
@@ -177,7 +191,7 @@ func (hm *headManager) applyCanonical(href string) {
 // href identify it, as they do on the server, and the other attributes are
 // compared with the directive. The data-fw-link marker keeps it apart from a
 // head.Alternate with the same hreflang.
-func (hm *headManager) applyLink(key, value string) {
+func (hm *headManager) applyLink(ctx context.Context, key, value string) {
 	rel, href := decodeHeadKeyPair(key)
 	rel = strings.ToLower(strings.TrimSpace(rel))
 	safe, _ := sanitize.URL(href)
@@ -185,7 +199,8 @@ func (hm *headManager) applyLink(key, value string) {
 		return
 	}
 	f := decodeHeadLinkValue(value)
-	hm.upsertManagedLink(`link[rel="`+escapeAttrSelector(rel)+`"][data-fw-head][data-fw-link]`+attrSelector("href", safe), "data-fw-link", []linkAttr{
+	sel := `link[rel="` + escapeAttrSelector(rel) + `"][data-fw-head][data-fw-link]` + attrSelector("href", safe)
+	attrs := []linkAttr{
 		{"rel", rel},
 		{"type", f[0]},
 		{"title", f[1]},
@@ -193,32 +208,39 @@ func (hm *headManager) applyLink(key, value string) {
 		{"media", f[3]},
 		{"sizes", f[4]},
 		{"href", safe},
+	}
+	hm.pushNodeEntry(ctx, "link:"+rel+"\x00"+safe, sel, func() {
+		hm.upsertManagedLink(sel, "data-fw-link", attrs)
 	})
 }
 
 // upsertMetaMedia upserts a managed <meta name> keyed by name and media. An
 // empty media selects the plain meta, which must have no media attribute.
-func (hm *headManager) upsertMetaMedia(name, media, content string) {
-	head := hm.js.doc.Get("head")
-	if jsNil(head) {
-		return
-	}
+func (hm *headManager) upsertMetaMedia(ctx context.Context, name, media, content string) {
 	sel := `meta[name="` + escapeAttrSelector(name) + `"][data-fw-head]`
+	key := "meta:" + name
 	if media == "" {
 		sel += `:not([media])`
 	} else {
 		sel += attrSelector("media", media)
+		key = "metaMedia:" + name + "\x00" + media
 	}
-	if el := hm.js.doc.Call("querySelector", sel); !jsNil(el) {
+	hm.pushNodeEntry(ctx, key, sel, func() {
+		head := hm.js.doc.Get("head")
+		if jsNil(head) {
+			return
+		}
+		if el := hm.js.doc.Call("querySelector", sel); !jsNil(el) {
+			el.Call("setAttribute", "content", content)
+			return
+		}
+		el := hm.js.newElement("meta")
+		el.Call("setAttribute", "name", name)
+		el.Call("setAttribute", "data-fw-head", "")
+		setOptionalAttr(el, "media", media)
 		el.Call("setAttribute", "content", content)
-		return
-	}
-	el := hm.js.newElement("meta")
-	el.Call("setAttribute", "name", name)
-	el.Call("setAttribute", "data-fw-head", "")
-	setOptionalAttr(el, "media", media)
-	el.Call("setAttribute", "content", content)
-	head.Call("appendChild", el)
+		head.Call("appendChild", el)
+	})
 }
 
 // appendJSONLD appends a managed <script type="application/ld+json">. The value
@@ -227,7 +249,7 @@ func (hm *headManager) upsertMetaMedia(name, media, content string) {
 // It is idempotent: server-rendered JSON-LD already carries data-fw-head, and
 // hydration does not reset the head, so an existing managed script with the
 // same text is reused instead of appended again.
-func (hm *headManager) appendJSONLD(value string) {
+func (hm *headManager) appendJSONLD(ctx context.Context, value string) {
 	if value == "" {
 		return
 	}
@@ -235,19 +257,65 @@ func (hm *headManager) appendJSONLD(value string) {
 	if jsNil(head) {
 		return
 	}
+	found := false
 	existing := hm.js.doc.Call("querySelectorAll", `head script[type="application/ld+json"][data-fw-head]`)
 	if !jsNil(existing) {
 		for i, n := 0, jsInt(existing.Get("length")); i < n; i++ {
 			if el := existing.Index(i); !jsNil(el) && el.Get("textContent").String() == value {
-				return
+				found = true
+				break
 			}
 		}
 	}
-	script := hm.js.newElement("script")
-	script.Call("setAttribute", "type", "application/ld+json")
-	script.Call("setAttribute", "data-fw-head", "")
-	script.Set("textContent", value)
-	head.Call("appendChild", script)
+	if !found {
+		script := hm.js.newElement("script")
+		script.Call("setAttribute", "type", "application/ld+json")
+		script.Call("setAttribute", "data-fw-head", "")
+		script.Set("textContent", value)
+		head.Call("appendChild", script)
+	}
+	owner, ok := rx.OwnerFromContext(ctx)
+	if !ok || owner == nil {
+		return
+	}
+	mySeq := hm.nextSeq()
+	if hm.jsonldStacks == nil {
+		hm.jsonldStacks = make(map[string][]uint64)
+	}
+	hm.jsonldStacks[value] = append(hm.jsonldStacks[value], mySeq)
+	owner.OnCleanup(func() {
+		seqs := hm.jsonldStacks[value]
+		idx := -1
+		for i, s := range seqs {
+			if s == mySeq {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return
+		}
+		seqs = append(seqs[:idx], seqs[idx+1:]...)
+		if len(seqs) > 0 {
+			hm.jsonldStacks[value] = seqs
+			return
+		}
+		delete(hm.jsonldStacks, value)
+		if hm.js == nil || jsNil(hm.js.doc) {
+			return
+		}
+		nodes := hm.js.doc.Call("querySelectorAll", `head script[type="application/ld+json"][data-fw-head]`)
+		if jsNil(nodes) {
+			return
+		}
+		for i, n := 0, jsInt(nodes.Get("length")); i < n; i++ {
+			if el := nodes.Index(i); !jsNil(el) && el.Get("textContent").String() == value {
+				if p := el.Get("parentNode"); !jsNil(p) {
+					p.Call("removeChild", el)
+				}
+			}
+		}
+	})
 }
 
 // setOptionalAttr sets name when value is non-empty. Empty optional fields are

@@ -362,6 +362,18 @@ func (*CondNode) isViewNode() {}
 // SwitchNode lazily mounts the matching branch of a comparable target.
 type SwitchNode struct {
 	Eval func(t TrackToken) (branchIndex int, render func(ctx context.Context) Node)
+	// Outlet marks a router layout outlet slot. It emits <!--$o-->/<!--/$o-->
+	// markers without consuming or forking SSR scope indices so adding persistent
+	// layouts never shifts scope numbering inside pages.
+	Outlet bool
+	// OnOutletMount, when non-nil on an Outlet SwitchNode, runs when the outlet
+	// mounts or hydrates and returns a cleanup run when it unmounts.
+	OnOutletMount func() func()
+	// OutletBranchContext, when non-nil on an Outlet SwitchNode, adjusts the
+	// mount/hydrate context for the outlet's current branch so nested layouts
+	// keep persistent-layout listeners active while leaf KeepAlive pages are
+	// gated by ActiveGuard.
+	OutletBranchContext func(context.Context) context.Context
 }
 
 func (*SwitchNode) isViewItem() {}

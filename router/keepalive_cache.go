@@ -89,7 +89,7 @@ func NewKeepAliveCache(opts ...KeepAliveCacheOption) *KeepAliveCache {
 type keepAliveHandler interface {
 	shouldKeepAlive(m *Mux, route *compiledRoute) bool
 	tryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, myID uint64, activeKeepAlivePattern string, navCtx context.Context, navStart time.Time) bool
-	commitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lifecycleController, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC lifecycleController) (bool, func())
+	commitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lifecycleController, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC lifecycleController, layoutsDiverged bool) (bool, func())
 	commitMatch(c *Context, res *MatchResult, po *rx.Owner, lc lifecycleController)
 	disposeLocked(c *Context, activeOwner *rx.Owner, activeLC lifecycleController) func()
 }
@@ -108,8 +108,8 @@ func (keepAliveRuntime) tryReuse(c *Context, targetPath, targetQuery, targetHash
 	return kaTryReuse(c, targetPath, targetQuery, targetHash, cfg, myID, activeKeepAlivePattern, navCtx, navStart)
 }
 
-func (keepAliveRuntime) commitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lifecycleController, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC lifecycleController) (bool, func()) {
-	return kaCommitNavLocked(c, res, pageOwner, lc, node, renderErr, prevOwner, prevLC)
+func (keepAliveRuntime) commitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lifecycleController, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC lifecycleController, layoutsDiverged bool) (bool, func()) {
+	return kaCommitNavLocked(c, res, pageOwner, lc, node, renderErr, prevOwner, prevLC, layoutsDiverged)
 }
 
 func (keepAliveRuntime) commitMatch(c *Context, res *MatchResult, po *rx.Owner, lc lifecycleController) {
@@ -203,10 +203,28 @@ func kaCommitMatch(c *Context, res *MatchResult, po *rx.Owner, lc lifecycleContr
 				lc.setKeepAlive(true)
 			}
 			if po != nil {
+				entryNode := res.node
+				if res.innerNode != nil {
+					entryNode = res.innerNode
+				} else if res.slotNode != nil {
+					entryNode = res.slotNode
+				}
+				var domOwner *rx.Owner
+				if len(res.layoutIDs) == 0 {
+					if res.mountOwner != nil {
+						domOwner = res.mountOwner
+					} else {
+						domOwner = po.NewChild()
+						res.mountOwner = domOwner
+					}
+				}
 				c.ensureKAEntriesLocked()[res.Location.Pattern] = &keepAliveEntry{
-					pattern: res.Location.Pattern,
-					owner:   po,
-					lc:      lc,
+					pattern:   res.Location.Pattern,
+					owner:     po,
+					domOwner:  domOwner,
+					node:      entryNode,
+					layoutIDs: res.layoutIDs,
+					lc:        lc,
 				}
 			}
 		} else {
@@ -236,13 +254,24 @@ func kaCommitMatch(c *Context, res *MatchResult, po *rx.Owner, lc lifecycleContr
 	c.mu.Unlock()
 }
 
-func kaCommitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lifecycleController, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC lifecycleController) (bool, func()) {
+func kaCommitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lifecycleController, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC lifecycleController, layoutsDiverged bool) (bool, func()) {
 	kaCache := c.mux.keepAliveCache()
 	prevPattern := c.keepAlivePattern
 	var prevKeepAlive bool
+	var prevKADomOwner *rx.Owner
 	if prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
 		if e := c.kaEntriesLocked()[prevPattern]; e != nil && e.owner == prevOwner {
 			prevKeepAlive = true
+			if layoutsDiverged && c.persistLayouts && len(e.layoutIDs) > 0 && commonLayoutPrefix(c.activeLayouts, e.layoutIDs) < len(e.layoutIDs) {
+				prevKeepAlive = false
+				delete(c.kaEntriesLocked(), prevPattern)
+				if kaCache != nil {
+					kaCache.remove(c, prevPattern)
+				}
+			} else if e.domOwner != nil {
+				prevKADomOwner = e.domOwner
+				e.domOwner = nil
+			}
 		}
 	}
 	if res.KeepAlive && !res.Denied && !res.NotFound && renderErr == nil && res.Location.Pattern != "" {
@@ -254,11 +283,30 @@ func kaCommitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lif
 			lc.setKeepAlive(true)
 		}
 		c.keepAlivePattern = res.Location.Pattern
+		// Always cache the unwrapped leaf page node so reusing it inside an
+		// active layout outlet never double-wraps the layout shell.
+		entryNode := node
+		if res.innerNode != nil {
+			entryNode = res.innerNode
+		} else if res.slotNode != nil {
+			entryNode = res.slotNode
+		}
+		var domOwner *rx.Owner
+		if len(res.layoutIDs) == 0 && pageOwner != nil {
+			if res.mountOwner != nil {
+				domOwner = res.mountOwner
+			} else {
+				domOwner = pageOwner.NewChild()
+				res.mountOwner = domOwner
+			}
+		}
 		c.ensureKAEntriesLocked()[res.Location.Pattern] = &keepAliveEntry{
-			pattern: res.Location.Pattern,
-			owner:   pageOwner,
-			node:    node,
-			lc:      lc,
+			pattern:   res.Location.Pattern,
+			owner:     pageOwner,
+			domOwner:  domOwner,
+			node:      entryNode,
+			layoutIDs: res.layoutIDs,
+			lc:        lc,
 		}
 		if kaCache != nil {
 			kaCache.remove(c, res.Location.Pattern)
@@ -270,6 +318,21 @@ func kaCommitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lif
 		c.keepAlivePattern = ""
 	}
 	var evictedEntries []*keepAliveEntry
+	if layoutsDiverged && c.persistLayouts {
+		entries := c.kaEntriesLocked()
+		for pat, ee := range entries {
+			if ee == nil || ee.owner == pageOwner || (ee.owner == prevOwner && prevKeepAlive) {
+				continue
+			}
+			if len(ee.layoutIDs) > 0 && commonLayoutPrefix(c.activeLayouts, ee.layoutIDs) < len(ee.layoutIDs) {
+				evictedEntries = append(evictedEntries, ee)
+				delete(entries, pat)
+				if kaCache != nil {
+					kaCache.remove(c, pat)
+				}
+			}
+		}
+	}
 	if kaCache != nil && prevKeepAlive && prevPattern != c.keepAlivePattern {
 		entries := c.kaEntriesLocked()
 		for _, ep := range kaCache.pushInactive(c, prevPattern) {
@@ -279,10 +342,13 @@ func kaCommitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lif
 			}
 		}
 	}
-	if len(evictedEntries) == 0 {
+	if len(evictedEntries) == 0 && prevKADomOwner == nil {
 		return prevKeepAlive, nil
 	}
 	return prevKeepAlive, func() {
+		if prevKADomOwner != nil {
+			prevKADomOwner.Dispose()
+		}
 		for _, ee := range evictedEntries {
 			if ee.lc != nil {
 				ee.lc.deactivate()
@@ -352,6 +418,29 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 		}
 		return false
 	}
+	var staleLayout bool
+	c.mu.Lock()
+	if len(cachedEntry.layoutIDs) > 0 && c.persistLayouts {
+		if commonLayoutPrefix(c.activeLayouts, cachedEntry.layoutIDs) < len(cachedEntry.layoutIDs) {
+			staleLayout = true
+			if curCached := c.kaEntriesLocked()[route.pattern.raw]; curCached == cachedEntry {
+				delete(c.kaEntriesLocked(), route.pattern.raw)
+			}
+		}
+	}
+	c.mu.Unlock()
+	if staleLayout {
+		if kaCache != nil {
+			kaCache.remove(c, route.pattern.raw)
+		}
+		if cachedEntry.lc != nil {
+			cachedEntry.lc.deactivate()
+			cachedEntry.lc.clear()
+		}
+		cachedEntry.owner.Dispose()
+		return false
+	}
+
 	c.mu.Lock()
 	stale := c.disposed || c.navID != myID || navCtx.Err() != nil
 	if stale {
@@ -359,19 +448,68 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 		return true
 	}
 	prevOwner := c.activePageOwner
+	prevDOMOwner := c.activeDOMOwner
 	prevLC := c.activeLifecycle
 	prevPattern := c.keepAlivePattern
 	isSamePattern := (prevLC == cachedEntry.lc) || (activeKeepAlivePattern == route.pattern.raw && prevOwner == cachedEntry.owner)
 	entries := c.kaEntriesLocked()
+	var modalCleanup, modalSignals func()
+	if !isSamePattern && c.modal != nil {
+		modalCleanup, modalSignals = c.modal.leaveLocked(c, cachedEntry.owner, cachedEntry.lc, prevOwner, prevLC)
+	}
+	var slotFrame *layoutFrame
+	var sharedDepth int
+	var divergingLayouts []layoutFrame
+	if !isSamePattern && c.persistLayouts {
+		sharedDepth = commonLayoutPrefix(c.activeLayouts, cachedEntry.layoutIDs)
+		if sharedDepth < len(c.activeLayouts) {
+			divergingLayouts = append([]layoutFrame(nil), c.activeLayouts[sharedDepth:]...)
+			if sharedDepth == 0 {
+				c.activeLayouts = nil
+			} else {
+				c.activeLayouts = c.activeLayouts[:sharedDepth]
+			}
+		}
+		if sharedDepth > 0 && sharedDepth <= len(c.activeLayouts) {
+			slotFrame = &c.activeLayouts[sharedDepth-1]
+		}
+	}
 	var prevKeepAlive bool
+	var prevKADomOwner *rx.Owner
 	if !isSamePattern && prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
 		if e := entries[prevPattern]; e != nil && e.owner == prevOwner {
 			prevKeepAlive = true
+			if len(divergingLayouts) > 0 && c.persistLayouts && len(e.layoutIDs) > 0 && commonLayoutPrefix(c.activeLayouts, e.layoutIDs) < len(e.layoutIDs) {
+				prevKeepAlive = false
+				delete(entries, prevPattern)
+				if kaCache != nil {
+					kaCache.remove(c, prevPattern)
+				}
+			} else if e.domOwner != nil {
+				prevKADomOwner = e.domOwner
+				e.domOwner = nil
+			}
 		}
 	}
+	var nextKADomOwner *rx.Owner
+	if !isSamePattern && len(cachedEntry.layoutIDs) == 0 && cachedEntry.owner != nil && !cachedEntry.owner.Disposed() {
+		if cachedEntry.domOwner != nil {
+			if prevKADomOwner == nil {
+				prevKADomOwner = cachedEntry.domOwner
+			}
+		}
+		nextKADomOwner = cachedEntry.owner.NewChild()
+		cachedEntry.domOwner = nextKADomOwner
+	}
 	c.activePageOwner = cachedEntry.owner
+	if !isSamePattern {
+		c.activeDOMOwner = nextKADomOwner
+	}
 	c.activeLifecycle = cachedEntry.lc
 	c.activeNode = cachedEntry.node
+	if sharedDepth == 0 && !isSamePattern {
+		c.activeRootNode = cachedEntry.node
+	}
 	c.keepAlivePattern = cachedEntry.pattern
 	c.pendingHeld = nil
 	c.pendingHeldPath = ""
@@ -382,6 +520,20 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 		c.revalidator = reval
 	}
 	var evictedEntries []*keepAliveEntry
+	if len(divergingLayouts) > 0 && c.persistLayouts {
+		for pat, ee := range entries {
+			if ee == nil || ee.owner == cachedEntry.owner || (ee.owner == prevOwner && prevKeepAlive) {
+				continue
+			}
+			if len(ee.layoutIDs) > 0 && commonLayoutPrefix(c.activeLayouts, ee.layoutIDs) < len(ee.layoutIDs) {
+				evictedEntries = append(evictedEntries, ee)
+				delete(entries, pat)
+				if kaCache != nil {
+					kaCache.remove(c, pat)
+				}
+			}
+		}
+	}
 	if kaCache != nil {
 		if !isSamePattern {
 			kaCache.remove(c, cachedEntry.pattern)
@@ -400,6 +552,15 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 
 	c.navigatingSig.Set(false)
 	if !isSamePattern {
+		if modalCleanup != nil {
+			modalCleanup()
+		}
+		if prevKADomOwner != nil {
+			prevKADomOwner.Dispose()
+		}
+		if prevDOMOwner != nil && prevDOMOwner != prevKADomOwner && prevDOMOwner != nextKADomOwner {
+			prevDOMOwner.Dispose()
+		}
 		if prevLC != nil && prevLC != cachedEntry.lc {
 			prevLC.deactivate()
 			if !prevKeepAlive {
@@ -409,6 +570,7 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 		if !prevKeepAlive && prevOwner != nil && prevOwner != cachedEntry.owner {
 			prevOwner.Dispose()
 		}
+		disposeLayoutFrames(divergingLayouts)
 	}
 	for _, ee := range evictedEntries {
 		if ee.lc != nil {
@@ -419,23 +581,37 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 			ee.owner.Dispose()
 		}
 	}
+	// Save scroll BEFORE arrive/setLocation so a synchronous h.Key outlet swap on a
+	// KeepAlive route cannot replace the old page DOM before scrollY is read.
+	if hc != nil && !cfg.fromHistory {
+		hc.saveScrollBeforeSwap()
+		cfg.scrollSaved = true
+	}
 	c.setArrival(cfg.arrival())
-	c.setLocation(nextLoc)
+	c.arrive(nil, nextLoc, modalSignals, cachedEntry.owner)
 	if hc != nil {
 		var commitNode h.Node
 		if !isSamePattern {
 			commitNode = cachedEntry.node
 		}
-		hc.commit(nextLoc, &MatchResult{
-			Location:  nextLoc,
-			Page:      route.page,
-			Layouts:   route.layouts,
-			KeepAlive: true,
-			Status:    200,
-			Context:   c,
-			pageOwner: cachedEntry.owner,
-			lifecycle: cachedEntry.lc,
-		}, commitNode, cfg)
+		kaRes := &MatchResult{
+			Location:          nextLoc,
+			Page:              route.page,
+			Layouts:           route.layouts,
+			layoutIDs:         route.layoutIDs,
+			sharedLayoutDepth: sharedDepth,
+			slotFrame:         slotFrame,
+			KeepAlive:         true,
+			Status:            200,
+			Context:           c,
+			pageOwner:         cachedEntry.owner,
+			mountOwner:        nextKADomOwner,
+			lifecycle:         cachedEntry.lc,
+		}
+		if slotFrame != nil && !isSamePattern {
+			kaRes.slotNode = cachedEntry.node
+		}
+		hc.commit(nextLoc, kaRes, commitNode, cfg)
 	}
 	if !isSamePattern && cachedEntry.lc != nil {
 		cachedEntry.lc.activate()

@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.24.0] - 2026-12-23
+
+Shared router layouts now stay mounted across client-side navigations, keyed lists preserve keyboard focus when rows move, `fw dev` lets browser-injected `css` styles apply in CSR mode when the app sends no CSP header, and `a11y.PositionOptions.Inset` adds per-side viewport clearances for overlays. Application code builds as before. Read [Migrating to v1.24.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1240) for the small behaviour changes.
+
+### Added
+
+- `a11y`: `EdgeInset` and `PositionOptions.Inset` add per-side viewport clearances (`Top`, `Right`, `Bottom`, `Left`) on top of `Padding` for overlay flip overflow checks and cross-axis shift clamping (negative, `NaN`, and infinite sides are treated as `0`), enabling popups to clear fixed bottom bars.
+
+### Changed
+
+- `router`, `app`, `testkit`: `mux.Layout` keeps shared outer layouts, their DOM nodes, `*rx.Owner`s, reactive state, and layout-owned head tags mounted across sibling and nested client-side navigations. Diverging inner layouts and leaf pages are disposed and swapped inside `<!--$o-->`/`<!--/$o-->` outlet markers that preserve existing SSR scope numbering. `WithA11yFocus` focus moves and live-region title announcements, `head` updates, `PathValue` extraction, and scroll save/restore continue to run automatically (#259).
+- `fw dev`: when `features.ssrMode` is `"csr"` and the app server sends no `Content-Security-Policy` header, the dev proxy's default policy sets `style-src 'self' 'unsafe-inline'` so runtime styles injected by the `css` package are not refused. App-provided policies are preserved with dev `connect-src` merged, and SSR modes keep strict `style-src 'self'` without `'unsafe-inline'` (#258).
+- `app`, `cmd/fw`, `testkit`: moving an already-connected DOM node uses `parent.moveBefore(node, before)` when available (Chromium 133+), falling back to `insertBefore`/`appendChild` while restoring `document.activeElement` with `{ preventScroll: true }` if the move dropped focus. The JS DOM bridge's `swapRows` uses the same strategy. `testkit` simulates focus drop on raw `setChildren` moves while preserving focus on keyed list moves (#255).
+
+### Fixed
+
+- `router`: `KeepAlive()` same-pattern route reuse now runs `WithA11yFocus` focus move and title announcement without incrementing `onCommit` remounts, saves scroll position before `setLocation` triggers synchronous `h.Key` outlet swaps, and evicts cached entries whose enclosing persistent layout chain is no longer mounted (#259).
+- `app`, `testkit`: `h.Shortcut`, `h.OnDocument`, and `h.OnWindow` listeners owned by an inactive `KeepAlive()` route ignore background document/window events until the route is reactivated (#259).
+
 ## [1.23.1] - 2026-12-23
 
 ### Changed

@@ -7,6 +7,7 @@ import (
 
 	"strings"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/routerbridge"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -41,7 +42,17 @@ func (d *TestDOM) attachGlobalEvent(ctx context.Context, gh view.GlobalEventHand
 	if d.globalEvents == nil {
 		d.globalEvents = make(map[string][]globalEventEntry)
 	}
-	d.globalEvents[key] = append(d.globalEvents[key], globalEventEntry{id: id, handler: gh.Handler})
+	handler := gh.Handler
+	if isActive := routerbridge.ActiveGuard(ctx); isActive != nil && handler.Fn != nil {
+		origFn := handler.Fn
+		handler.Fn = func(data view.EventData) {
+			if !isActive() {
+				return
+			}
+			origFn(data)
+		}
+	}
+	d.globalEvents[key] = append(d.globalEvents[key], globalEventEntry{id: id, handler: handler})
 	d.mu.Unlock()
 	if gh.OnAttach != nil {
 		gh.OnAttach(ctx)

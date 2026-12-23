@@ -23,6 +23,16 @@ type MatchResult struct {
 	Location          Location
 	Page              PageFunc
 	Layouts           []LayoutFunc
+	layoutIDs         []uint64
+	sharedLayoutDepth int
+	wrapLayoutOutlets bool
+	newLayoutFrames   []layoutFrame
+	outerLayoutOwner  *rx.Owner
+	mountOwner        *rx.Owner
+	slotFrame         *layoutFrame
+	slotNode          h.Node
+	slotIsLayout      bool
+	innerNode         h.Node
 	KeepAlive         bool
 	RevalidateOnQuery []string
 	Redirect          *RedirectResult
@@ -175,12 +185,23 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 					deniedExt = extra.forDeniedDepth(depth)
 				}
 				var deniedLayouts []LayoutFunc
+				var deniedLayoutIDs []uint64
 				if depth > 0 {
 					deniedLayouts = route.layouts[:depth]
+					idCount := 0
+					for _, fn := range deniedLayouts {
+						if fn != nil {
+							idCount++
+						}
+					}
+					if idCount > 0 && idCount <= len(route.layoutIDs) {
+						deniedLayoutIDs = route.layoutIDs[:idCount]
+					}
 				}
 				stopResult = &MatchResult{
 					Location:        loc,
 					Layouts:         deniedLayouts,
+					layoutIDs:       deniedLayoutIDs,
 					ext:             deniedExt,
 					Denied:          true,
 					DenyStatus:      status,
@@ -221,6 +242,7 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			Location:          loc,
 			Page:              route.page,
 			Layouts:           route.layouts,
+			layoutIDs:         route.layoutIDs,
 			ext:               extra,
 			notFoundPage:      m.root.notFound,
 			KeepAlive:         keepAlive,
@@ -251,6 +273,9 @@ func (m *Mux) Bind(ctx context.Context, initialURL string, onCommit func(res *Ma
 		Hash:     hash,
 	})
 	rc.history = newHistoryController(m, rc, ctx, onCommit)
+	rc.mu.Lock()
+	rc.persistLayouts = true
+	rc.mu.Unlock()
 	rx.OnCleanup(ctx, func() {
 		rc.dispose()
 	})

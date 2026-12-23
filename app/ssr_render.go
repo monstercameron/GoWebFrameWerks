@@ -159,6 +159,25 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 		if n == nil {
 			return
 		}
+		if n.Outlet {
+			if !r.inRawText {
+				b.WriteString("<!--$o-->")
+			}
+			if n.Eval != nil {
+				_, renderFn := n.Eval(r.trackOrUntracked())
+				if renderFn != nil {
+					childCtx, childOwner := childOwnerCtx(ctx)
+					r.renderNode(childCtx, b, renderFn(childCtx))
+					if childOwner != nil && !r.inSuspense {
+						childOwner.Dispose()
+					}
+				}
+			}
+			if !r.inRawText {
+				b.WriteString("<!--/$o-->")
+			}
+			return
+		}
 		scope := r.nextScope()
 		if !r.inRawText {
 			b.WriteString("<!--$")

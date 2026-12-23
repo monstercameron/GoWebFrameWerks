@@ -34,8 +34,13 @@ type Context struct {
 	navCancel         context.CancelFunc
 	disposed          bool
 	activePageOwner   *rx.Owner
+	activeDOMOwner    *rx.Owner
 	activeLifecycle   lifecycleController
 	activeNode        h.Node
+	activeRootNode    h.Node
+	persistLayouts    bool
+	activeLayouts     []layoutFrame
+	onReuseFocus      func()
 	keepAlivePattern  string
 	keepAliveCache    any
 	revalidator       func(context.Context) error
@@ -146,6 +151,11 @@ func (c *Context) CommitMatch(res *MatchResult) {
 	scope := res.Context
 	po := res.PageOwner()
 	lc := res.lifecycle
+	if po != nil {
+		// Always allocate a fresh mountOwner for this commit (never reuse a
+		// disposed one from a failed hydration attempt).
+		res.mountOwner = nil
+	}
 	if res.hasResolveNavID && scope != c {
 		c.mu.Lock()
 		stale := c.disposed || c.navID != res.resolveNavID
@@ -191,11 +201,31 @@ func (c *Context) CommitMatch(res *MatchResult) {
 	}
 	// Also preserve activeNode if CommitMatch is called for modal backgrounds.
 	c.mu.Lock()
+	var prevDOMOwner *rx.Owner
+	if po != nil {
+		prevDOMOwner = c.activeDOMOwner
+	}
 	if res.node != nil {
 		c.activeNode = res.node
+		if res.sharedLayoutDepth == 0 {
+			c.activeRootNode = res.node
+		}
+	}
+	divergingLayouts := res.preparePersistentLayoutCommitLocked(c)
+	if po != nil && c.persistLayouts && res.sharedLayoutDepth == 0 && len(res.newLayoutFrames) == 0 {
+		if res.mountOwner == nil {
+			res.mountOwner = po.NewChild()
+		}
+		c.activeDOMOwner = res.mountOwner
+	} else if res.sharedLayoutDepth > 0 || len(res.newLayoutFrames) > 0 {
+		c.activeDOMOwner = nil
 	}
 	commitNavID := c.navID
 	c.mu.Unlock()
+	if prevDOMOwner != nil && prevDOMOwner != res.mountOwner {
+		prevDOMOwner.Dispose()
+	}
+	disposeLayoutFrames(divergingLayouts)
 	heldOwner := c.arrive(scope, res.Location, nil, po)
 	if c.supersededAfterCommit(commitNavID, res.Location.Path, po) {
 		if scope != nil {

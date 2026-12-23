@@ -184,12 +184,22 @@ func discoverCSPNonce(doc js.Value) string {
 	return el.Call("getAttribute", "nonce").String()
 }
 
+type headScalarEntry struct {
+	seq   uint64
+	owner *rx.Owner
+	value string
+}
+
+type headNodeEntry struct {
+	seq   uint64
+	owner *rx.Owner
+	apply func()
+}
+
 // headManager applies reactive and static head.Title / Meta / Property / Canonical
 // directives to document.head on CSR mounts and client navigations.
 type headManager struct {
-	js       *jsGlobals
-	title    string
-	template string
+	js *jsGlobals
 	// baseTitle is the shell's document title; a page without one gets it back.
 	baseTitle string
 	// titled records that applyTitle wrote document.title, so restoring the base
@@ -199,6 +209,14 @@ type headManager struct {
 	// numbers them so a disposal removes exactly its own binding.
 	docAttrs map[docAttrKey]*docAttrState
 	attrSeq  uint64
+	// seq numbers page/layout head directives so disposing an inner page
+	// inside a persistent layout removes only its own entry and restores any
+	// still-live outer layout entry on the stack.
+	seq          uint64
+	titleStack   []headScalarEntry
+	tmplStack    []headScalarEntry
+	nodeStacks   map[string][]headNodeEntry
+	jsonldStacks map[string][]uint64
 }
 
 func newHeadManager(jg *jsGlobals) *headManager {
@@ -219,8 +237,10 @@ func (hm *headManager) reset() {
 		return
 	}
 	hm.restoreBaseTitle()
-	hm.title = ""
-	hm.template = ""
+	hm.titleStack = nil
+	hm.tmplStack = nil
+	clear(hm.nodeStacks)
+	clear(hm.jsonldStacks)
 	if hm.js == nil || jsNil(hm.js.doc) {
 		return
 	}
@@ -240,17 +260,49 @@ func (hm *headManager) reset() {
 	}
 }
 
+func topScalarValue(stack []headScalarEntry) string {
+	if len(stack) == 0 {
+		return ""
+	}
+	return stack[len(stack)-1].value
+}
+
+func upsertScalarEntry(stack *[]headScalarEntry, seq uint64, owner *rx.Owner, val string) {
+	s := *stack
+	for i := range s {
+		if s[i].seq == seq {
+			s[i].value = val
+			return
+		}
+	}
+	*stack = append(s, headScalarEntry{seq: seq, owner: owner, value: val})
+}
+
+func removeScalarEntry(stack *[]headScalarEntry, seq uint64) bool {
+	s := *stack
+	for i := range s {
+		if s[i].seq == seq {
+			copy(s[i:], s[i+1:])
+			s[len(s)-1] = headScalarEntry{}
+			*stack = s[:len(s)-1]
+			return true
+		}
+	}
+	return false
+}
+
 func (hm *headManager) applyTitle() {
 	if jsNil(hm.js.doc) {
 		return
 	}
-	if hm.title == "" {
+	title := topScalarValue(hm.titleStack)
+	if title == "" {
 		hm.restoreBaseTitle()
 		return
 	}
-	resolved := hm.title
-	if hm.template != "" && strings.Contains(hm.template, "%s") {
-		resolved = strings.ReplaceAll(hm.template, "%s", hm.title)
+	resolved := title
+	if tmpl := topScalarValue(hm.tmplStack); tmpl != "" && strings.Contains(tmpl, "%s") {
+		resolved = strings.ReplaceAll(tmpl, "%s", title)
 	}
 	hm.js.doc.Set("title", resolved)
 	hm.titled = true
@@ -267,60 +319,163 @@ func (hm *headManager) restoreBaseTitle() {
 	hm.titled = false
 }
 
+func (hm *headManager) nextSeq() uint64 {
+	hm.seq++
+	return hm.seq
+}
+
+func (hm *headManager) pushNodeEntry(ctx context.Context, key, sel string, applyFn func()) {
+	if key == "" || sel == "" || applyFn == nil {
+		return
+	}
+	applyFn()
+	owner, ok := rx.OwnerFromContext(ctx)
+	if !ok || owner == nil {
+		return
+	}
+	mySeq := hm.nextSeq()
+	if hm.nodeStacks == nil {
+		hm.nodeStacks = make(map[string][]headNodeEntry)
+	}
+	hm.nodeStacks[key] = append(hm.nodeStacks[key], headNodeEntry{
+		seq:   mySeq,
+		owner: owner,
+		apply: applyFn,
+	})
+	owner.OnCleanup(func() {
+		stack := hm.nodeStacks[key]
+		idx := -1
+		for i := range stack {
+			if stack[i].seq == mySeq {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return
+		}
+		wasTop := idx == len(stack)-1
+		copy(stack[idx:], stack[idx+1:])
+		stack[len(stack)-1] = headNodeEntry{}
+		stack = stack[:len(stack)-1]
+		if len(stack) == 0 {
+			delete(hm.nodeStacks, key)
+			hm.removeHeadNodes(sel)
+			return
+		}
+		hm.nodeStacks[key] = stack
+		if wasTop && hm.js != nil && !jsNil(hm.js.doc) {
+			stack[len(stack)-1].apply()
+		}
+	})
+}
+
+func (hm *headManager) removeHeadNodes(sel string) {
+	if hm.js == nil || jsNil(hm.js.doc) {
+		return
+	}
+	nodes := hm.js.doc.Call("querySelectorAll", sel)
+	if jsNil(nodes) {
+		return
+	}
+	for i, n := 0, jsInt(nodes.Get("length")); i < n; i++ {
+		if el := nodes.Index(i); !jsNil(el) {
+			if p := el.Get("parentNode"); !jsNil(p) {
+				p.Call("removeChild", el)
+			}
+		}
+	}
+}
+
 func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
 	if jsNil(hm.js.doc) {
 		return
 	}
 	switch d.Kind {
 	case "title":
-		hm.title = d.Value
+		mySeq := hm.nextSeq()
+		owner, _ := rx.OwnerFromContext(ctx)
+		upsertScalarEntry(&hm.titleStack, mySeq, owner, d.Value)
 		hm.applyTitle()
+		if owner != nil {
+			owner.OnCleanup(func() {
+				if removeScalarEntry(&hm.titleStack, mySeq) {
+					hm.applyTitle()
+				}
+			})
+		}
 	case "titleTemplate":
-		hm.template = d.Value
+		mySeq := hm.nextSeq()
+		owner, _ := rx.OwnerFromContext(ctx)
+		upsertScalarEntry(&hm.tmplStack, mySeq, owner, d.Value)
 		hm.applyTitle()
+		if owner != nil {
+			owner.OnCleanup(func() {
+				if removeScalarEntry(&hm.tmplStack, mySeq) {
+					hm.applyTitle()
+				}
+			})
+		}
 	case "bindTitle":
 		if d.Eval == nil {
 			return
 		}
+		mySeq := hm.nextSeq()
+		owner, _ := rx.OwnerFromContext(ctx)
 		rx.WatchSync(ctx, func(t *rx.Track) {
-			hm.title = d.Eval(t)
+			upsertScalarEntry(&hm.titleStack, mySeq, owner, d.Eval(t))
 			hm.applyTitle()
 		})
+		if owner != nil {
+			owner.OnCleanup(func() {
+				if removeScalarEntry(&hm.titleStack, mySeq) {
+					hm.applyTitle()
+				}
+			})
+		}
 	case "meta":
 		if d.Key == "" {
 			return
 		}
-		hm.upsertMeta("name", d.Key, d.Value)
+		key, val := d.Key, d.Value
+		sel := `meta[name="` + escapeAttrSelector(key) + `"][data-fw-head]:not([media])`
+		hm.pushNodeEntry(ctx, "meta:"+key, sel, func() {
+			hm.upsertMeta("name", key, val)
+		})
 	case "property":
 		if d.Key == "" {
 			return
 		}
-		hm.upsertMeta("property", d.Key, d.Value)
+		key, val := d.Key, d.Value
+		sel := `meta[property="` + escapeAttrSelector(key) + `"][data-fw-head]:not([media])`
+		hm.pushNodeEntry(ctx, "property:"+key, sel, func() {
+			hm.upsertMeta("property", key, val)
+		})
 	case "preload":
-		hm.applyPreload(d.Key, d.Value)
+		hm.applyPreload(ctx, d.Key, d.Value)
 	case "alternate":
-		hm.applyAlternate(d.Key, d.Value)
+		hm.applyAlternate(ctx, d.Key, d.Value)
 	case view.HTMLAttrKind, view.BodyAttrKind:
 		hm.bindDocAttr(ctx, d)
 	case "jsonld":
-		hm.appendJSONLD(d.Value)
+		hm.appendJSONLD(ctx, d.Value)
 	case "canonical":
-		hm.applyCanonical(d.Value)
+		hm.applyCanonical(ctx, d.Value)
 	case "metaMedia":
 		name, media := decodeHeadKeyPair(d.Key)
 		if name == "" {
 			return
 		}
-		hm.upsertMetaMedia(name, media, d.Value)
+		hm.upsertMetaMedia(ctx, name, media, d.Value)
 	case "link":
-		hm.applyLink(d.Key, d.Value)
+		hm.applyLink(ctx, d.Key, d.Value)
 	}
 }
 
-func (hm *headManager) upsertMeta(attr, key, val string) {
+func (hm *headManager) upsertMeta(attr, key, val string) string {
 	head := hm.js.doc.Get("head")
 	if jsNil(head) {
-		return
+		return ""
 	}
 	// Scope to managed nodes so a hand-written shell meta is never adopted.
 	// :not([media]) keeps a head.MetaMedia node with the same name out of
@@ -334,6 +489,7 @@ func (hm *headManager) upsertMeta(attr, key, val string) {
 		head.Call("appendChild", el)
 	}
 	el.Call("setAttribute", "content", val)
+	return sel
 }
 
 func escapeAttrSelector(s string) string {

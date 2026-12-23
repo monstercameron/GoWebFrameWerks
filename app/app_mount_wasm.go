@@ -14,6 +14,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
+	"github.com/monstercameron/GoWebFrameWerks/internal/routerbridge"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -155,9 +156,29 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		rxinternal.BeginMount(rt.rxRT)
 		defer rxinternal.EndMount(rt.rxRT)
 
+		if !hydrate && res != nil && routerbridge.SharedLayoutDepth(res) > 0 {
+			if routerbridge.ApplyLayoutSlot(res) {
+				return
+			}
+			node = routerbridge.RebuildFullLayout(res, pageCtx)
+		}
+
+		mountCtx := pageCtx
+		if res != nil {
+			if outer, isLayout := routerbridge.OuterLayoutOwner(res); outer != nil {
+				mountCtx = rx.WithOwner(pageCtx, outer)
+				if isLayout {
+					mountCtx = routerbridge.WithPersistentLayoutContext(mountCtx)
+				}
+			}
+		}
+
 		if hydrate {
-			if err := hydrateRoot(pageCtx, rt, mountEl, node); err != nil {
+			if err := hydrateRoot(mountCtx, rt, mountEl, node); err != nil {
 				rt.reportError(pageCtx, err)
+				if rc != nil {
+					routerbridge.ResetLayouts(rc)
+				}
 				// Clean scoped fallback to CSR mount.
 				pageCtx = pages.Restart(res)
 				rt.head.reset()
@@ -173,10 +194,14 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 					if fresh, rerr := res.Render(pageCtx); rerr == nil {
 						node = fresh
 					} else {
+						if fresh != nil {
+							node = fresh
+						}
 						rt.reportError(pageCtx, rerr)
 					}
 					if rc != nil {
 						if rc.Path(rx.Untracked()) != prevPath {
+							routerbridge.DisposeNewLayouts(res)
 							if po := res.PageOwner(); po != nil {
 								po.Dispose()
 							}
@@ -186,18 +211,29 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 						rc.CommitMatch(res)
 					}
 				}
-				_, _ = mountRootNode(pageCtx, rt, mountEl, node)
+				mountCtx = pageCtx
+				if res != nil {
+					if outer, isLayout := routerbridge.OuterLayoutOwner(res); outer != nil {
+						mountCtx = rx.WithOwner(pageCtx, outer)
+						if isLayout {
+							mountCtx = routerbridge.WithPersistentLayoutContext(mountCtx)
+						}
+					}
+				}
+				_, _ = mountRootNode(mountCtx, rt, mountEl, node)
 			}
 			return
 		}
 
 		rt.head.reset()
 		mountEl.Set("textContent", "")
-		_, _ = mountRootNode(pageCtx, rt, mountEl, node)
+		_, _ = mountRootNode(mountCtx, rt, mountEl, node)
 	}
 
 	onCommit := func(res *router.MatchResult, node h.Node) {
-		swapPage(node, res, false)
+		if node != nil {
+			swapPage(node, res, false)
+		}
 		if a.mux != nil && a.mux.A11yFocus() {
 			moveFocusOnRoute(rt)
 		}
@@ -205,6 +241,11 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 
 	if a.mux != nil {
 		rc = pages.BindRouter(a.mux, initialURL, onCommit)
+		routerbridge.SetOnReuseFocus(rc, func() {
+			if a.mux != nil && a.mux.A11yFocus() {
+				moveFocusOnRoute(rt)
+			}
+		})
 		if hasBoot && !versionSkew && len(boot.routeLoaders) > 0 {
 			if a.bootCodec != nil {
 				rc.SetCodec(a.bootCodec)
@@ -377,7 +418,9 @@ func moveFocusOnRoute(rt *wasmRuntime) {
 		if !el.Call("hasAttribute", "tabindex").Bool() {
 			el.Call("setAttribute", "tabindex", "-1")
 		}
-		el.Call("focus")
+		if el.Get("focus").Type() == js.TypeFunction {
+			el.Call("focus")
+		}
 	}
 	if title := jsString(doc.Get("title")); title != "" {
 		if live := doc.Call("querySelector", `[data-fw-a11y-live="polite"]`); !jsNil(live) {

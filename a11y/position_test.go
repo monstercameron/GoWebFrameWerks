@@ -4,6 +4,7 @@ package a11y
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -445,6 +446,140 @@ func TestPositionOverlayStyleZIndex(t *testing.T) {
 			walk(el.Items)
 			if got != tc.want {
 				t.Errorf("z-index %d emitted = %v, want %v", tc.zIndex, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestComputeOverlayPositionInset(t *testing.T) {
+	viewport := Rect{X: 0, Y: 0, Width: 800, Height: 600}
+	popup := Rect{Width: 140, Height: 100}
+
+	cases := []struct {
+		name        string
+		anchor      Rect
+		opts        PositionOptions
+		wantX       float64
+		wantY       float64
+		wantPlace   Placement
+		wantFlipped bool
+		wantShifted bool
+	}{
+		{
+			name:        "zero inset matches padding only",
+			anchor:      Rect{X: 200, Y: 480, Width: 80, Height: 30},
+			opts:        PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Flip: true, Shift: true},
+			wantX:       200,
+			wantY:       374,
+			wantPlace:   TopStart,
+			wantFlipped: true,
+		},
+		{
+			name:        "bottom inset flips popup upward above fixed bottom bar",
+			anchor:      Rect{X: 200, Y: 430, Width: 80, Height: 30},
+			opts:        PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Inset: EdgeInset{Bottom: 64}, Flip: true, Shift: true},
+			wantX:       200,
+			wantY:       324,
+			wantPlace:   TopStart,
+			wantFlipped: true,
+		},
+		{
+			name:        "without bottom inset popup fits below anchor",
+			anchor:      Rect{X: 200, Y: 430, Width: 80, Height: 30},
+			opts:        PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Flip: true, Shift: true},
+			wantX:       200,
+			wantY:       466,
+			wantPlace:   BottomStart,
+			wantFlipped: false,
+		},
+		{
+			name:        "top inset flips top popup downward",
+			anchor:      Rect{X: 200, Y: 150, Width: 80, Height: 30},
+			opts:        PositionOptions{Placement: TopStart, Offset: 6, Padding: 8, Inset: EdgeInset{Top: 60}, Flip: true, Shift: true},
+			wantX:       200,
+			wantY:       186,
+			wantPlace:   BottomStart,
+			wantFlipped: true,
+		},
+		{
+			name:        "left inset clamps vertical popup shift",
+			anchor:      Rect{X: 10, Y: 100, Width: 40, Height: 30},
+			opts:        PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Inset: EdgeInset{Left: 40}, Shift: true},
+			wantX:       48,
+			wantY:       136,
+			wantPlace:   BottomStart,
+			wantShifted: true,
+		},
+		{
+			name:        "right inset clamps vertical popup shift",
+			anchor:      Rect{X: 660, Y: 100, Width: 40, Height: 30},
+			opts:        PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Inset: EdgeInset{Right: 50}, Shift: true},
+			wantX:       602,
+			wantY:       136,
+			wantPlace:   BottomStart,
+			wantShifted: true,
+		},
+		{
+			name:        "top inset clamps horizontal popup shift",
+			anchor:      Rect{X: 100, Y: 20, Width: 40, Height: 30},
+			opts:        PositionOptions{Placement: RightStart, Offset: 6, Padding: 8, Inset: EdgeInset{Top: 50}, Shift: true},
+			wantX:       146,
+			wantY:       58,
+			wantPlace:   RightStart,
+			wantShifted: true,
+		},
+		{
+			name:        "bottom inset clamps horizontal popup shift",
+			anchor:      Rect{X: 100, Y: 460, Width: 40, Height: 30},
+			opts:        PositionOptions{Placement: RightStart, Offset: 6, Padding: 8, Inset: EdgeInset{Bottom: 60}, Shift: true},
+			wantX:       146,
+			wantY:       432,
+			wantPlace:   RightStart,
+			wantShifted: true,
+		},
+		{
+			name:        "negative inset treated as zero",
+			anchor:      Rect{X: 660, Y: 100, Width: 40, Height: 30},
+			opts:        PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Inset: EdgeInset{Right: -20, Bottom: -50}, Shift: true, Flip: true},
+			wantX:       652,
+			wantY:       136,
+			wantPlace:   BottomStart,
+			wantShifted: true,
+		},
+		{
+			name:        "NaN inset treated as zero",
+			anchor:      Rect{X: 660, Y: 100, Width: 40, Height: 30},
+			opts:        PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Inset: EdgeInset{Top: math.NaN(), Right: math.NaN(), Bottom: math.NaN(), Left: math.NaN()}, Shift: true, Flip: true},
+			wantX:       652,
+			wantY:       136,
+			wantPlace:   BottomStart,
+			wantShifted: true,
+		},
+		{
+			name:        "positive and negative Inf inset treated as zero",
+			anchor:      Rect{X: 660, Y: 100, Width: 40, Height: 30},
+			opts:        PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Inset: EdgeInset{Top: math.Inf(1), Right: math.Inf(-1), Bottom: math.Inf(1), Left: math.Inf(-1)}, Shift: true, Flip: true},
+			wantX:       652,
+			wantY:       136,
+			wantPlace:   BottomStart,
+			wantShifted: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ComputeOverlayPosition(tc.anchor, popup, viewport, tc.opts)
+			if got.X != tc.wantX || got.Y != tc.wantY {
+				t.Errorf("pos = (%v, %v), want (%v, %v)", got.X, got.Y, tc.wantX, tc.wantY)
+			}
+			if got.Placement != tc.wantPlace {
+				t.Errorf("Placement = %v, want %v", got.Placement, tc.wantPlace)
+			}
+			if got.Flipped != tc.wantFlipped {
+				t.Errorf("Flipped = %v, want %v", got.Flipped, tc.wantFlipped)
+			}
+			if got.Shifted != tc.wantShifted {
+				t.Errorf("Shifted = %v, want %v", got.Shifted, tc.wantShifted)
 			}
 		})
 	}

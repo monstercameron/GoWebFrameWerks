@@ -282,6 +282,7 @@ type Mux struct {
 	root              *muxRoot
 	prefix            string
 	layouts           []LayoutFunc
+	layoutIDs         []uint64
 	guards            []GuardFunc
 	keepAlive         bool
 	revalidateOnQuery []string
@@ -297,6 +298,7 @@ type muxRoot struct {
 	queryRevalCheck func(oldRaw, newRaw string, watch []string) bool
 	notFound        PageFunc
 	errPage         func(ctx context.Context, rc *Context, err error) h.Node
+	nextLayoutID    uint64
 	prefetchMu      sync.Mutex
 	prefetch        any
 }
@@ -367,6 +369,7 @@ func (m *Mux) Prefix(prefix string, fn func(r *Mux)) {
 		root:              m.root,
 		prefix:            joinPrefix(m.prefix, prefix),
 		layouts:           m.layouts,
+		layoutIDs:         m.layoutIDs,
 		guards:            m.guards,
 		keepAlive:         m.keepAlive,
 		revalidateOnQuery: m.revalidateOnQuery,
@@ -406,8 +409,18 @@ func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 	addLayer := layout != nil || errFn != nil || notFoundSlot != nil
 	layouts := make([]LayoutFunc, len(m.layouts), len(m.layouts)+1)
 	copy(layouts, m.layouts)
+	capIDs := len(m.layoutIDs)
+	if layout != nil {
+		capIDs++
+	}
+	layoutIDs := make([]uint64, len(m.layoutIDs), capIDs)
+	copy(layoutIDs, m.layoutIDs)
 	if addLayer {
 		layouts = append(layouts, layout)
+		if layout != nil {
+			m.root.nextLayoutID++
+			layoutIDs = append(layoutIDs, m.root.nextLayoutID)
+		}
 	}
 
 	guards := make([]GuardFunc, len(m.guards)+len(cfg.guards))
@@ -486,6 +499,7 @@ func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 		root:              m.root,
 		prefix:            m.prefix,
 		layouts:           layouts,
+		layoutIDs:         layoutIDs,
 		guards:            guards,
 		keepAlive:         m.keepAlive || cfg.keepAlive,
 		revalidateOnQuery: reval,
@@ -546,9 +560,12 @@ func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
 	}
 
 	var layouts []LayoutFunc
+	var layoutIDs []uint64
 	if len(m.layouts) > 0 {
 		layouts = make([]LayoutFunc, len(m.layouts))
 		copy(layouts, m.layouts)
+		layoutIDs = make([]uint64, len(m.layoutIDs))
+		copy(layoutIDs, m.layoutIDs)
 	}
 
 	var reval []string
@@ -569,6 +586,7 @@ func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
 		pattern:           parsed,
 		page:              page,
 		layouts:           layouts,
+		layoutIDs:         layoutIDs,
 		guards:            guards,
 		keepAlive:         m.keepAlive || cfg.keepAlive,
 		revalidateOnQuery: reval,

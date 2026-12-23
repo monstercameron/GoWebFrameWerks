@@ -38,8 +38,10 @@ func devToolingRefused(h http.Header) bool {
 // and gains only connect sources, report-only ones too, since they would report
 // the dev client otherwise. A response without a policy gets the default strict
 // one when strictCSP is set. A non-empty styleNonce adds 'nonce-<styleNonce>' to
-// the style-src of that default.
-func applyDevCSP(h http.Header, devHost string, strictCSP bool, styleNonce string) {
+// the style-src of that default. When csrStyleInline is true (ssrMode "csr" and
+// no styleNonce), style-src includes 'unsafe-inline' so styles injected by the
+// css package in the browser apply without a server nonce.
+func applyDevCSP(h http.Header, devHost string, strictCSP bool, styleNonce string, csrStyleInline bool) {
 	sources := []string{"ws://127.0.0.1:*", "ws://localhost:*"}
 	if devHost != "" {
 		sources = []string{"'self'", "ws://" + devHost, "http://" + devHost, "ws://localhost:*", "ws://127.0.0.1:*"}
@@ -48,6 +50,8 @@ func applyDevCSP(h http.Header, devHost string, strictCSP bool, styleNonce strin
 		styleSrc := "'self'"
 		if styleNonce != "" {
 			styleSrc += " 'nonce-" + styleNonce + "'"
+		} else if csrStyleInline {
+			styleSrc += " 'unsafe-inline'"
 		}
 		h.Set(cspHeader, "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src "+styleSrc+
 			"; connect-src "+strings.Join(sources, " ")+"; worker-src 'self'; object-src 'none'; base-uri 'self'")

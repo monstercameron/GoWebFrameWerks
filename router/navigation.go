@@ -22,6 +22,7 @@ type navConfig struct {
 	replace     bool
 	scroll      bool
 	hasScroll   bool
+	scrollSaved bool
 	fromHistory bool
 	historyIdx  int
 	noSticky    bool

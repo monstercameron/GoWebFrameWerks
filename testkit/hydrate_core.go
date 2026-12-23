@@ -212,7 +212,7 @@ func (hy *hydrator) advanceSkippedScopesRaw(node view.Node, inRawText bool) {
 			hy.nextChildIdx++
 		}
 	case *view.SwitchNode:
-		if n != nil {
+		if n != nil && !n.Outlet {
 			hy.nextChildIdx++
 		}
 	case *view.ForNode:

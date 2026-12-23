@@ -12,6 +12,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
+	"github.com/monstercameron/GoWebFrameWerks/internal/routerbridge"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/internal/wasmel"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -314,8 +315,18 @@ func (em *eventManager) attachGlobal(ctx context.Context, gh view.GlobalEventHan
 	if target.IsUndefined() || target.IsNull() {
 		return
 	}
+	handler := gh.Handler
+	if isActive := routerbridge.ActiveGuard(ctx); isActive != nil && handler.Fn != nil {
+		origFn := handler.Fn
+		handler.Fn = func(data view.EventData) {
+			if !isActive() {
+				return
+			}
+			origFn(data)
+		}
+	}
 	owner, _ := rx.OwnerFromContext(ctx)
-	em.attachDirect(ctx, owner, target, gh.Handler)
+	em.attachDirect(ctx, owner, target, handler)
 	if gh.OnAttach != nil {
 		gh.OnAttach(ctx)
 	}

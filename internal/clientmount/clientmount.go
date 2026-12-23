@@ -198,7 +198,7 @@ func (p *Pages) Enter(res *router.MatchResult) context.Context {
 	if next == nil {
 		next = p.root.NewChild()
 	}
-	if prev := p.swap(next); prev != nil && prev != next {
+	if prev := p.swap(next); prev != nil && prev != next && res == nil {
 		prev.Dispose()
 	}
 	return p.pageContext(res, next)

@@ -50,7 +50,7 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ### Content Security Policy under `fw dev`
 
-The dev client of a page connects to the dev server, so `fw dev` adds to the page's policy what that needs: `'self'`, the dev server's address, `ws://localhost:*` and `ws://127.0.0.1:*`. They are appended to the `connect-src` the app sent, in every `Content-Security-Policy` and `Content-Security-Policy-Report-Only` header, and the hosts the app allows stay. Only `'none'` goes, because it does not combine with other sources. When a policy has no `connect-src`, the new one starts with the sources of its `default-src`. Nothing else in a policy changes. A page without a policy gets a strict default while `security.strictCSP` is on.
+The dev client of a page connects to the dev server, so `fw dev` adds to the page's policy what that needs: `'self'`, the dev server's address, `ws://localhost:*` and `ws://127.0.0.1:*`. They are appended to the `connect-src` the app sent, in every `Content-Security-Policy` and `Content-Security-Policy-Report-Only` header, and the hosts the app allows stay. Only `'none'` goes, because it does not combine with other sources. When a policy has no `connect-src`, the new one starts with the sources of its `default-src`. Nothing else in a policy changes. A page without a policy gets a strict default while `security.strictCSP` is on; when `features.ssrMode` is `"csr"` and the app server sends no `Content-Security-Policy` header, that default sets `style-src 'self' 'unsafe-inline'` so styles injected by the `css` package in the browser are not refused (an app that sends its own `Content-Security-Policy` keeps it as sent, and SSR modes keep strict `style-src 'self'`).
 
 Some HTML must be the same in dev and in production, such as untrusted content in a frame or a page whose lock-down a test checks. `fw dev` leaves these responses as the app sent them, with no dev client, no session token and no change to the policy:
 
@@ -75,7 +75,18 @@ The header reaches the browser in dev as it does in production, where nothing re
 
 ---
 
-## Migrating to v1.23.0
+## Migrating to v1.24.0
+
+Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
+
+- **Persistent `mux.Layout` shells.** Navigating between sibling or nested routes that share the same `mux.Layout` chain now keeps each shared outer layout's DOM nodes, `*rx.Owner`, reactive state, and head tags mounted instead of rebuilding and disposing them on every navigation. Dispose logic attached to a layout owner now runs only when leaving that layout or shutting down the app. For hosts using `Mux.Bind` directly, leaving a layout disposes cached `KeepAlive` pages inside it.
+- **`fw dev` default CSP in CSR mode.** When `features.ssrMode` is `"csr"` and the app server sends no `Content-Security-Policy` header, `fw dev` defaults `style-src` to `'self' 'unsafe-inline'` so browser-injected `css` styles apply. Send your own `Content-Security-Policy` header to override it; SSR modes keep strict `style-src 'self'`.
+- **Keyed list focus preservation.** Moving rows in `h.ForSlice` and `h.For` now uses `parent.moveBefore` (with `focus({ preventScroll: true })` fallback) so keyboard focus stays inside the moved row. In `testkit`, raw `setChildren` moves drop focus when a focused element moves, while keyed list reconciles preserve it.
+- **Overlay viewport insets.** `a11y.PositionOptions.Inset` (`a11y.EdgeInset{Top, Right, Bottom, Left}`) adds per-side viewport clearances on top of `Padding` for both flip overflow checks and cross-axis shift clamping.
+
+---
+
+## Migrating to v1.23.0 <!-- fw:history -->
 
 Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
 

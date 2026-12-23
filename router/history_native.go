@@ -124,6 +124,8 @@ func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
 	hc.appendEntryLocked(urlStr)
 }
 
+func (hc *historyController) saveScrollBeforeSwap() {}
+
 func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node, cfg navConfig) {
 	urlStr := formatURL(loc.Path, loc.RawQuery, loc.Hash)
 	hc.mu.Lock()
@@ -144,6 +146,10 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 
 	if cb != nil && res != nil && node != nil {
 		cb(res, node)
+	} else if node == nil && res != nil && res.KeepAlive {
+		if hc.rc != nil {
+			hc.rc.runReuseFocus()
+		}
 	}
 }
 

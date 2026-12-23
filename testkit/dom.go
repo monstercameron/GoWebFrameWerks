@@ -56,6 +56,11 @@ func newAnchorNode() *domNode {
 	return &domNode{kind: kindAnchor}
 }
 
+type headStackEntry struct {
+	seq   uint64
+	value string
+}
+
 // TestDOM is a reactive headless DOM tree for testing GoWebFrameWerks UIs
 // without a browser.
 type TestDOM struct {
@@ -70,6 +75,12 @@ type TestDOM struct {
 	captures           map[int]*domNode // pointerID -> element holding pointer capture
 	title              string
 	titleTmpl          string
+	headSeq            uint64
+	titleStack         []headStackEntry
+	titleTmplStack     []headStackEntry
+	metaStacks         map[string][]headStackEntry
+	headStacks         map[string][]headStackEntry
+	jsonldStacks       map[string][]uint64
 	dropEffect         string // last effect set by a drag handler
 	meta               map[string]string
 	globalEvents       map[string][]globalEventEntry

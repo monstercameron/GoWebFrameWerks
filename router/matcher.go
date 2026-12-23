@@ -30,6 +30,7 @@ type compiledRoute struct {
 	pattern           parsedPattern
 	page              PageFunc
 	layouts           []LayoutFunc
+	layoutIDs         []uint64
 	guards            []GuardFunc
 	keepAlive         bool
 	revalidateOnQuery []string

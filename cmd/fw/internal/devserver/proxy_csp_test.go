@@ -62,7 +62,7 @@ func TestApplyDevCSP(t *testing.T) {
 			for _, v := range tc.in {
 				h.Add("Content-Security-Policy", v)
 			}
-			applyDevCSP(h, "localhost:3000", tc.strict, "")
+			applyDevCSP(h, "localhost:3000", tc.strict, "", false)
 			if got := h.Values("Content-Security-Policy"); !slices.Equal(got, tc.want) {
 				t.Errorf("got  %q\nwant %q", got, tc.want)
 			}
@@ -75,7 +75,7 @@ func TestApplyDevCSP(t *testing.T) {
 func TestApplyDevCSPReportOnly(t *testing.T) {
 	h := http.Header{}
 	h.Set("Content-Security-Policy-Report-Only", "connect-src https://a.example")
-	applyDevCSP(h, "localhost:3000", true, "")
+	applyDevCSP(h, "localhost:3000", true, "", false)
 	if got, want := h.Get("Content-Security-Policy-Report-Only"), "connect-src https://a.example "+testDevSources; got != want {
 		t.Errorf("report-only: got %q, want %q", got, want)
 	}
@@ -155,4 +155,95 @@ func TestDevProxyLeavesRefusedPagesAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestApplyDevCSPCSROrSSR covers #258: in CSR mode without an app CSP header,
+// the dev proxy's default policy allows runtime styles injected by css; an
+// app-provided policy is preserved; SSR mode keeps strict style-src without
+// 'unsafe-inline'.
+func TestApplyDevCSPCSROrSSR(t *testing.T) {
+	const page = "<!doctype html><html><head></head><body>hi</body></html>"
+
+	t.Run("csr mode without app CSP allows css styles", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, page)
+		}))
+		t.Cleanup(upstream.Close)
+		front := httptest.NewServer(newAppProxyHandlerWithCSR(func() string { return upstream.URL }, nil, t.TempDir(), "", "", "tok", "localhost:3000", true, true, false, ""))
+		t.Cleanup(front.Close)
+
+		resp, err := http.Get(front.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got := resp.Header.Get("Content-Security-Policy")
+		if !strings.Contains(got, "style-src 'self' 'unsafe-inline'") {
+			t.Fatalf("CSR default CSP = %q, want style-src 'self' 'unsafe-inline'", got)
+		}
+	})
+
+	t.Run("csr mode with app CSP preserves app policy and merges connect-src", func(t *testing.T) {
+		const appCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'nonce-app'; object-src 'none'"
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", appCSP)
+			_, _ = io.WriteString(w, page)
+		}))
+		t.Cleanup(upstream.Close)
+		front := httptest.NewServer(newAppProxyHandlerWithCSR(func() string { return upstream.URL }, nil, t.TempDir(), "", "", "tok", "localhost:3000", true, true, false, ""))
+		t.Cleanup(front.Close)
+
+		resp, err := http.Get(front.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got := resp.Header.Get("Content-Security-Policy")
+		if !strings.Contains(got, "style-src 'self' 'nonce-app'") {
+			t.Fatalf("CSR app CSP lost style-src: got %q", got)
+		}
+		if strings.Contains(got, "unsafe-inline") {
+			t.Fatalf("CSR app CSP gained unsafe-inline: got %q", got)
+		}
+		if !strings.Contains(got, "connect-src "+testDevSources) {
+			t.Fatalf("CSR app CSP missing dev connect-src: got %q", got)
+		}
+	})
+
+	t.Run("ssr mode keeps strict default CSP without unsafe-inline", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, page)
+		}))
+		t.Cleanup(upstream.Close)
+		front := httptest.NewServer(newAppProxyHandlerWithCSR(func() string { return upstream.URL }, nil, t.TempDir(), "", "", "tok", "localhost:3000", true, false, false, ""))
+		t.Cleanup(front.Close)
+
+		resp, err := http.Get(front.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got := resp.Header.Get("Content-Security-Policy")
+		if !strings.Contains(got, "style-src 'self';") {
+			t.Fatalf("SSR default CSP = %q, want strict style-src 'self'", got)
+		}
+		if strings.Contains(got, "unsafe-inline") {
+			t.Fatalf("SSR default CSP must not contain unsafe-inline: got %q", got)
+		}
+	})
+
+	t.Run("ssr mode with style nonce keeps strict CSP with nonce", func(t *testing.T) {
+		h := http.Header{}
+		applyDevCSP(h, "localhost:3000", true, "abc123nonce", false)
+		got := h.Get("Content-Security-Policy")
+		if !strings.Contains(got, "style-src 'self' 'nonce-abc123nonce';") {
+			t.Fatalf("SSR nonced CSP = %q, want style-src 'self' 'nonce-abc123nonce'", got)
+		}
+		if strings.Contains(got, "unsafe-inline") {
+			t.Fatalf("SSR nonced CSP must not contain unsafe-inline: got %q", got)
+		}
+	})
 }

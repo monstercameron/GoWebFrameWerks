@@ -191,6 +191,19 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 		if n == nil {
 			return
 		}
+		if n.Outlet {
+			openM, closeM := findOutletMarkerPair(cur)
+			if openM == nil || closeM == nil || openM.parent != closeM.parent {
+				hy.mismatch("missing layout outlet markers")
+				if hy.recoverMismatch {
+					hy.dom.mountNode(ctx, parent, n)
+				}
+				return
+			}
+			hy.hydrateOutlet(ctx, openM, closeM, n)
+			cur.advancePast(closeM)
+			return
+		}
 		scope := hy.nextScope()
 		openM := hy.idx.openMarkers[scope]
 		closeM := hy.idx.closeMarkers[scope]

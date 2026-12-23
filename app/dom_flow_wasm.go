@@ -12,11 +12,69 @@ import (
 )
 
 func insertBeforeOrAppend(parent, child, beforeNode js.Value) {
+	if !jsNil(child) && child.Get("isConnected").Truthy() {
+		moveConnectedNode(parent, child, beforeNode)
+		return
+	}
 	if !jsNil(beforeNode) {
 		parent.Call("insertBefore", child, beforeNode)
 		return
 	}
 	parent.Call("appendChild", child)
+}
+
+// moveConnectedNode repositions an already-connected DOM node without losing
+// focus, inner scroll, CSS animations, or iframe state when possible.
+// It uses Element.prototype.moveBefore (Chromium 133+) when available, and
+// falls back to insertBefore/appendChild while restoring focus with
+// { preventScroll: true } if the move dropped document.activeElement.
+func moveConnectedNode(parent, child, beforeNode js.Value) {
+	if parent.Get("moveBefore").Type() == js.TypeFunction {
+		ref := js.Null()
+		if !jsNil(beforeNode) {
+			ref = beforeNode
+		}
+		moved := false
+		func() {
+			defer func() {
+				if recover() != nil {
+					moved = false
+				}
+			}()
+			parent.Call("moveBefore", child, ref)
+			moved = true
+		}()
+		if moved {
+			return
+		}
+	}
+
+	var doc, savedFocus js.Value
+	if d := parent.Get("ownerDocument"); !jsNil(d) {
+		doc = d
+	} else {
+		doc = js.Global().Get("document")
+	}
+	if !jsNil(doc) && child.Get("contains").Type() == js.TypeFunction {
+		active := doc.Get("activeElement")
+		if !jsNil(active) && child.Call("contains", active).Bool() {
+			savedFocus = active
+		}
+	}
+
+	if !jsNil(beforeNode) {
+		parent.Call("insertBefore", child, beforeNode)
+	} else {
+		parent.Call("appendChild", child)
+	}
+
+	if !jsNil(savedFocus) && savedFocus.Get("isConnected").Truthy() && !savedFocus.Equal(doc.Get("activeElement")) {
+		if savedFocus.Get("focus").Type() == js.TypeFunction {
+			opts := js.Global().Get("Object").New()
+			opts.Set("preventScroll", true)
+			savedFocus.Call("focus", opts)
+		}
+	}
 }
 
 func swapMountedBranch(
@@ -108,9 +166,16 @@ func mountSwitch(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Val
 	)
 
 	if parentOwner != nil {
+		if n.Outlet && n.OnOutletMount != nil {
+			if cleanup := n.OnOutletMount(); cleanup != nil {
+				parentOwner.OnCleanup(cleanup)
+			}
+		}
 		parentOwner.OnCleanup(func() {
 			swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, inSVG, nil)
 		})
+	} else if n.Outlet && n.OnOutletMount != nil {
+		_ = n.OnOutletMount()
 	}
 
 	watchSafe(ctx, rt, func(t *rx.Track) {
@@ -120,7 +185,11 @@ func mountSwitch(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Val
 		}
 		hasMounted = true
 		lastIdx = idx
-		swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, inSVG, renderFn)
+		branchCtxBase := ctx
+		if n.Outlet && n.OutletBranchContext != nil {
+			branchCtxBase = n.OutletBranchContext(ctx)
+		}
+		swapMountedBranch(branchCtxBase, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, inSVG, renderFn)
 	})
 
 	return mountedRange{nodes: []js.Value{endMarker}}

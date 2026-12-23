@@ -17,6 +17,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/routerbridge"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/router"
@@ -495,6 +496,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 		defer run.end()
 	}
 	loadStart := time.Now()
+	routerbridge.EnableLayoutOutlets(matchRes)
 	shellNode, renderErr := matchRes.Render(reqCtx)
 	run.loaded(loadStart)
 	if renderErr != nil && !matchRes.Denied {

@@ -4,6 +4,18 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.24.0 — Persistent Layouts, Keyed Focus, CSR Dev CSP, and Overlay Insets (`2026-12-23`)
+
+- Persistent layouts (#259). Each `Mux.Layout` layer now receives a monotonic `layoutID` on `muxRoot`. Client contexts bound via `mux.Bind` enable persistent layouts and keep a slice of `layoutFrame`s (`id`, `owner`, `slot`, `outlet`). On navigation, `commonLayoutPrefix` skips re-executing shared outer `LayoutFunc`s, swaps only the innermost shared slot inside `onCommit` (preserving scroll-save-before-swap, scroll-restore-after-swap, and `WithA11yFocus`), and disposes diverging inner layouts and leaf pages.
+- Zero SSR scope drift (#259). Wrapping layout outlets in plain `view.SwitchNode`s shifted every SSR scope number inside a layout down by one level. Marking outlet switches with `SwitchNode.Outlet` emits `<!--$o-->`/`<!--/$o-->` matched by nesting depth without incrementing `nextChildIdx` or forking `scopePrefix`.
+- Per-owner head cleanup (#259). Persistent layouts and leaf pages hold owner-tagged entries on per-key stacks for every head directive (`title`, `titleTemplate`, `bindTitle`, `meta`, `property`, `metaMedia`, `canonical`, `alternate`, `link`, `preload`, and refcounted `jsonld`) so disposing a page cleans up all of its head tags and restores any still-live outer layout defaults.
+- `KeepAlive()` rough edges (#259). `kaTryReuse` now saves scroll before `setLocation` (preventing synchronous `h.Key` swaps from clamping `scrollY`), fires `WithA11yFocus` reuse callbacks via `internal/routerbridge` without bumping `onCommit`, caches only unwrapped leaf nodes (never double-wrapping layouts), evicts cached entries when leaving their enclosing layout chain, and gates global listeners via `internal/routerbridge.ActiveGuard(ctx)` so inactive `KeepAlive()` shortcuts stay quiet while persistent layout shortcuts stay active.
+- Keyed list focus (#255). `insertBeforeOrAppend` calls `parent.moveBefore(child, ref)` (with `null` for appends) when a connected node is repositioned and the browser supports it, falling back to `insertBefore`/`appendChild` with `activeElement.focus({ preventScroll: true })`. The JS DOM bridge's `swapRows` in `cmd/fw/internal/builder/builder.go` mirrors this exact behavior. `testkit`'s `setChildrenLocked` simulates focus drop on raw moves while `moveChildren` preserves focus across keyed list moves.
+- CSR dev server CSP (#258). `rewriteDevHTMLResponse` now passes `csrMode` (true when `features.ssrMode` is `"csr"`) to `applyDevCSP`, setting `style-src 'self' 'unsafe-inline'` only when the app server sent no `Content-Security-Policy` header and no `styleNonce` is active. SSR modes and app-provided policies remain strict.
+- Overlay viewport insets. Added comparable `a11y.EdgeInset` and `a11y.PositionOptions.Inset` so callers (such as fixed bottom bars) can reserve per-side clearances on top of `Padding` in `ComputeOverlayPosition` without breaking Go/apidiff MINOR compatibility.
+
+---
+
 ## v1.23.1 — Generic Code Compiled Once (`2026-12-23`)
 
 - Go compiles a generic function again for every type with another memory layout, so locking, dirty checks and key maps were repeated for each `Memo`, `Field` and `KeyedList` type (#251). They moved to structs without type parameters, or with only the key type. What is left per type reads, writes and compares a value. With 110 types the Wasm file went from 8,093,423 to 5,466,064 bytes, and from 1,242,230 to 1,053,491 with gzip.

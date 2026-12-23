@@ -19,7 +19,7 @@ type modalPendingCommit interface {
 	// commitOpenLocked opens the modal. The caller then runs cleanup, which
 	// disposes a modal that this one replaces, and signals, which sets the modal
 	// signals, in the batch that sets the location.
-	commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, pushedHist bool) (cleanup, signals func())
+	commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, modalLayouts []layoutFrame, pushedHist bool) (cleanup, signals func())
 }
 
 type modalController interface {
@@ -51,13 +51,39 @@ func (p *modalPending) wrapNode(path string, modalNode h.Node) h.Node {
 	return wrapModalOverlay(path, p.bgNode, modalNode)
 }
 
-func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, pushedHist bool) (cleanup, signals func()) {
+func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, modalLayouts []layoutFrame, pushedHist bool) (cleanup, signals func()) {
 	ms := ensureModalStateLocked(c)
 	var prevModalOwn *rx.Owner
 	var prevModalLC lifecycleController
-	if ms.activeSig.Peek() {
+	var prevModalLayouts []layoutFrame
+	var prevBgLayoutDomOwner *rx.Owner
+	var prevBgPageDomOwner *rx.Owner
+	wasOpen := ms.activeSig.Peek()
+	if wasOpen {
 		prevModalOwn = ms.modalOwner
 		prevModalLC = ms.modalLC
+		prevModalLayouts = ms.modalLayouts
+	} else {
+		ms.bgLayouts = c.activeLayouts
+		c.activeLayouts = nil
+		if len(ms.bgLayouts) > 0 && ms.bgLayouts[0].domOwner != nil {
+			prevBgLayoutDomOwner = ms.bgLayouts[0].domOwner
+			ms.bgLayouts[0].domOwner = nil
+		}
+		if c.activeDOMOwner != nil {
+			prevBgPageDomOwner = c.activeDOMOwner
+			c.activeDOMOwner = nil
+		}
+		if c.keepAlivePattern != "" {
+			if entries := c.kaEntriesLocked(); entries != nil {
+				if e := entries[c.keepAlivePattern]; e != nil && e.owner == p.bgOwner && e.domOwner != nil {
+					if prevBgPageDomOwner == nil {
+						prevBgPageDomOwner = e.domOwner
+					}
+					e.domOwner = nil
+				}
+			}
+		}
 	}
 	ms.bgLoc = cloneLocation(p.bgLoc)
 	ms.bgURL = p.bgURL
@@ -68,10 +94,12 @@ func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc life
 	ms.bgRoute = p.bgRoute
 	ms.modalOwner = pageOwner
 	ms.modalLC = lc
+	ms.modalLayouts = modalLayouts
 	ms.pushedHist = pushedHist
 	c.activePageOwner = pageOwner
 	c.activeLifecycle = lc
 	c.activeNode = node
+	c.activeRootNode = node
 	if lc != nil {
 		c.revalidator = lc.getRevalidator()
 	} else {
@@ -80,13 +108,22 @@ func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc life
 	c.keepAlivePattern = ""
 	activeSig, bgPathSig := ms.activeSig, ms.bgPathSig
 	cleanup = func() {
-		// Dispose only a replaced previous modal, NEVER the preserved background route!
+		// Dispose only a replaced previous modal and the cleared DOM mount owner
+		// of the background layout; NEVER dispose the preserved background route
+		// or its persistent layout owner!
 		if prevModalLC != nil && prevModalLC != lc && prevModalLC != p.bgLC {
 			prevModalLC.deactivate()
 			prevModalLC.clear()
 		}
 		if prevModalOwn != nil && prevModalOwn != pageOwner && prevModalOwn != p.bgOwner {
 			prevModalOwn.Dispose()
+		}
+		disposeLayoutFrames(prevModalLayouts)
+		if prevBgLayoutDomOwner != nil {
+			prevBgLayoutDomOwner.Dispose()
+		}
+		if prevBgPageDomOwner != nil && prevBgPageDomOwner != prevBgLayoutDomOwner {
+			prevBgPageDomOwner.Dispose()
 		}
 	}
 	return cleanup, func() {
@@ -96,18 +133,20 @@ func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc life
 }
 
 type modalState struct {
-	activeSig  *rx.Signal[bool]
-	bgPathSig  *rx.Signal[string]
-	bgURL      string
-	bgLoc      Location
-	bgOwner    *rx.Owner
-	bgLC       lifecycleController
-	bgNode     h.Node
-	bgPattern  string
-	bgRoute    *compiledRoute
-	modalOwner *rx.Owner
-	modalLC    lifecycleController
-	pushedHist bool
+	activeSig    *rx.Signal[bool]
+	bgPathSig    *rx.Signal[string]
+	bgURL        string
+	bgLoc        Location
+	bgOwner      *rx.Owner
+	bgLC         lifecycleController
+	bgNode       h.Node
+	bgPattern    string
+	bgRoute      *compiledRoute
+	bgLayouts    []layoutFrame
+	modalOwner   *rx.Owner
+	modalLC      lifecycleController
+	modalLayouts []layoutFrame
+	pushedHist   bool
 }
 
 func ensureModalStateLocked(c *Context) *modalState {
@@ -137,12 +176,15 @@ func (ms *modalState) disposeLocked(_ *Context, activeOwner *rx.Owner, activeLC 
 	}
 	modalBgOwner, modalBgLC := ms.bgOwner, ms.bgLC
 	modalOwn, modalOwnLC := ms.modalOwner, ms.modalLC
+	modalLayouts, bgLayouts := ms.modalLayouts, ms.bgLayouts
 	ms.bgOwner = nil
 	ms.bgLC = nil
 	ms.bgNode = nil
 	ms.bgRoute = nil
+	ms.bgLayouts = nil
 	ms.modalOwner = nil
 	ms.modalLC = nil
+	ms.modalLayouts = nil
 	return func() {
 		if modalOwnLC != nil && modalOwnLC != activeLC {
 			modalOwnLC.deactivate()
@@ -151,6 +193,7 @@ func (ms *modalState) disposeLocked(_ *Context, activeOwner *rx.Owner, activeLC 
 		if modalOwn != nil && modalOwn != activeOwner {
 			modalOwn.Dispose()
 		}
+		disposeLayoutFrames(modalLayouts)
 		if modalBgLC != nil && modalBgLC != activeLC && modalBgLC != modalOwnLC {
 			modalBgLC.deactivate()
 			modalBgLC.clear()
@@ -158,6 +201,7 @@ func (ms *modalState) disposeLocked(_ *Context, activeOwner *rx.Owner, activeLC 
 		if modalBgOwner != nil && modalBgOwner != activeOwner && modalBgOwner != modalOwn {
 			modalBgOwner.Dispose()
 		}
+		disposeLayoutFrames(bgLayouts)
 	}
 }
 
@@ -167,12 +211,15 @@ func (ms *modalState) leaveLocked(_ *Context, pageOwner *rx.Owner, lc lifecycleC
 	}
 	prevModalOwn, prevModalLC := ms.modalOwner, ms.modalLC
 	prevBgOwn, prevBgLC := ms.bgOwner, ms.bgLC
+	prevModalLayouts, prevBgLayouts := ms.modalLayouts, ms.bgLayouts
 	ms.bgOwner = nil
 	ms.bgLC = nil
 	ms.bgNode = nil
 	ms.bgRoute = nil
+	ms.bgLayouts = nil
 	ms.modalOwner = nil
 	ms.modalLC = nil
+	ms.modalLayouts = nil
 	ms.bgURL = ""
 	ms.bgLoc = Location{}
 	ms.bgPattern = ""
@@ -185,6 +232,7 @@ func (ms *modalState) leaveLocked(_ *Context, pageOwner *rx.Owner, lc lifecycleC
 		if prevModalOwn != nil && prevModalOwn != pageOwner && prevModalOwn != prevOwner {
 			prevModalOwn.Dispose()
 		}
+		disposeLayoutFrames(prevModalLayouts)
 		if prevBgLC != nil && prevBgLC != lc && prevBgLC != prevLC {
 			prevBgLC.deactivate()
 			prevBgLC.clear()
@@ -192,6 +240,7 @@ func (ms *modalState) leaveLocked(_ *Context, pageOwner *rx.Owner, lc lifecycleC
 		if prevBgOwn != nil && prevBgOwn != pageOwner && prevBgOwn != prevOwner {
 			prevBgOwn.Dispose()
 		}
+		disposeLayoutFrames(prevBgLayouts)
 	}
 	return cleanup, ms.setClosed
 }
@@ -214,23 +263,45 @@ func (ms *modalState) tryRestore(c *Context, targetPath, targetQuery, targetHash
 	bgNode := ms.bgNode
 	bgPattern := ms.bgPattern
 	bgRoute := ms.bgRoute
+	bgLayouts := ms.bgLayouts
 	modalOwner := ms.modalOwner
 	modalLC := ms.modalLC
+	modalLayouts := ms.modalLayouts
 
 	ms.bgOwner = nil
 	ms.bgLC = nil
 	ms.bgNode = nil
 	ms.bgRoute = nil
+	ms.bgLayouts = nil
 	ms.modalOwner = nil
 	ms.modalLC = nil
+	ms.modalLayouts = nil
 	ms.bgURL = ""
 	ms.bgLoc = Location{}
 	ms.bgPattern = ""
 	ms.pushedHist = false
 
+	var outerBgOwner *rx.Owner
+	var bgDOMOwner *rx.Owner
+	if len(bgLayouts) > 0 {
+		if bgLayouts[0].owner != nil && !bgLayouts[0].owner.Disposed() {
+			bgLayouts[0].domOwner = bgLayouts[0].owner.NewChild()
+			outerBgOwner = bgLayouts[0].domOwner
+		}
+	} else if bgOwner != nil && !bgOwner.Disposed() {
+		bgDOMOwner = bgOwner.NewChild()
+		if bgPattern != "" {
+			if e := c.kaEntriesLocked()[bgPattern]; e != nil && e.owner == bgOwner {
+				e.domOwner = bgDOMOwner
+			}
+		}
+	}
 	c.activePageOwner = bgOwner
+	c.activeDOMOwner = bgDOMOwner
 	c.activeLifecycle = bgLC
 	c.activeNode = bgNode
+	c.activeRootNode = bgNode
+	c.activeLayouts = bgLayouts
 	c.keepAlivePattern = bgPattern
 	c.pendingHeld = nil
 	c.pendingHeldPath = ""
@@ -252,26 +323,33 @@ func (ms *modalState) tryRestore(c *Context, targetPath, targetQuery, targetHash
 	if modalOwner != nil && modalOwner != bgOwner {
 		modalOwner.Dispose()
 	}
+	disposeLayoutFrames(modalLayouts)
 	bgLoc.RawQuery = targetQuery
 	bgLoc.Hash = targetHash
 	c.setArrival(cfg.arrival())
 	c.arrive(nil, bgLoc, ms.setClosed, bgOwner)
 	if hc != nil {
 		var bgPage PageFunc
-		var bgLayouts []LayoutFunc
+		var bgLayoutsFn []LayoutFunc
+		var bgLayoutIDs []uint64
 		if bgRoute != nil {
 			bgPage = bgRoute.page
-			bgLayouts = bgRoute.layouts
+			bgLayoutsFn = bgRoute.layouts
+			bgLayoutIDs = bgRoute.layoutIDs
 		}
 		hc.commit(bgLoc, &MatchResult{
-			Location:  bgLoc,
-			Page:      bgPage,
-			Layouts:   bgLayouts,
-			Status:    200,
-			Context:   c,
-			pageOwner: bgOwner,
-			lifecycle: bgLC,
-			node:      bgNode,
+			Location:          bgLoc,
+			Page:              bgPage,
+			Layouts:           bgLayoutsFn,
+			layoutIDs:         bgLayoutIDs,
+			sharedLayoutDepth: 0,
+			outerLayoutOwner:  outerBgOwner,
+			mountOwner:        bgDOMOwner,
+			Status:            200,
+			Context:           c,
+			pageOwner:         bgOwner,
+			lifecycle:         bgLC,
+			node:              bgNode,
 		}, bgNode, cfg)
 	}
 	return bgLoc.Path, true
@@ -285,7 +363,10 @@ func (m *modalRouteOps) prepare(c *Context, cur Location, res *MatchResult) moda
 	fromLoc := cur
 	bgOwn := c.activePageOwner
 	bgLC := c.activeLifecycle
-	bgNode := c.activeNode
+	bgNode := c.activeRootNode
+	if bgNode == nil {
+		bgNode = c.activeNode
+	}
 	bgPat := c.keepAlivePattern
 	if ms, ok := c.modal.(*modalState); ok && ms != nil && ms.activeSig.Peek() && ms.bgLoc.Path != "" {
 		fromLoc = ms.bgLoc

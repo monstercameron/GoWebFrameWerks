@@ -212,21 +212,27 @@ func TestMountAppLayoutsNavigationAndHistory(t *testing.T) {
 		t.Fatalf("log = %v, want %v", log, want)
 	}
 
-	// A click in the page replaces it, through nested outlets, and disposes it.
+	// A click in the page swaps the outlet inside the persistent outer layout.
 	dom.ByRole("button", "two").Click()
 	wantText(t, dom, "outer[inner[item2?two]]")
 	if fields := dom.QueryAll("#field"); len(fields) != 1 || fields[0].Value() != "" {
 		t.Fatalf("the old page is still in the TestDOM: %s", dom.HTML())
 	}
-	for _, want := range []string{"-one", "-outer", "+item"} {
+	for _, want := range []string{"-one", "+item"} {
 		if !slices.Contains(log, want) {
 			t.Fatalf("log = %v, want it to contain %s", log, want)
 		}
 	}
+	if slices.Contains(log, "-outer") {
+		t.Fatalf("outer layout must stay mounted across nested navigation; log = %v", log)
+	}
 
-	// The head of the old page goes with it.
+	// Leaving the layout disposes it and clears the page head.
 	dom.Router().Navigate("/bare")
 	wantText(t, dom, "bare")
+	if !slices.Contains(log, "-outer") {
+		t.Fatalf("outer layout must dispose when leaving to /bare; log = %v", log)
+	}
 	if got := dom.Title(); got != "" {
 		t.Fatalf("Title() on a page without one = %q, want empty", got)
 	}

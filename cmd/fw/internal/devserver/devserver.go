@@ -233,7 +233,8 @@ func (s *Server) upstreamStarting() bool {
 // appProxy returns the handler for application pages. devHost and browserToken
 // feed the dev CSP and the dev meta tags; an empty browserToken emits no dev markers.
 func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http.Handler {
-	return s.buildFailureHandler(newAppProxyHandler(
+	csrMode := strings.EqualFold(strings.TrimSpace(s.opts.Config.Features.SSRMode), "csr")
+	return s.buildFailureHandler(newAppProxyHandlerWithCSR(
 		s.upstreamURL,
 		s.upstreamStarting,
 		s.opts.ProjectDir,
@@ -242,6 +243,7 @@ func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http
 		browserToken,
 		devHost,
 		s.opts.Config.Security.StrictCSP,
+		csrMode,
 		stateSnapshot,
 		s.opts.Config.Security.CrossOriginIsolation,
 		s.pageStatus,

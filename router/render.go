@@ -49,6 +49,7 @@ func (r *MatchResult) renderFallbackNotFound(ctx context.Context, rc *Context) h
 
 func (r *MatchResult) handleRenderErr(ctx context.Context, rc *Context, err error) (h.Node, error) {
 	rc.clearHeld()
+	r.sharedLayoutDepth = 0
 	isNF := r.ext != nil && r.ext.isNotFoundErr(err)
 	if !isNF {
 		if fc, ok := err.(interface{ FWCode() string }); ok && fc.FWCode() == notFoundWarnCode {
@@ -102,6 +103,11 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 	if r == nil {
 		return h.None(), nil
 	}
+	r.newLayoutFrames = nil
+	r.outerLayoutOwner = nil
+	r.innerNode = nil
+	r.slotNode = nil
+	r.slotIsLayout = false
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -152,10 +158,12 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 
 func (r *MatchResult) renderBody(ctx context.Context, rc *Context) (h.Node, error) {
 	if r.Denied {
+		r.sharedLayoutDepth = 0
 		return r.renderError(ctx, rc, r.DenyErr), r.DenyErr
 	}
 
 	if r.NotFound {
+		r.sharedLayoutDepth = 0
 		nfNode := r.renderFallbackNotFound(ctx, rc)
 		r.node = nfNode
 		return nfNode, nil
@@ -177,6 +185,7 @@ func (r *MatchResult) renderBody(ctx context.Context, rc *Context) (h.Node, erro
 			rc.clearHeld()
 			r.NotFound = true
 			r.Status = 404
+			r.sharedLayoutDepth = 0
 			nfNode := r.renderFallbackNotFound(ctx, rc)
 			r.node = nfNode
 			return nfNode, nil
@@ -194,14 +203,8 @@ func (r *MatchResult) renderBody(ctx context.Context, rc *Context) (h.Node, erro
 		node = r.ext.wrapNode(ctx, rc, node)
 	}
 
-	for i := len(r.Layouts) - 1; i >= 0; i-- {
-		if r.Layouts[i] != nil {
-			node = r.Layouts[i](ctx, rc, node)
-			if node == nil {
-				node = h.None()
-			}
-		}
-	}
+	r.innerNode = node
+	node = r.buildLayoutChain(ctx, rc, node)
 	r.node = node
 	return node, nil
 }

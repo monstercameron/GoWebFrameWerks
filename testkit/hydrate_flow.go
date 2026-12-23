@@ -74,8 +74,48 @@ func (h *hydrator) hydrateCond(ctx context.Context, scope string, openM, closeM 
 	})
 }
 
+func findOutletMarkerPair(cur *childCursor) (openM, closeM *domNode) {
+	if cur == nil || cur.parent == nil {
+		return nil, nil
+	}
+	depth := 0
+	for i := cur.pos; i < len(cur.parent.children); i++ {
+		c := cur.parent.children[i]
+		if c == nil || c.kind != kindComment {
+			continue
+		}
+		if c.text == "$o" {
+			if depth == 0 {
+				openM = c
+			}
+			depth++
+			continue
+		}
+		if c.text == "/$o" && depth > 0 {
+			depth--
+			if depth == 0 {
+				return openM, c
+			}
+		}
+	}
+	return nil, nil
+}
+
+func (h *hydrator) hydrateOutlet(ctx context.Context, openM, closeM *domNode, n *view.SwitchNode) {
+	h.hydrateSwitchWithScope(ctx, h.scopePrefix, openM, closeM, n, true)
+}
+
 func (h *hydrator) hydrateSwitch(ctx context.Context, scope string, openM, closeM *domNode, n *view.SwitchNode) {
+	h.hydrateSwitchWithScope(ctx, scope, openM, closeM, n, false)
+}
+
+func (h *hydrator) hydrateSwitchWithScope(ctx context.Context, scope string, openM, closeM *domNode, n *view.SwitchNode, reuseSub bool) {
 	parentOwner, _ := rx.OwnerFromContext(ctx)
+	if n.Outlet && n.OnOutletMount != nil {
+		if cleanup := n.OnOutletMount(); cleanup != nil && parentOwner != nil {
+			parentOwner.OnCleanup(cleanup)
+		}
+	}
 	var (
 		branchOwner *rx.Owner
 		hasBranch   bool
@@ -91,12 +131,19 @@ func (h *hydrator) hydrateSwitch(ctx context.Context, scope string, openM, close
 		_, branchOwner = rx.NewRootContext(ctx)
 	}
 	branchCtx := rx.WithOwner(ctx, branchOwner)
+	if n.Outlet && n.OutletBranchContext != nil {
+		branchCtx = n.OutletBranchContext(branchCtx)
+	}
 	lastIdx = initIdx
 	hasBranch = true
 	if initFn != nil {
-		sub := h.fork(scope)
-		sub.hydrateNode(branchCtx, openM.parent, newCursorBetween(openM, closeM), initFn(branchCtx))
-		h.mergeWarns(sub)
+		if reuseSub {
+			h.hydrateNode(branchCtx, openM.parent, newCursorBetween(openM, closeM), initFn(branchCtx))
+		} else {
+			sub := h.fork(scope)
+			sub.hydrateNode(branchCtx, openM.parent, newCursorBetween(openM, closeM), initFn(branchCtx))
+			h.mergeWarns(sub)
+		}
 	}
 
 	rx.WatchSync(ctx, func(t *rx.Track) {
@@ -114,6 +161,9 @@ func (h *hydrator) hydrateSwitch(ctx context.Context, scope string, openM, close
 			branchCtx = rx.WithOwner(ctx, branchOwner)
 		} else {
 			branchCtx, branchOwner = rx.NewRootContext(ctx)
+		}
+		if n.Outlet && n.OutletBranchContext != nil {
+			branchCtx = n.OutletBranchContext(branchCtx)
 		}
 		anchor := newAnchorNode()
 		if fn != nil {
@@ -179,7 +229,7 @@ func (h *hydrator) hydrateFor(ctx context.Context, scope string, openM, closeM *
 			container = h.adoptForRows(openM, closeM, rowEnd, rowOpens, rec.active)
 		}
 		rec.reconcile(curRows, func(children []*domNode) {
-			h.dom.setChildren(container, children)
+			h.dom.moveChildren(container, children)
 		})
 	})
 }

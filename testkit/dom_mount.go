@@ -148,6 +148,11 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		d.appendChild(parent, anchor)
 
 		parentOwner, _ := rx.OwnerFromContext(ctx)
+		if n.Outlet && n.OnOutletMount != nil {
+			if cleanup := n.OnOutletMount(); cleanup != nil && parentOwner != nil {
+				parentOwner.OnCleanup(cleanup)
+			}
+		}
 		var (
 			branchOwner *rx.Owner
 			hasBranch   bool
@@ -176,6 +181,9 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 					childCtx = rx.WithOwner(ctx, branchOwner)
 				} else {
 					childCtx, branchOwner = rx.NewRootContext(ctx)
+				}
+				if n.Outlet && n.OutletBranchContext != nil {
+					childCtx = n.OutletBranchContext(childCtx)
 				}
 				d.mountNode(childCtx, stage, renderFn(childCtx))
 			}

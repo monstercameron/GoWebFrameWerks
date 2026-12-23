@@ -84,14 +84,58 @@ func (sc *scopeCursor) hydrateCond(ctx context.Context, n *view.CondNode, isLast
 	return nil
 }
 
+func (sc *scopeCursor) findOutletMarkerPair() (openC, closeC js.Value, ok bool) {
+	start := sc.cur
+	if !sc.cursorValid || jsNil(start) {
+		if !jsNil(sc.parentEl) {
+			start = sc.parentEl.Get("firstChild")
+		}
+	}
+	depth := 0
+	for cur := start; !jsNil(cur); cur = cur.Get("nextSibling") {
+		if jsInt(cur.Get("nodeType")) != 8 {
+			continue
+		}
+		txt := cur.Get("nodeValue").String()
+		if txt == "$o" {
+			if depth == 0 {
+				openC = cur
+			}
+			depth++
+			continue
+		}
+		if txt == "/$o" && depth > 0 {
+			depth--
+			if depth == 0 {
+				sc.cur = cur.Get("nextSibling")
+				sc.cursorValid = !jsNil(sc.cur)
+				return openC, cur, true
+			}
+		}
+	}
+	return js.Undefined(), js.Undefined(), false
+}
+
 func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode, isLast bool) error {
 	if n.Eval == nil {
 		return nil
 	}
-	scope := sc.nextScope()
-	openC, closeC, ok := sc.findMarkerPair(scope, scope, isLast)
-	if !ok {
-		return newHydrateMismatch(scope, "switch-markers", "missing", "missing SwitchNode markers at scope "+scope)
+	var (
+		scope         string
+		openC, closeC js.Value
+		ok            bool
+	)
+	if n.Outlet {
+		openC, closeC, ok = sc.findOutletMarkerPair()
+		if !ok {
+			return newHydrateMismatch("o", "switch-markers", "missing", "missing layout outlet markers")
+		}
+	} else {
+		scope = sc.nextScope()
+		openC, closeC, ok = sc.findMarkerPair(scope, scope, isLast)
+		if !ok {
+			return newHydrateMismatch(scope, "switch-markers", "missing", "missing SwitchNode markers at scope "+scope)
+		}
 	}
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
@@ -102,6 +146,11 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode, is
 	)
 
 	if parentOwner != nil {
+		if n.Outlet && n.OnOutletMount != nil {
+			if cleanup := n.OnOutletMount(); cleanup != nil {
+				parentOwner.OnCleanup(cleanup)
+			}
+		}
 		parentOwner.OnCleanup(func() {
 			if branchOwner != nil {
 				branchOwner.Dispose()
@@ -109,6 +158,8 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode, is
 			}
 			removeBetweenMarkers(openC, closeC)
 		})
+	} else if n.Outlet && n.OnOutletMount != nil {
+		_ = n.OnOutletMount()
 	}
 
 	watchSafe(ctx, sc.rt, func(t *rx.Track) {
@@ -121,9 +172,25 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode, is
 			}
 			branchOwner = parentOwner.NewChild()
 			branchCtx := rx.WithOwner(ctx, branchOwner)
-			sub := sc.forkWithCursor(scope, sc.parentEl, openC.Get("nextSibling"))
+			if n.Outlet && n.OutletBranchContext != nil {
+				branchCtx = n.OutletBranchContext(branchCtx)
+			}
+			var sub *scopeCursor
+			if n.Outlet {
+				sub = sc.forkWithCursor(sc.scopePrefix, sc.parentEl, openC.Get("nextSibling"))
+				sub.nextChildIdx = sc.nextChildIdx
+				sub.nextPortalID = sc.nextPortalID
+				sub.nextAwaitIdx = sc.nextAwaitIdx
+			} else {
+				sub = sc.forkWithCursor(scope, sc.parentEl, openC.Get("nextSibling"))
+			}
 			if err := sub.hydrateNode(branchCtx, renderFn(branchCtx), true); err != nil {
-				branchOwner, _ = hydrateFallbackRemount(ctx, sc.rt, parentOwner, branchOwner, openC, closeC, scope, err, renderFn)
+				branchOwner, _ = hydrateFallbackRemount(branchCtx, sc.rt, parentOwner, branchOwner, openC, closeC, scope, err, renderFn)
+			}
+			if n.Outlet {
+				sc.nextChildIdx = sub.nextChildIdx
+				sc.nextPortalID = sub.nextPortalID
+				sc.nextAwaitIdx = sub.nextAwaitIdx
 			}
 			return
 		}
@@ -142,6 +209,9 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode, is
 		}
 		branchOwner = parentOwner.NewChild()
 		branchCtx := rx.WithOwner(ctx, branchOwner)
+		if n.Outlet && n.OutletBranchContext != nil {
+			branchCtx = n.OutletBranchContext(branchCtx)
+		}
 		_, _ = mountNodeInParent(branchCtx, sc.rt, closeC.Get("parentNode"), closeC, renderFn(branchCtx))
 	})
 

@@ -76,13 +76,41 @@ type Rect struct {
 	X, Y, Width, Height float64
 }
 
+// EdgeInset holds per-side viewport clearances in CSS pixels. Each side is
+// added to PositionOptions.Padding when computing flip and shift bounds;
+// negative, NaN, or infinite values are treated as 0.
+type EdgeInset struct {
+	Top, Right, Bottom, Left float64
+}
+
+func (e EdgeInset) clamped() EdgeInset {
+	return EdgeInset{
+		Top:    safeInset(e.Top),
+		Right:  safeInset(e.Right),
+		Bottom: safeInset(e.Bottom),
+		Left:   safeInset(e.Left),
+	}
+}
+
+func safeInset(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
+	}
+	return v
+}
+
 // PositionOptions configures viewport-aware overlay positioning.
 type PositionOptions struct {
 	Placement Placement
 	Offset    float64
 	Padding   float64
-	Flip      bool
-	Shift     bool
+	// Inset adds per-side viewport clearances on top of Padding (for example,
+	// Bottom for a fixed bottom bar) for both flip overflow checks and
+	// cross-axis shift clamping. Negative, NaN, or infinite sides are treated
+	// as 0.
+	Inset EdgeInset
+	Flip  bool
+	Shift bool
 	// Logical makes Placement follow the popup's text direction: in a
 	// right-to-left context the start and end placements trade sides, so
 	// BottomStart aligns the popup with the anchor's right edge and Left and
@@ -163,12 +191,18 @@ func ComputeOverlayPosition(anchor, popup, viewport Rect, opts PositionOptions) 
 	flipped := false
 	shifted := false
 
+	inset := opts.Inset.clamped()
+	padTop := opts.Padding + inset.Top
+	padRight := opts.Padding + inset.Right
+	padBottom := opts.Padding + inset.Bottom
+	padLeft := opts.Padding + inset.Left
+
 	if opts.Flip && hasAxisSize(viewport, placement) {
-		curOverflow := mainAxisOverflow(x, y, popup, viewport, placement, opts.Padding)
+		curOverflow := mainAxisOverflow(x, y, popup, viewport, placement, padTop, padRight, padBottom, padLeft)
 		if curOverflow > 0 {
 			opp := oppositePlacement(placement)
 			fx, fy := rawPlacementCoords(anchor, popup, opp, opts.Offset)
-			oppOverflow := mainAxisOverflow(fx, fy, popup, viewport, opp, opts.Padding)
+			oppOverflow := mainAxisOverflow(fx, fy, popup, viewport, opp, padTop, padRight, padBottom, padLeft)
 			if oppOverflow < curOverflow {
 				x, y = fx, fy
 				placement = opp
@@ -180,8 +214,8 @@ func ComputeOverlayPosition(anchor, popup, viewport Rect, opts PositionOptions) 
 	if opts.Shift {
 		if isVerticalPlacement(placement) {
 			if viewport.Width > 0 {
-				minX := viewport.X + opts.Padding
-				maxX := viewport.X + viewport.Width - popup.Width - opts.Padding
+				minX := viewport.X + padLeft
+				maxX := viewport.X + viewport.Width - popup.Width - padRight
 				if maxX < minX {
 					maxX = minX
 				}
@@ -192,8 +226,8 @@ func ComputeOverlayPosition(anchor, popup, viewport Rect, opts PositionOptions) 
 				}
 			}
 		} else if viewport.Height > 0 {
-			minY := viewport.Y + opts.Padding
-			maxY := viewport.Y + viewport.Height - popup.Height - opts.Padding
+			minY := viewport.Y + padTop
+			maxY := viewport.Y + viewport.Height - popup.Height - padBottom
 			if maxY < minY {
 				maxY = minY
 			}
@@ -320,17 +354,17 @@ func rawPlacementCoords(anchor, popup Rect, p Placement, offset float64) (x, y f
 	}
 }
 
-func mainAxisOverflow(x, y float64, popup, viewport Rect, p Placement, padding float64) float64 {
+func mainAxisOverflow(x, y float64, popup, viewport Rect, p Placement, padTop, padRight, padBottom, padLeft float64) float64 {
 	var ov float64
 	switch p {
 	case BottomStart, Bottom, BottomEnd:
-		ov = (y + popup.Height) - (viewport.Y + viewport.Height - padding)
+		ov = (y + popup.Height) - (viewport.Y + viewport.Height - padBottom)
 	case TopStart, Top, TopEnd:
-		ov = (viewport.Y + padding) - y
+		ov = (viewport.Y + padTop) - y
 	case RightStart, Right, RightEnd:
-		ov = (x + popup.Width) - (viewport.X + viewport.Width - padding)
+		ov = (x + popup.Width) - (viewport.X + viewport.Width - padRight)
 	case LeftStart, Left, LeftEnd:
-		ov = (viewport.X + padding) - x
+		ov = (viewport.X + padLeft) - x
 	}
 	if ov < 0 {
 		return 0

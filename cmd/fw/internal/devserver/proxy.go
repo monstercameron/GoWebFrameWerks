@@ -38,8 +38,12 @@ const devUpstreamPollInterval = 50 * time.Millisecond
 type buildStatusFunc func() (state, message string)
 
 func newAppProxyHandler(upstreamURLFn func() string, upstreamStartingFn func() bool, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string, status ...buildStatusFunc) http.Handler {
+	return newAppProxyHandlerWithCSR(upstreamURLFn, upstreamStartingFn, projectDir, publicDir, distDir, browserToken, devHost, strictCSP, false, stateSnapshot, isolation, status...)
+}
+
+func newAppProxyHandlerWithCSR(upstreamURLFn func() string, upstreamStartingFn func() bool, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, csrMode, stateSnapshot bool, isolation string, status ...buildStatusFunc) http.Handler {
 	rewrite := func(resp *http.Response) error {
-		return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot, isolation)
+		return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, csrMode, stateSnapshot, isolation)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Public files win over the app server, as in app.WithPublicFiles,
@@ -270,7 +274,7 @@ func serveFallbackHTML(w http.ResponseWriter, r *http.Request, code int, page []
 	}
 	body := injectDevMeta(page, browserToken, stateSnapshot)
 	body = insertIntoHead(body, `<style data-fw-css nonce="`+html.EscapeString(nonce)+`"></style>`)
-	applyDevCSP(w.Header(), devHost, strictCSP, nonce)
+	applyDevCSP(w.Header(), devHost, strictCSP, nonce, false)
 	applyDevIsolationHeaders(w.Header(), isolation)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
@@ -491,7 +495,7 @@ func devAssetContentType(name string, data []byte) string {
 //
 // A document that gets no dev tags keeps the policy the app sent: nothing on that
 // page talks to the dev server. See devToolingRefused for how an app asks for it.
-func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) error {
+func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, strictCSP, csrMode, stateSnapshot bool, isolation string) error {
 	// Isolation headers apply to every upstream response, not only HTML: a
 	// worker script must carry COEP itself to load under require-corp.
 	applyDevIsolationHeaders(resp.Header, isolation)
@@ -501,7 +505,7 @@ func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, s
 	if resp.StatusCode == http.StatusNotModified {
 		// The browser puts these headers on the document it holds, one with dev tags,
 		// so a policy must fit the dev client here too. A 304 names no content type.
-		applyDevCSP(resp.Header, devHost, false, "")
+		applyDevCSP(resp.Header, devHost, false, "", false)
 		return nil
 	}
 	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") || !devHTMLCanInject(resp) {
@@ -511,7 +515,7 @@ func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, s
 	if !ok {
 		return nil
 	}
-	applyDevCSP(resp.Header, devHost, strictCSP, "")
+	applyDevCSP(resp.Header, devHost, strictCSP, "", csrMode)
 	headOnly := resp.Request != nil && resp.Request.Method == http.MethodHead
 	var src io.Reader = resp.Body
 	if !headOnly {

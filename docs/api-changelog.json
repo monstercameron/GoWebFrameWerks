@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.23.1",
+  "currentVersion": "1.24.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -6003,6 +6003,35 @@
       "renamed": [],
       "breaking": [],
       "migrationHints": []
+    },
+    {
+      "version": "1.24.0",
+      "date": "2026-12-23",
+      "summary": "Persistent router layouts across sibling and nested navigations, keyed list focus preservation, CSR dev default CSP allowing css styles, and per-side a11y overlay insets.",
+      "added": [
+        {
+          "package": "a11y",
+          "symbol": "EdgeInset",
+          "kind": "type",
+          "summary": "Per-side viewport clearances in CSS pixels."
+        },
+        {
+          "package": "a11y",
+          "symbol": "PositionOptions.Inset",
+          "kind": "field",
+          "summary": "Adds per-side viewport clearances on top of Padding for flip and shift bounds."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "router",
+          "topic": "mux.Layout",
+          "hint": "Shared outer layouts now stay mounted across sibling and nested navigations; their cleanup runs only when leaving the layout or shutting down."
+        }
+      ]
     }
   ]
 }

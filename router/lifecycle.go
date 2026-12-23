@@ -243,9 +243,61 @@ func (lc *routeLifecycle) clear() {
 	lc.mu.Unlock()
 }
 
+func (lc *routeLifecycle) isActive() bool {
+	if lc == nil {
+		return true
+	}
+	lc.mu.Lock()
+	v := lc.active && !lc.disposed
+	lc.mu.Unlock()
+	return v
+}
+
+// activeGuard returns a function reporting whether the KeepAlive route owning
+// ctx is currently active, or nil when ctx does not belong to a KeepAlive route
+// (including persistent layout shells and non-KeepAlive routes). Global
+// listeners such as h.Shortcut use this so inactive KeepAlive routes do not
+// handle document or window events in the background.
+func activeGuard(ctx context.Context) func() bool {
+	if isPersistentLayoutContext(ctx) {
+		return nil
+	}
+	rc := From(ctx)
+	if rc == nil {
+		return nil
+	}
+	rc.mu.Lock()
+	rendering := rc.rendering
+	renderKA := rc.renderKeepAlive
+	rc.mu.Unlock()
+	if rendering {
+		if !renderKA {
+			return nil
+		}
+		lc := ensureRouteLifecycle(ctx)
+		if lc == nil {
+			return nil
+		}
+		return lc.isActive
+	}
+	live := rc.target()
+	if live == nil {
+		return nil
+	}
+	live.mu.Lock()
+	lc, ok := live.activeLifecycle.(*routeLifecycle)
+	live.mu.Unlock()
+	if !ok || lc == nil || !lc.isKeepAlive() {
+		return nil
+	}
+	return lc.isActive
+}
+
 type keepAliveEntry struct {
-	pattern string
-	owner   *rx.Owner
-	node    h.Node
-	lc      lifecycleController
+	pattern   string
+	owner     *rx.Owner
+	domOwner  *rx.Owner
+	node      h.Node
+	layoutIDs []uint64
+	lc        lifecycleController
 }

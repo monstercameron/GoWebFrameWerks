@@ -9,6 +9,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/clientmount"
+	"github.com/monstercameron/GoWebFrameWerks/internal/routerbridge"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -77,7 +78,14 @@ func (e *Env) MountApp() *TestDOM {
 
 	pages := clientmount.NewPages(ctx, owner)
 	dom.router = pages.BindRouter(cfg.Mux, startURL, func(res *router.MatchResult, node h.Node) {
-		dom.replacePage(pages.Enter(res), node)
+		if node != nil {
+			dom.replaceOrSwapPage(pages.Enter(res), res, node)
+		}
+		if cfg.Mux.A11yFocus() {
+			dom.moveFocusOnRoute()
+		}
+	})
+	routerbridge.SetOnReuseFocus(dom.router, func() {
 		if cfg.Mux.A11yFocus() {
 			dom.moveFocusOnRoute()
 		}
@@ -93,7 +101,7 @@ func (e *Env) MountApp() *TestDOM {
 		}
 		e.t.Logf("testkit.MountApp: rendering %q failed (register app.WithOnError to handle it): %v", startURL, err)
 	}, func(res *router.MatchResult, node h.Node) {
-		dom.replacePage(pages.Enter(res), node)
+		dom.replaceOrSwapPage(pages.Enter(res), res, node)
 	})
 	if err != nil {
 		e.t.Fatalf("testkit.MountApp: resolving %q: %v", startURL, err)
@@ -120,6 +128,29 @@ func (d *TestDOM) Router() *router.Context {
 	return d.router
 }
 
+// replaceOrSwapPage updates the shared layout outlet in place when possible,
+// or empties the document and mounts node under ctx when the layout chain changed.
+func (d *TestDOM) replaceOrSwapPage(ctx context.Context, res *router.MatchResult, node h.Node) {
+	if res != nil && routerbridge.SharedLayoutDepth(res) > 0 {
+		rxinternal.BeginMount(d.env.rt)
+		defer rxinternal.EndMount(d.env.rt)
+		if routerbridge.ApplyLayoutSlot(res) {
+			return
+		}
+		node = routerbridge.RebuildFullLayout(res, ctx)
+	}
+	mountCtx := ctx
+	if res != nil {
+		if outer, isLayout := routerbridge.OuterLayoutOwner(res); outer != nil {
+			mountCtx = rx.WithOwner(ctx, outer)
+			if isLayout {
+				mountCtx = routerbridge.WithPersistentLayoutContext(mountCtx)
+			}
+		}
+	}
+	d.replacePage(mountCtx, node)
+}
+
 // replacePage empties the document, as the client does on every route change,
 // and mounts node under ctx.
 func (d *TestDOM) replacePage(ctx context.Context, node h.Node) {
@@ -129,7 +160,12 @@ func (d *TestDOM) replacePage(ctx context.Context, node h.Node) {
 	d.clearChildren(d.root)
 	d.mu.Lock()
 	d.title, d.titleTmpl = "", ""
+	d.titleStack = nil
+	d.titleTmplStack = nil
 	clear(d.meta)
+	clear(d.metaStacks)
+	clear(d.headStacks)
+	clear(d.jsonldStacks)
 	d.focused = nil
 	d.mu.Unlock()
 	d.mountNode(ctx, d.root, node)

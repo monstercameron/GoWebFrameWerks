@@ -17,9 +17,13 @@ func (c *Context) dispose() {
 	c.navID++
 	activeOwner := c.activePageOwner
 	activeLC := c.activeLifecycle
+	oldLayouts := c.activeLayouts
 	c.activePageOwner = nil
+	c.activeDOMOwner = nil
 	c.activeLifecycle = nil
 	c.activeNode = nil
+	c.activeRootNode = nil
+	c.activeLayouts = nil
 	c.pendingHeld = nil
 	c.pendingHeldPath = ""
 	c.pendingHeldOwner = nil
@@ -51,6 +55,7 @@ func (c *Context) dispose() {
 	if activeOwner != nil {
 		activeOwner.Dispose()
 	}
+	disposeLayoutFrames(oldLayouts)
 	if hc != nil {
 		hc.dispose()
 	}
@@ -238,6 +243,17 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 
 	baseOwner, _ := rx.OwnerFromContext(baseCtx)
+	var sharedLayouts int
+	if !res.Denied && !res.NotFound && pendingModal == nil {
+		c.mu.Lock()
+		sharedLayouts = c.sharedLayoutPrefixLocked(res.layoutIDs)
+		c.mu.Unlock()
+	}
+	res.sharedLayoutDepth = sharedLayouts
+	// Create pageOwner under baseOwner (never under a layout being reused) so
+	// that if rendering falls back (panic, loader error, or TriggerNotFound) and
+	// disposes active layouts, the fallback pageOwner remains alive to commit
+	// the error/not-found view and history entry.
 	pageOwner := baseOwner.NewChild()
 	res.SetPageOwner(pageOwner)
 	res.inNavigate = true
@@ -276,6 +292,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	c.mu.Unlock()
 	if stale {
+		disposeLayoutFrames(res.newLayoutFrames)
 		if lc != nil {
 			lc.clear()
 		}
@@ -297,33 +314,46 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		c.mu.Lock()
 		stillValid := !c.disposed && c.navID == myID && !pageOwner.Disposed()
 		var (
-			prevOwner      *rx.Owner
-			prevLC         lifecycleController
-			prevKeepAlive  bool
-			commitHC       *historyController
-			modalCleanup   func()
-			modalSignals   func()
-			kaEvictCleanup func()
+			prevOwner        *rx.Owner
+			prevDOMOwner     *rx.Owner
+			prevLC           lifecycleController
+			prevKeepAlive    bool
+			commitHC         *historyController
+			modalCleanup     func()
+			modalSignals     func()
+			kaEvictCleanup   func()
+			divergingLayouts []layoutFrame
 		)
 		if stillValid {
 			prevOwner = c.activePageOwner
 			prevLC = c.activeLifecycle
 			if pendingModal != nil {
-				modalCleanup, modalSignals = pendingModal.commitOpenLocked(c, pageOwner, activeLC, node, !cfg.replace && !cfg.fromHistory)
+				modalCleanup, modalSignals = pendingModal.commitOpenLocked(c, pageOwner, activeLC, node, res.newLayoutFrames, !cfg.replace && !cfg.fromHistory)
 			} else {
 				if c.modal != nil {
 					modalCleanup, modalSignals = c.modal.leaveLocked(c, pageOwner, activeLC, prevOwner, prevLC)
 				}
+				prevDOMOwner = c.activeDOMOwner
 				c.activePageOwner = pageOwner
 				c.activeLifecycle = activeLC
 				c.activeNode = node
+				if res.sharedLayoutDepth == 0 {
+					c.activeRootNode = node
+				}
+				divergingLayouts = res.preparePersistentLayoutCommitLocked(c)
+				if c.persistLayouts && res.sharedLayoutDepth == 0 && len(res.newLayoutFrames) == 0 && pageOwner != nil {
+					res.mountOwner = pageOwner.NewChild()
+					c.activeDOMOwner = res.mountOwner
+				} else {
+					c.activeDOMOwner = nil
+				}
 				if activeLC != nil {
 					c.revalidator = activeLC.getRevalidator()
 				} else {
 					c.revalidator = nil
 				}
 				if kaOps != nil {
-					prevKeepAlive, kaEvictCleanup = kaOps.commitNavLocked(c, res, pageOwner, activeLC, node, renderErr, prevOwner, prevLC)
+					prevKeepAlive, kaEvictCleanup = kaOps.commitNavLocked(c, res, pageOwner, activeLC, node, renderErr, prevOwner, prevLC, len(divergingLayouts) > 0)
 					activeLC = res.lifecycle
 				}
 			}
@@ -331,6 +361,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		}
 		c.mu.Unlock()
 		if !stillValid {
+			disposeLayoutFrames(res.newLayoutFrames)
 			if activeLC != nil {
 				activeLC.clear()
 			}
@@ -346,6 +377,9 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			modalCleanup()
 		}
 		if pendingModal == nil {
+			if prevDOMOwner != nil && prevDOMOwner != res.mountOwner {
+				prevDOMOwner.Dispose()
+			}
 			if prevLC != nil && prevLC != activeLC {
 				prevLC.deactivate()
 				if !prevKeepAlive {
@@ -355,6 +389,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			if prevOwner != nil && prevOwner != pageOwner && !prevKeepAlive {
 				prevOwner.Dispose()
 			}
+			disposeLayoutFrames(divergingLayouts)
 		}
 		if kaEvictCleanup != nil {
 			kaEvictCleanup()

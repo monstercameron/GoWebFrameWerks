@@ -161,7 +161,7 @@ func countSkippedScopes(node view.Node, inRawText bool) (childScopes, portals, a
 			return 1, 0, 0
 		}
 	case *view.SwitchNode:
-		if n != nil {
+		if n != nil && !n.Outlet {
 			return 1, 0, 0
 		}
 	case *view.ForNode:
