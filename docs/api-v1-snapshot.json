@@ -2757,7 +2757,7 @@
       "method (*UserEvent).Type": "func (*UserEvent) Type(*TestEl, string)",
       "type DeferredCall": "type DeferredCall[In, Out any] struct {  }",
       "type Env": "type Env struct {  }",
-      "type EventData": "type EventData struct { Value string; Checked bool; Key string; Code string; Repeat bool; IsComposing bool; CtrlKey bool; MetaKey bool; ShiftKey bool; AltKey bool; Button int; Buttons int; Detail int; ClientX float64; ClientY float64; PageX float64; PageY float64; ScreenX float64; ScreenY float64; OffsetX float64; OffsetY float64; MovementX float64; MovementY float64; PointerID int; PointerType string; Pressure float64; DeltaX float64; DeltaY float64; DeltaZ float64; DeltaMode int; TouchCount int; FilesCount int; DataText string; InputData string; InputType string; ScrollTop float64; ScrollLeft float64; PropertyName string; AnimationName string; DataTypes string }",
+      "type EventData": "type EventData struct { Value string; Checked bool; Key string; Code string; Repeat bool; IsComposing bool; TargetEditable bool; CtrlKey bool; MetaKey bool; ShiftKey bool; AltKey bool; Button int; Buttons int; Detail int; ClientX float64; ClientY float64; PageX float64; PageY float64; ScreenX float64; ScreenY float64; OffsetX float64; OffsetY float64; MovementX float64; MovementY float64; PointerID int; PointerType string; Pressure float64; DeltaX float64; DeltaY float64; DeltaZ float64; DeltaMode int; TouchCount int; FilesCount int; DataText string; InputData string; InputType string; ScrollTop float64; ScrollLeft float64; PropertyName string; AnimationName string; DataTypes string }",
       "type FakeClock": "type FakeClock struct {  }",
       "type MultiTab": "type MultiTab struct {  }",
       "type Option": "type Option interface {  }",

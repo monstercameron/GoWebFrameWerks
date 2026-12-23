@@ -18,7 +18,7 @@ Three issues: a page that writes its state to the address is built once, tests c
 ### Fixed
 
 - `router`: a page that calls `SetQuery`, or navigates to its own address, while it is being built is built once. The change takes effect when the page is on screen. This covers `rx.Effect` in a page function, on the first load and after a navigation, with `router.Loaded` too (#253).
-- `testkit`: a key dispatched on an input, textarea, select or `contenteditable` element reports `TargetEditable`, as in a browser, so `h.SkipEditable` can be tested (#254).
+- `testkit`: a key dispatched on an input, textarea, select or `contenteditable` element reports `TargetEditable`, as in a browser. A key dispatched on the document or window takes it from the focused element, so `h.SkipEditable` can be tested (#254).
 
 ## [1.22.0] - 2026-12-22
 

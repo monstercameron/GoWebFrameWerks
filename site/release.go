@@ -26,7 +26,7 @@ const releaseSummary = "A page that writes its state to the address while it is 
 
 // Each row pairs a task with its command or migration step.
 const releaseChanges = `State in the address|SetQuery in an rx.Effect of a page function changes the address once the page is on screen, and the page is built once. This holds on the first load and after a navigation, with router.Loaded too.
-Testing keys|A key dispatched on an input, textarea, select or contenteditable element reports TargetEditable, so a shortcut with h.SkipEditable can be tested. testkit.EventData has the field for keys sent to the document or window.
+Testing keys|A key dispatched on an input, textarea, select or contenteditable element reports TargetEditable. A key sent to the document or window takes it from the focused element or from testkit.EventData, so a shortcut with h.SkipEditable can be tested.
 Recorded sessions|fw_replay_to_test keeps the order of RPC responses that arrived late.
 Moving an application|Update the module to v1.23.0, then run fw update --to v1.23.0 --dry-run. PeekQuery returns the old value until the page is on screen when SetQuery was called while it was being built.`
 
