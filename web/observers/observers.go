@@ -26,6 +26,8 @@ type IntersectionEntry struct {
 
 // IntersectionOpts configures ObserveIntersection.
 type IntersectionOpts struct {
+	// Root is the scroll container to compare with: the same kinds of value as
+	// the element. Nil is the viewport.
 	Root       any
 	RootMargin string
 	Thresholds []float64

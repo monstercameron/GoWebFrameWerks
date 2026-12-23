@@ -77,17 +77,18 @@ func (g *ResizeGroup) deliver(entries js.Value) {
 }
 
 // Observe adds el and returns its ID. It accepts the same values as
-// ElementSize. It returns 0 when el is not mounted, the group has stopped, or
-// the browser has no ResizeObserver.
+// ObserveResize, and warns in the console about the others. It returns 0 for
+// those, and when el is not mounted, the group has stopped, or the browser has
+// no ResizeObserver. Unlike ObserveResize it does not wait for the mount.
 func (g *ResizeGroup) Observe(el any) int {
-	if g == nil || g.closed {
+	if g == nil {
 		return 0
 	}
-	jsEl, ok := extractJSElement(el)
-	if ref, isRef := el.(interface{ JS() (js.Value, bool) }); isRef {
-		jsEl, ok = ref.JS()
+	jsEl, state := resolveElement(el)
+	if state == elementInvalid {
+		warnInvalid("ResizeGroup.Observe")
 	}
-	if !ok {
+	if state != elementReady || g.closed {
 		return 0
 	}
 	g.nextID++

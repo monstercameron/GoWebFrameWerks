@@ -29,6 +29,12 @@ func MatchMedia(ctx context.Context, query string) rx.Getter[bool] {
 	return MediaQuery(ctx, query)
 }
 
+// ElementSize returns a getter tracking an element's content-box dimensions. It
+// is ObserveResize by another name and accepts the same values.
+func ElementSize(ctx context.Context, el any) rx.Getter[SizeEntry] {
+	return ObserveResize(ctx, el)
+}
+
 type breakpointEntry struct {
 	name string
 	px   int

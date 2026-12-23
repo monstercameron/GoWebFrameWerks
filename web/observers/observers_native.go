@@ -64,6 +64,9 @@ func mocksFromContext(ctx context.Context) *Mocks {
 
 // TriggerIntersection pushes an IntersectionEntry update to observers of el.
 func (m *Mocks) TriggerIntersection(el any, entry IntersectionEntry) {
+	if !observable("Mocks.TriggerIntersection", el) {
+		return
+	}
 	m.mu.Lock()
 	sigs := append([]*rx.Signal[IntersectionEntry](nil), m.intersections[el]...)
 	m.mu.Unlock()
@@ -74,6 +77,9 @@ func (m *Mocks) TriggerIntersection(el any, entry IntersectionEntry) {
 
 // TriggerResize pushes a SizeEntry update to observers of el.
 func (m *Mocks) TriggerResize(el any, entry SizeEntry) {
+	if !observable("Mocks.TriggerResize", el) {
+		return
+	}
 	m.mu.Lock()
 	sigs := append([]*rx.Signal[SizeEntry](nil), m.resizes[el]...)
 	groups := make([]*ResizeGroup, 0, len(m.resizeGroups))
@@ -91,6 +97,9 @@ func (m *Mocks) TriggerResize(el any, entry SizeEntry) {
 
 // TriggerMutation invokes registered mutation callbacks for el.
 func (m *Mocks) TriggerMutation(el any) {
+	if !observable("Mocks.TriggerMutation", el) {
+		return
+	}
 	m.mu.Lock()
 	cbs := make([]func(), 0, len(m.mutations[el]))
 	for _, fn := range m.mutations[el] {
@@ -161,10 +170,14 @@ func (m *Mocks) SetPageVisible(visible bool) {
 	}
 }
 
-// ObserveIntersection returns a getter for the IntersectionEntry of el.
-func ObserveIntersection(ctx context.Context, el any, _ IntersectionOpts) rx.Getter[IntersectionEntry] {
+// ObserveIntersection returns a getter for the IntersectionEntry of el, as sent
+// by Mocks.TriggerIntersection. el is the *h.ElRef from h.OnMount. A value of a
+// type that a browser cannot observe is refused: standard error gets a line, and
+// the getter keeps its zero value, so a test on native Go finds the mistake.
+func ObserveIntersection(ctx context.Context, el any, opts IntersectionOpts) rx.Getter[IntersectionEntry] {
 	sig := rx.New(IntersectionEntry{})
-	if el == nil {
+	_ = observable("ObserveIntersection Root", opts.Root) // the viewport replaces a bad Root
+	if !observable("ObserveIntersection", el) {
 		return sig.Get
 	}
 	m := mocksFromContext(ctx)
@@ -185,10 +198,11 @@ func ObserveIntersection(ctx context.Context, el any, _ IntersectionOpts) rx.Get
 	return sig.Get
 }
 
-// ObserveResize returns a getter for the SizeEntry of el.
+// ObserveResize returns a getter for the SizeEntry of el, as sent by
+// Mocks.TriggerResize. It refuses the same values as ObserveIntersection.
 func ObserveResize(ctx context.Context, el any) rx.Getter[SizeEntry] {
 	sig := rx.New(SizeEntry{})
-	if el == nil {
+	if !observable("ObserveResize", el) {
 		return sig.Get
 	}
 	m := mocksFromContext(ctx)
@@ -210,8 +224,9 @@ func ObserveResize(ctx context.Context, el any) rx.Getter[SizeEntry] {
 }
 
 // ObserveMutation registers fn to run when el mutates, returning a stop function.
+// It refuses the same values as ObserveIntersection.
 func ObserveMutation(ctx context.Context, el any, _ MutationOpts, fn func()) func() {
-	if el == nil || fn == nil {
+	if fn == nil || !observable("ObserveMutation", el) {
 		return func() {}
 	}
 	m := mocksFromContext(ctx)
