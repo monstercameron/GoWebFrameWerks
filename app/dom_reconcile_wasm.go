@@ -57,10 +57,7 @@ func reconcileForWithRowsOwner(
 			fn.BeforeReorder()
 		}
 		rowParent := ensureRowsOwner(parentOwner, rowsOwner)
-		created, postMount := batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, 0, nextLen, nil, nil, true)
-		for _, pm := range postMount {
-			rt.afterAttach(pm)
-		}
+		created := createForRows(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, 0, nextLen, nil, nil)
 		if fn.AfterReorder != nil {
 			fn.AfterReorder()
 		}
@@ -89,10 +86,7 @@ func reconcileForWithRowsOwner(
 				copy(out, prev)
 			}
 			rowParent := ensureRowsOwner(parentOwner, rowsOwner)
-			_, postMount := batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, oldLen, nextLen-oldLen, nil, out[oldLen:], true)
-			for _, pm := range postMount {
-				rt.afterAttach(pm)
-			}
+			createForRows(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, oldLen, nextLen-oldLen, nil, out[oldLen:])
 			if fn.AfterReorder != nil {
 				fn.AfterReorder()
 			}
@@ -265,10 +259,7 @@ func reconcileForWithRowsOwner(
 			}
 		}
 		rowParent := ensureRowsOwner(parentOwner, rowsOwner)
-		created, postMount := batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, 0, nextLen, nextKeys, nil, true)
-		for _, pm := range postMount {
-			rt.afterAttach(pm)
-		}
+		created := createForRows(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, 0, nextLen, nextKeys, nil)
 		if fn.AfterReorder != nil {
 			fn.AfterReorder()
 		}
@@ -331,12 +322,40 @@ func reconcileForWithRowsOwner(
 		rt.flushDOMOps()
 	}
 
+	placeForRows(ctx, rt, ensureRowsOwner(parentOwner, rowsOwner), parent, endMarker, soleChild, fn, next, nextKeys, nextRows, newIndices, oldIdxPerNext)
+
+	if fn.AfterReorder != nil {
+		fn.AfterReorder()
+	}
+	return nextRows
+}
+
+// placeForRows creates the rows at newIndices and moves every row of nextRows
+// into place. The new rows are built outside the page and inserted one by one,
+// so the attach gate stays closed until the last one is in.
+func placeForRows(
+	ctx context.Context,
+	rt *wasmRuntime,
+	rowParent *rx.Owner,
+	parent js.Value,
+	endMarker js.Value,
+	soleChild bool,
+	fn *view.ForNode,
+	next view.ForCursor,
+	nextKeys []string,
+	nextRows []*mountedForRow,
+	newIndices []int,
+	oldIdxPerNext []int,
+) {
+	rt.beginBuild()
+	ok := false
+	defer func() { rt.endBuild(ok) }()
+
 	// Batch-create any newly inserted rows without committing yet.
 	var postMount []func()
 	if len(newIndices) > 0 {
 		sub := forCursorIndexed{base: next, indices: newIndices, keys: nextKeys}
 		var created []*mountedForRow
-		rowParent := ensureRowsOwner(parentOwner, rowsOwner)
 		created, postMount = batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, sub, 0, len(newIndices), nil, nil, false)
 		for k, idx := range newIndices {
 			nextRows[idx] = created[k]
@@ -374,11 +393,7 @@ func reconcileForWithRowsOwner(
 	for _, pm := range postMount {
 		rt.afterAttach(pm)
 	}
-
-	if fn.AfterReorder != nil {
-		fn.AfterReorder()
-	}
-	return nextRows
+	ok = true
 }
 
 func queueRemoveForRow(rt *wasmRuntime, r *mountedForRow) bool {
@@ -436,7 +451,10 @@ func removeForRow(fn *view.ForNode, r *mountedForRow) {
 	r.releaseBatch(true)
 }
 
-func batchCreateForRows(
+// createForRows builds n rows from start and inserts them before endMarker. Rows
+// are assembled in a detached tree, so mount hooks wait at the attach gate until
+// the rows are in the page, on a live update as on the first mount.
+func createForRows(
 	ctx context.Context,
 	rt *wasmRuntime,
 	parentOwner *rx.Owner,
@@ -445,16 +463,19 @@ func batchCreateForRows(
 	soleChild bool,
 	fn *view.ForNode,
 	specs view.ForCursor,
-	commitToParent bool,
+	start int,
+	n int,
+	preKeys []string,
+	dst []*mountedForRow,
 ) []*mountedForRow {
-	n := 0
-	if specs != nil {
-		n = specs.Len()
-	}
-	rows, postMount := batchCreateForRowsRange(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, specs, 0, n, nil, nil, commitToParent)
+	rt.beginBuild()
+	ok := false
+	defer func() { rt.endBuild(ok) }()
+	rows, postMount := batchCreateForRowsRange(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, specs, start, n, preKeys, dst, true)
 	for _, pm := range postMount {
 		rt.afterAttach(pm)
 	}
+	ok = true
 	return rows
 }
 

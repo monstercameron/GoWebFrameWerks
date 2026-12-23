@@ -15,6 +15,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/parallel"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -96,6 +97,8 @@ type Env struct {
 	frameSched *graphics.FrameScheduler
 	clock      *FakeClock
 
+	gate drawGate
+
 	mu              sync.Mutex
 	rpcMocks        map[string]rpcMockHandler
 	taskMocks       map[string]taskMockHandler
@@ -153,6 +156,7 @@ func New(t testing.TB, opts ...Option) *Env {
 		rpcMocks:        make(map[string]rpcMockHandler),
 		taskMocks:       make(map[string]taskMockHandler),
 	}
+	rxinternal.SetFlushWatch(rt, e.gate.flushChanged)
 	e.clock = &FakeClock{
 		now:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		sched: frameSched,
@@ -184,12 +188,25 @@ func (e *Env) Ctx() context.Context {
 }
 
 // Flush synchronously drains all pending reactive computations in the environment.
+//
+// When another goroutine is drawing the page, as when an answer arrives, Flush
+// waits for it, because in a browser a drawing is over before a test can go on.
+// The queries and actions of TestDOM and TestEl do the same. A drawing that
+// itself waits for the test is given up on after two seconds.
 func (e *Env) Flush() {
+	e.flushWithin(drawWaitLimit)
+}
+
+// flushWithin is Flush that waits at most limit for another goroutine's drawing.
+func (e *Env) flushWithin(limit time.Duration) {
 	if e == nil || e.rt == nil {
 		return
 	}
 	runtime.Gosched()
+	e.gate.wait(limit)
 	e.rt.Flush()
+	// The flush above does nothing when another goroutine got there first.
+	e.gate.wait(limit)
 }
 
 // Clock returns the deterministic FakeClock bound to this environment.

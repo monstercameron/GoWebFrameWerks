@@ -38,3 +38,7 @@ func formatPx(v float64) string {
 	b = append(b, "px"...)
 	return string(b)
 }
+
+// canPlay reports whether an animation started on el now would run. In a
+// browser one that starts outside the page stays at its first keyframe.
+func canPlay(el view.ElementHandle) bool { return el.IsConnected() }

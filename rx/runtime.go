@@ -41,6 +41,10 @@ func init() {
 			r, _ := rt.(*Runtime)
 			r.setAfterFlush(fn)
 		},
+		SetFlushWatch: func(rt any, fn func(bool)) {
+			r, _ := rt.(*Runtime)
+			r.setFlushWatch(fn)
+		},
 		BeginMount: func(rt any) {
 			r, _ := rt.(*Runtime)
 			r.beginMount()
@@ -102,6 +106,7 @@ type Runtime struct {
 	deferEffects   bool
 	didFlush       bool
 	afterFlush     func()
+	flushWatch     func(active bool)
 	deferred       []*compNode
 	inbox          []inboxItem
 	pendingDispose []*Owner
@@ -166,6 +171,17 @@ func (rt *Runtime) setAfterFlush(fn func()) {
 	}
 	rt.mu.Lock()
 	rt.afterFlush = fn
+	rt.mu.Unlock()
+}
+
+// setFlushWatch registers an optional callback told under the Runtime lock when a
+// flush starts and ends.
+func (rt *Runtime) setFlushWatch(fn func(active bool)) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.flushWatch = fn
 	rt.mu.Unlock()
 }
 
@@ -544,6 +560,10 @@ func (rt *Runtime) flushLocked() {
 		return
 	}
 	rt.flushing = true
+	watch := rt.flushWatch
+	if watch != nil {
+		watch(true)
+	}
 	var startMs float64
 	var flushed int
 	if devhook.Enabled {
@@ -552,6 +572,9 @@ func (rt *Runtime) flushLocked() {
 	defer func() {
 		rt.flushing = false
 		rt.diagActive = false
+		if watch != nil {
+			watch(false)
+		}
 		if devhook.Enabled && flushed > 0 {
 			rt.mu.Unlock()
 			defer rt.mu.Lock()

@@ -78,7 +78,7 @@ func (sc *scopeCursor) hydrateCond(ctx context.Context, n *view.CondNode, isLast
 		}
 		branchOwner = parentOwner.NewChild()
 		branchCtx := rx.WithOwner(ctx, branchOwner)
-		_, _ = mountNode(branchCtx, sc.rt, closeC.Get("parentNode"), closeC, renderFn(branchCtx))
+		_, _ = mountNodeInParent(branchCtx, sc.rt, closeC.Get("parentNode"), closeC, renderFn(branchCtx))
 	})
 
 	return nil
@@ -142,7 +142,7 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode, is
 		}
 		branchOwner = parentOwner.NewChild()
 		branchCtx := rx.WithOwner(ctx, branchOwner)
-		_, _ = mountNode(branchCtx, sc.rt, closeC.Get("parentNode"), closeC, renderFn(branchCtx))
+		_, _ = mountNodeInParent(branchCtx, sc.rt, closeC.Get("parentNode"), closeC, renderFn(branchCtx))
 	})
 
 	return nil
@@ -165,6 +165,7 @@ func (sc *scopeCursor) hydrateFor(ctx context.Context, n *view.ForNode, isLast b
 		hydrated            bool
 		needTrimRowComments bool
 		pendingChunks       *forChunkState
+		svgKnown, inSVG     bool
 	)
 
 	if parentOwner != nil {
@@ -223,6 +224,11 @@ func (sc *scopeCursor) hydrateFor(ctx context.Context, n *view.ForNode, isLast b
 			needTrimRowComments = false
 			trimForRowComments(p, openC, closeC)
 		}
+		if !svgKnown {
+			svgKnown = true
+			inSVG = isSVGParent(p)
+		}
+		defer sc.rt.enterSVG(inSVG)()
 		rows = reconcileFor(ctx, sc.rt, parentOwner, p, closeC, false, n, rows, next)
 	})
 
@@ -422,5 +428,10 @@ func fallbackRebuildForRows(
 	rt.reportError(ctx, err)
 	reportWasmHydrationFallback(ctx, rt, rowScope, expected, actual, err)
 	removeBetweenMarkers(openC, closeC)
-	return batchCreateForRows(ctx, rt, parentOwner, parent, closeC, false, fn, specs, true)
+	n := 0
+	if specs != nil {
+		n = specs.Len()
+	}
+	defer rt.enterParent(parent)()
+	return createForRows(ctx, rt, parentOwner, parent, closeC, false, fn, specs, 0, n, nil, nil)
 }

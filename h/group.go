@@ -295,8 +295,8 @@ func wrapShortcutInvoker(fn func(Event), debounce, throttle time.Duration) (func
 // debounced or throttled trailing invocation: it is cancelled and never runs
 // the handler after disposal. With SkipEditable, a match whose target is an
 // input, textarea, select or contenteditable node is ignored before any of
-// that happens. With Debounce or Throttle the returned Item is a
-// group holding the listener and a mount hook.
+// that happens. The shortcut needs no element of its own, so it also works as
+// an item of a Fragment.
 func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 	if fn == nil {
 		return nil
@@ -350,9 +350,11 @@ func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 	if timers == nil {
 		return listener
 	}
-	// The mount hook hands the element's Owner to the timers so delayed
-	// invocations stop when the component is disposed.
-	return Group(listener, view.MountHook{
-		Fn: func(ctx context.Context, _ view.ElementHandle) { timers.bind(ctx) },
-	})
+	// The timers get the Owner the listener belongs to, so delayed invocations
+	// stop when the component is disposed.
+	if gh, ok := listener.(view.GlobalEventHandler); ok {
+		gh.OnAttach = timers.bind
+		return gh
+	}
+	return listener
 }

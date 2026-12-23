@@ -165,9 +165,31 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		prevActive = doc.Get("activeElement")
 	}
 
+	state := getState(ctx)
+	// roots are the trapped element and its other parts that are in the page now.
+	roots := func() []js.Value {
+		out := []js.Value{el}
+		for _, r := range state.partRefs(opts.Also) {
+			part, ok := r.JS()
+			if !ok || part.IsUndefined() || part.IsNull() || !part.Get("isConnected").Truthy() || holdsEither(out, part) {
+				continue
+			}
+			out = append(out, part)
+		}
+		return out
+	}
+
 	var inerted []js.Value
+	stopWatch := func() {}
 	if opts.InertBackground {
-		inerted = acquireInertBackground(doc, el)
+		inerted = acquireInertBackground(doc, roots())
+		stopWatch = state.watchTrapParts(func() {
+			// Take the new background before giving the old one back, so that
+			// what is in both never flickers.
+			prev := inerted
+			inerted = acquireInertBackground(doc, roots())
+			releaseInertBackground(prev)
+		})
 	}
 
 	scrollLocked := false
@@ -249,29 +271,10 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 			return nil
 		}
 
-		items := queryFocusables(el)
-		if len(items) == 0 {
-			ev.Call("preventDefault")
-			el.Call("focus")
-			return nil
-		}
-
-		first := items[0]
-		last := items[len(items)-1]
 		active := doc.Get("activeElement")
 		// A script can dispatch a plain Event that has a key but no shiftKey.
-		shift := ev.Get("shiftKey").Truthy()
-
-		if shift {
-			if active.Equal(first) || active.Equal(el) || !el.Call("contains", active).Bool() {
-				ev.Call("preventDefault")
-				last.Call("focus")
-			}
-			return nil
-		}
-		if active.Equal(last) || !el.Call("contains", active).Bool() {
+		if handleTrapTab(roots(), active, ev.Get("shiftKey").Truthy()) {
 			ev.Call("preventDefault")
-			first.Call("focus")
 		}
 		return nil
 	})
@@ -284,6 +287,7 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 			wasmTrapStack.remove(trapEntry)
 			doc.Call("removeEventListener", "keydown", keydownFn)
 			keydownFn.Release()
+			stopWatch()
 			releaseInertBackground(inerted)
 			if scrollLocked {
 				releaseScrollLock()
@@ -306,6 +310,52 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		o.OnCleanup(release)
 	}
 	return release
+}
+
+// holdsEither reports whether el contains, or lies in, one of roots.
+func holdsEither(roots []js.Value, el js.Value) bool {
+	for _, r := range roots {
+		if r.Call("contains", el).Bool() || el.Call("contains", r).Bool() {
+			return true
+		}
+	}
+	return false
+}
+
+// handleTrapTab moves the focus for a Tab press at the edge of one of roots, or
+// outside of all of them, and reports whether it did. Within a root the browser
+// moves the focus by itself.
+func handleTrapTab(roots []js.Value, active js.Value, back bool) bool {
+	stops := make([][]js.Value, len(roots))
+	counts := make([]int, len(roots))
+	at := -1
+	for i, root := range roots {
+		stops[i] = queryFocusables(root)
+		counts[i] = len(stops[i])
+		if at < 0 && root.Call("contains", active).Bool() {
+			at = i
+		}
+	}
+	if at >= 0 && counts[at] > 0 {
+		edge := stops[at][counts[at]-1]
+		if back {
+			edge = stops[at][0]
+		}
+		if !active.Equal(edge) && !(back && active.Equal(roots[at])) {
+			return false
+		}
+	}
+	next := nextTrapStop(counts, at, back)
+	if next < 0 {
+		roots[0].Call("focus")
+		return true
+	}
+	target := stops[next][0]
+	if back {
+		target = stops[next][counts[next]-1]
+	}
+	target.Call("focus")
+	return true
 }
 
 func shouldSkipInertSibling(sib js.Value) bool {
@@ -338,46 +388,43 @@ func readInertSnapshot(sib js.Value) inertSnapshot {
 	return snap
 }
 
-func acquireInertBackground(doc, el js.Value) []js.Value {
+// acquireInertBackground makes everything in the page inert but roots, their
+// ancestors and what shouldSkipInertSibling names. It does nothing when roots[0],
+// the trapped element, is not in the body.
+func acquireInertBackground(doc js.Value, roots []js.Value) []js.Value {
 	body := doc.Get("body")
-	if body.IsUndefined() || body.IsNull() || el.Equal(body) {
+	if body.IsUndefined() || body.IsNull() || roots[0].Equal(body) || !body.Call("contains", roots[0]).Bool() {
 		return nil
 	}
-	var chain []js.Value
-	reachedBody := false
-	cur := el
-	for !cur.IsUndefined() && !cur.IsNull() {
-		if cur.Equal(body) {
-			reachedBody = true
-			break
-		}
-		chain = append(chain, cur)
-		cur = cur.Get("parentElement")
-	}
-	if !reachedBody {
-		return nil
-	}
-
 	var inerted []js.Value
-	for _, child := range chain {
-		parent := child.Get("parentElement")
-		if parent.IsUndefined() || parent.IsNull() {
-			continue
-		}
+	var walk func(parent js.Value)
+	walk = func(parent js.Value) {
 		children := parent.Get("children")
 		n := children.Get("length").Int()
-		for i := 0; i < n; i++ {
-			sib := children.Index(i)
-			if sib.Equal(child) || shouldSkipInertSibling(sib) {
-				continue
+		for i := range n {
+			child := children.Index(i)
+			isRoot, holdsRoot := false, false
+			for _, r := range roots {
+				if r.Equal(child) {
+					isRoot = true
+				} else if child.Call("contains", r).Bool() {
+					holdsRoot = true
+				}
 			}
-			if _, first := wasmInertRefs.acquire(sib, readInertSnapshot); first {
-				sib.Set("inert", true)
-				sib.Call("setAttribute", "aria-hidden", "true")
+			switch {
+			case isRoot:
+			case holdsRoot:
+				walk(child)
+			case !shouldSkipInertSibling(child):
+				if _, first := wasmInertRefs.acquire(child, readInertSnapshot); first {
+					child.Set("inert", true)
+					child.Call("setAttribute", "aria-hidden", "true")
+				}
+				inerted = append(inerted, child)
 			}
-			inerted = append(inerted, sib)
 		}
 	}
+	walk(body)
 	return inerted
 }
 

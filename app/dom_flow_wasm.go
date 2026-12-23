@@ -26,6 +26,7 @@ func swapMountedBranch(
 	parent, endMarker js.Value,
 	branchOwner **rx.Owner,
 	branchRange *mountedRange,
+	inSVG bool,
 	renderFn func(context.Context) view.Node,
 ) {
 	if *branchOwner != nil {
@@ -42,6 +43,7 @@ func swapMountedBranch(
 	if jsNil(p) {
 		p = parent
 	}
+	defer rt.enterSVG(inSVG)()
 	*branchRange, _ = mountNode(branchCtx, rt, p, endMarker, renderFn(branchCtx))
 }
 
@@ -52,6 +54,7 @@ func mountCond(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value
 	endMarker := rt.js.newComment("/$")
 	insertBeforeOrAppend(parent, endMarker, beforeNode)
 
+	inSVG := rt.inSVG
 	parentOwner, _ := rx.OwnerFromContext(ctx)
 	var (
 		branchOwner *rx.Owner
@@ -62,7 +65,7 @@ func mountCond(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value
 
 	if parentOwner != nil {
 		parentOwner.OnCleanup(func() {
-			swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, nil)
+			swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, inSVG, nil)
 		})
 	}
 
@@ -82,7 +85,7 @@ func mountCond(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value
 		} else {
 			renderFn = n.Otherwise
 		}
-		swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, renderFn)
+		swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, inSVG, renderFn)
 	})
 
 	return mountedRange{nodes: []js.Value{endMarker}}
@@ -95,6 +98,7 @@ func mountSwitch(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Val
 	endMarker := rt.js.newComment("/$s")
 	insertBeforeOrAppend(parent, endMarker, beforeNode)
 
+	inSVG := rt.inSVG
 	parentOwner, _ := rx.OwnerFromContext(ctx)
 	var (
 		branchOwner *rx.Owner
@@ -105,7 +109,7 @@ func mountSwitch(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Val
 
 	if parentOwner != nil {
 		parentOwner.OnCleanup(func() {
-			swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, nil)
+			swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, inSVG, nil)
 		})
 	}
 
@@ -116,7 +120,7 @@ func mountSwitch(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Val
 		}
 		hasMounted = true
 		lastIdx = idx
-		swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, renderFn)
+		swapMountedBranch(ctx, rt, parentOwner, parent, endMarker, &branchOwner, &branchRange, inSVG, renderFn)
 	})
 
 	return mountedRange{nodes: []js.Value{endMarker}}
@@ -134,6 +138,7 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
 	resetSig := rx.New(0)
+	inSVG := rt.inSVG
 
 	var (
 		subOwner *rx.Owner
@@ -203,6 +208,7 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			if jsNil(p) {
 				p = parent
 			}
+			defer rt.enterSVG(inSVG)()
 			fbRange, _ = mountNode(fbCtx, rt, p, endMarker, fbNode)
 		}()
 		if fbPanic != nil {
@@ -259,6 +265,7 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			if jsNil(p) {
 				p = parent
 			}
+			defer rt.enterSVG(inSVG)()
 			attemptRange, _ = mountNode(childCtx, rt, p, endMarker, childNode)
 		}()
 		if caught != nil {
@@ -318,6 +325,7 @@ func mountSuspense(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.V
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
 	tracker := newSuspenseTracker()
+	inSVG := rt.inSVG
 
 	childOwner := parentOwner.NewChild()
 	childCtx := rx.Provide(rx.WithOwner(ctx, childOwner), suspenseTrackerKey, tracker)
@@ -381,7 +389,9 @@ func mountSuspense(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.V
 			if fbOwner == nil && n.Fallback != nil {
 				fbOwner = parentOwner.NewChild()
 				fbCtx := rx.WithOwner(ctx, fbOwner)
+				restore := rt.enterSVG(inSVG)
 				fbRange, _ = mountNode(fbCtx, rt, p, endMarker, n.Fallback)
+				restore()
 			}
 			return
 		}
@@ -408,6 +418,7 @@ func mountAwait(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Valu
 	insertBeforeOrAppend(parent, endMarker, beforeNode)
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
+	inSVG := rt.inSVG
 	tracker, hasTracker := rx.Use(ctx, suspenseTrackerKey)
 	var awaitID uint64
 	if hasTracker && tracker != nil {
@@ -470,7 +481,9 @@ func mountAwait(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Valu
 		if jsNil(p) {
 			p = parent
 		}
+		restore := rt.enterSVG(inSVG)
 		subRange, _ = mountNode(subCtx, rt, p, endMarker, resolved)
+		restore()
 		if hasTracker && tracker != nil {
 			tracker.setPending(awaitID, false)
 		}
@@ -498,7 +511,7 @@ func mountPortal(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Val
 	parentOwner, _ := rx.OwnerFromContext(ctx)
 	childOwner := parentOwner.NewChild()
 	childCtx := rx.WithOwner(ctx, childOwner)
-	portalRange, _ := mountNode(childCtx, rt, target, js.Undefined(), n.Child(childCtx))
+	portalRange, _ := mountNodeInParent(childCtx, rt, target, js.Undefined(), n.Child(childCtx))
 
 	if parentOwner != nil {
 		parentOwner.OnCleanup(func() {

@@ -264,7 +264,10 @@ func (st *presenceState) startEnter() {
 	if prev != nil {
 		prev.Cancel()
 	}
-	if reduced || len(st.tr.Enter) == 0 || st.tr.enterTiming().duration <= 0 || el == nil {
+	// An animation on an element outside the page never plays, and its first
+	// keyframe would hide the element for good once it is inserted. Content that
+	// misses its entrance is a small loss, content nobody sees is not.
+	if reduced || len(st.tr.Enter) == 0 || st.tr.enterTiming().duration <= 0 || el == nil || !canPlay(el) {
 		st.phaseSig.Set(PhaseEntered)
 		return
 	}

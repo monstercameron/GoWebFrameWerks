@@ -20,6 +20,35 @@ type TestEl struct {
 	dom  *TestDOM
 	node *domNode
 	desc string
+	// again repeats the query that found node, under dom.mu, and drawings is the
+	// number of drawings by other goroutines at the time; see refresh.
+	again    func() *domNode
+	drawings uint64
+}
+
+// refresh waits until no other goroutine is drawing the page. When one drew it
+// since the query and took the element out, refresh repeats the query. A test
+// cannot know of such a drawing: in a browser it is over before anybody can
+// look, so a query and the press that follows see the same page. An element
+// that the test itself had removed stays removed.
+func (e *TestEl) refresh() {
+	if e == nil || e.dom == nil || e.node == nil {
+		return
+	}
+	e.dom.settle()
+	if e.again == nil || e.dom.foreignDrawings() == e.drawings {
+		return
+	}
+	e.dom.mu.RLock()
+	defer e.dom.mu.RUnlock()
+	for n := e.node; n != nil; n = n.parent {
+		if n == e.dom.root {
+			return
+		}
+	}
+	if n := e.again(); n != nil {
+		e.node = n
+	}
 }
 
 func (e *TestEl) mustExist(op string) {
@@ -29,6 +58,7 @@ func (e *TestEl) mustExist(op string) {
 			e.t.Fatalf("testkit: %s on missing element (%s)", op, e.desc)
 		}
 	}
+	e.refresh()
 }
 
 // Exists reports whether the queried element was found in the DOM.
@@ -160,6 +190,10 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 	}
 	data.StopFn = func() {
 		stopped = true
+	}
+	data.DropEffectFn = e.dom.setDropEffect
+	if data.DataTypes == "" {
+		data.DataTypes = impliedDataTypes(data)
 	}
 
 	e.dom.mu.RLock()

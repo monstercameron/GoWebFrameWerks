@@ -82,8 +82,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 			if item == nil {
 				continue
 			}
-			if hd, ok := item.(view.HeadDirective); ok {
-				d.applyHeadDirective(hd, ctx)
+			if d.mountFragmentItem(ctx, item) {
 				continue
 			}
 			if child, ok := item.(view.Node); ok {

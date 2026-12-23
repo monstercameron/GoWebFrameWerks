@@ -179,10 +179,14 @@ func (e Event) MovementX() float64 { return e.data.MovementX }
 // MovementY returns the vertical delta from the previous mousemove/pointermove event.
 func (e Event) MovementY() float64 { return e.data.MovementY }
 
-// PointerID returns the unique pointer identifier for pointer events.
+// PointerID returns the unique pointer identifier for pointer events and for
+// click, auxclick and contextmenu. It is 0 where the browser does not tell.
 func (e Event) PointerID() int { return e.data.PointerID }
 
-// PointerType returns the pointer device type (e.g. "mouse", "pen", "touch").
+// PointerType returns the pointer device type ("mouse", "pen" or "touch") for
+// pointer events and for click, auxclick and contextmenu. It is "" where the
+// browser does not tell: a click made with the keyboard or by a script, and
+// every click in browsers that send a plain MouseEvent, such as older Safari.
 func (e Event) PointerType() string { return e.data.PointerType }
 
 // Pressure returns the normalized pointer pressure in [0, 1].

@@ -363,7 +363,7 @@ func tryFindInEnv(env *Env, timeout time.Duration, query func(*TestDOM) *TestEl)
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		env.Flush()
+		env.flushWithin(min(drawWaitLimit, max(time.Until(deadline), time.Millisecond)))
 		doms := env.registeredDOMs()
 		for i := len(doms) - 1; i >= 0; i-- {
 			if el := query(doms[i]); el.Exists() {

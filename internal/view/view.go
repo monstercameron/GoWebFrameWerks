@@ -187,9 +187,12 @@ type EventData struct {
 	DataText       string
 	// InputData and InputType are what a native-side harness set for input and
 	// beforeinput events. On js/wasm h.Event reads them from RawVal on demand.
-	InputData        string
-	InputType        string
-	FilesCount       int
+	InputData  string
+	InputType  string
+	FilesCount int
+	// DataTypes is what a native-side harness set as dataTransfer.types, comma
+	// separated. On js/wasm h.Event reads the types from RawVal on demand.
+	DataTypes        string
 	ScrollTop        float64
 	ScrollLeft       float64
 	PropertyName     string
@@ -197,7 +200,10 @@ type EventData struct {
 	DefaultPrevented bool
 	PreventFn        func()
 	StopFn           func()
-	RawVal           any // js.Value on js/wasm; nil on !wasm
+	// DropEffectFn records h.Event.SetDropEffect in a native-side harness. On
+	// js/wasm h.Event writes to RawVal instead.
+	DropEffectFn func(effect string)
+	RawVal       any // js.Value on js/wasm; nil on !wasm
 }
 
 // EventHandler attaches a DOM event listener with synchronous options.
@@ -217,9 +223,13 @@ func (EventHandler) isViewItem() {}
 
 // GlobalEventHandler attaches a document- or window-level DOM event listener
 // scoped to the enclosing element's reactive Owner lifetime.
+//
+// It needs no element, so it works in a fragment too. OnAttach, when set, runs
+// with the mount context once the listener is attached.
 type GlobalEventHandler struct {
-	Target  string // "document" or "window"
-	Handler EventHandler
+	Target   string // "document" or "window"
+	Handler  EventHandler
+	OnAttach func(ctx context.Context)
 }
 
 func (GlobalEventHandler) isViewItem() {}

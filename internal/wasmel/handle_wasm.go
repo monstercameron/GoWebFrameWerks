@@ -562,6 +562,12 @@ func SnapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 	case evType == "click" || evType == "dblclick" || evType == "auxclick" || evType == "contextmenu" ||
 		strings.HasPrefix(evType, "mouse"):
 		snapshotMouseFields(&d, ev)
+		if evType == "click" || evType == "auxclick" || evType == "contextmenu" {
+			// These are PointerEvents. A browser that still sends a MouseEvent has
+			// neither field, which reads as 0 and "".
+			d.PointerID = JSInt(ev.Get("pointerId"))
+			d.PointerType = JSString(ev.Get("pointerType"))
+		}
 
 	case strings.HasPrefix(evType, "pointer") || evType == "gotpointercapture" || evType == "lostpointercapture":
 		snapshotMouseFields(&d, ev)

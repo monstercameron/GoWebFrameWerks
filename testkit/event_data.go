@@ -28,6 +28,24 @@ type EventData struct {
 	InputData, InputType        string
 	ScrollTop, ScrollLeft       float64
 	PropertyName, AnimationName string
+	// DataTypes is what dataTransfer.types holds, comma separated: "Files", or
+	// "text/plain,text/uri-list". h.Event.DataTypes and HasFiles read it. When it
+	// is empty, FilesCount and DataText say what is carried. A browser gives the
+	// types during dragenter and dragover but no files and no text, so a test of
+	// those events sets only DataTypes.
+	DataTypes string
+}
+
+// impliedDataTypes derives the types from the content of an event whose types
+// were not given.
+func impliedDataTypes(d view.EventData) string {
+	switch {
+	case d.FilesCount > 0 && d.Type != "change":
+		return "Files"
+	case d.DataText != "" && d.Type != "input" && d.Type != "beforeinput":
+		return "text/plain"
+	}
+	return ""
 }
 
 // viewData converts the public snapshot to the framework's internal event value.
@@ -43,6 +61,7 @@ func (d EventData) viewData() view.EventData {
 		Pressure: d.Pressure, DeltaX: d.DeltaX, DeltaY: d.DeltaY, DeltaZ: d.DeltaZ, DeltaMode: d.DeltaMode,
 		TouchCount: d.TouchCount, DataText: d.DataText, InputData: d.InputData, InputType: d.InputType, FilesCount: d.FilesCount, ScrollTop: d.ScrollTop,
 		ScrollLeft: d.ScrollLeft, PropertyName: d.PropertyName, AnimationName: d.AnimationName,
+		DataTypes: d.DataTypes,
 	}
 }
 

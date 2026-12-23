@@ -105,6 +105,11 @@ func Elem(tag string, items ...Item) Node {
 }
 
 // Fragment groups multiple Items or Nodes without adding a wrapper DOM element.
+//
+// Shortcut, OnDocument, OnWindow and head directives work in it, because they
+// need no element. Anything that does, such as an attribute, a class, an
+// element listener, a ref or OnMount, has no effect here; a development build
+// (-tags fwdev) and testkit report it.
 func Fragment(items ...Item) Node {
 	return &view.FragmentNode{
 		Items: compactItems(items),

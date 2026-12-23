@@ -225,7 +225,7 @@ func hydrateForInitialRowsChunked(
 				ro = parentOwner.NewChild()
 				rCtx = rx.WithOwner(ctx, ro)
 				rNode = specs.Render(i, rCtx)
-				mr, _ := mountNode(rCtx, sc.rt, parent, rowClose, rNode)
+				mr, _ := mountNodeInParent(rCtx, sc.rt, parent, rowClose, rNode)
 				rowSlab[i] = mountedForRow{
 					key:         key,
 					owner:       ro,

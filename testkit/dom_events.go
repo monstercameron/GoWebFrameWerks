@@ -11,6 +11,26 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
+// mountFragmentItem handles an item of an h.Fragment that is not a node. It
+// reports whether it did; the caller mounts or hydrates nodes itself. An item
+// that needs an element has none here and is logged, as a development build of
+// the client does.
+func (d *TestDOM) mountFragmentItem(ctx context.Context, item view.Item) bool {
+	switch it := item.(type) {
+	case view.HeadDirective:
+		d.applyHeadDirective(it, ctx)
+		return true
+	case view.GlobalEventHandler:
+		d.attachGlobalEvent(ctx, it)
+		return true
+	}
+	if what := view.FragmentDrops(item); what != "" {
+		d.t.Logf("testkit: an h.Fragment has no element, so %s in it has no effect", what)
+		return true
+	}
+	return false
+}
+
 func (d *TestDOM) attachGlobalEvent(ctx context.Context, gh view.GlobalEventHandler) {
 	if gh.Handler.Event == "" || gh.Handler.Fn == nil {
 		return
@@ -23,6 +43,9 @@ func (d *TestDOM) attachGlobalEvent(ctx context.Context, gh view.GlobalEventHand
 	}
 	d.globalEvents[key] = append(d.globalEvents[key], globalEventEntry{id: id, handler: gh.Handler})
 	d.mu.Unlock()
+	if gh.OnAttach != nil {
+		gh.OnAttach(ctx)
+	}
 
 	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
 		o.OnCleanup(func() {
@@ -61,6 +84,11 @@ func (d *TestDOM) dispatchGlobalEvent(target, name string, data view.EventData) 
 	data.StopFn = func() {
 		stopped = true
 	}
+	data.DropEffectFn = d.setDropEffect
+	if data.DataTypes == "" {
+		data.DataTypes = impliedDataTypes(data)
+	}
+	d.settle()
 	key := target + ":" + strings.ToLower(name)
 	d.mu.RLock()
 	entries := append([]globalEventEntry(nil), d.globalEvents[key]...)

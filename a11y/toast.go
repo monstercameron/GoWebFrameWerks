@@ -364,13 +364,15 @@ func (tm *ToastManager) Items(t *rx.Track) []ToastItem {
 }
 
 // Region returns a single composable h.Item wiring WAI-ARIA notification
-// region semantics onto the toast viewport container.
+// region semantics onto the toast viewport container. The region is a TrapPart:
+// the buttons of a toast stay in reach of the keyboard while a dialog is open.
 func (tm *ToastManager) Region() h.Item {
 	return h.Group(
 		h.ID(tm.id),
 		h.Role("region"),
 		h.Aria("label", tm.regionLabel),
 		h.Aria("live", "polite"),
+		h.OnMount(func(ctx context.Context, el *h.ElRef) { TrapPart(ctx, el) }),
 	)
 }
 

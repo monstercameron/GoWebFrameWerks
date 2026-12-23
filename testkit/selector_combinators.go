@@ -17,11 +17,12 @@ func splitComplexCSS(q string) (parts []string, combs []byte, ok bool) {
 		start := i
 		for i < len(q) && q[i] != ' ' && q[i] != '>' {
 			if q[i] == '[' {
-				end := strings.IndexByte(q[i:], ']')
-				if end < 0 {
+				n := attrSelectorLen(q[i:])
+				if n == 0 {
 					return nil, nil, false
 				}
-				i += end
+				i += n
+				continue
 			}
 			i++
 		}
@@ -86,11 +87,11 @@ func matchComplexFrom(n *domNode, parts []string, combs []byte, k int) bool {
 
 // supportedSelector reports whether matchSelectorOrRole can evaluate q: comma
 // separated complex selectors whose compounds are a tag or *, #id, .class and
-// [attr] or [attr=value] (any mix), joined by descendant or child combinators.
-// Pseudo-classes, sibling combinators and attribute operators such as ^= are
-// not supported, so matching them would silently find nothing.
+// attribute selectors (any mix), joined by descendant or child combinators.
+// Pseudo-classes and sibling combinators are not supported, so matching them
+// would silently find nothing.
 func supportedSelector(q string) bool {
-	for _, part := range strings.Split(q, ",") {
+	for _, part := range splitSelectorList(q) {
 		parts, _, ok := splitComplexCSS(strings.TrimSpace(part))
 		if !ok {
 			return false
@@ -105,7 +106,7 @@ func supportedSelector(q string) bool {
 }
 
 // supportedCompound reports whether c is a tag or *, followed by any number of
-// #id, .class, [attr] and [attr=value] parts, each with a plain name.
+// #id, .class and attribute parts, each with a plain name.
 func supportedCompound(c string) bool {
 	for i := 0; i < len(c); {
 		switch c[i] {
@@ -119,16 +120,11 @@ func supportedCompound(c string) bool {
 				return false
 			}
 		case '[':
-			end := strings.IndexByte(c[i:], ']')
-			if end < 0 {
+			_, n, ok := parseAttrSelector(c[i:])
+			if !ok {
 				return false
 			}
-			inner := c[i+1 : i+end]
-			name, _, _ := strings.Cut(inner, "=")
-			if name = strings.TrimSpace(name); name == "" || !allSelectorNameBytes(name) {
-				return false
-			}
-			i += end + 1
+			i += n
 		default:
 			if i != 0 {
 				return false

@@ -215,6 +215,9 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 		case view.HeadDirective:
 			h.dom.applyHeadDirective(it, ctx)
 
+		case view.GlobalEventHandler:
+			h.dom.attachGlobalEvent(ctx, it)
+
 		case view.Node:
 			children = append(children, it)
 		}

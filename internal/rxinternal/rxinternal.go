@@ -20,6 +20,7 @@ type Hooks struct {
 	NewChildOwners func(parent any, n int) any
 	WatchWithOwner func(owner any, fn any)
 	SetAfterFlush  func(rt any, fn func())
+	SetFlushWatch  func(rt any, fn func(active bool))
 	BeginMount     func(rt any)
 	EndMount       func(rt any)
 	DeferEffects   func(rt any, deferMode bool)
@@ -62,6 +63,17 @@ func SetAfterFlush(rt any, fn func()) {
 		return
 	}
 	hooks.SetAfterFlush(rt, fn)
+}
+
+// SetFlushWatch registers an optional callback that is told when a flush of rt
+// starts and ends, on the goroutine that flushes. It runs under rt's lock, so it
+// must return quickly and must not call into package rx. Package testkit uses it
+// to know that a page is being drawn.
+func SetFlushWatch(rt any, fn func(active bool)) {
+	if hooks.SetFlushWatch == nil {
+		return
+	}
+	hooks.SetFlushWatch(rt, fn)
 }
 
 // BeginMount defers rx.Effect executions and asynchronous Owner disposals until EndMount.
