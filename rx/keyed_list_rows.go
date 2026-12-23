@@ -4,18 +4,10 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 )
 
-// keyedRow locking protocol: l.mu protects row identity (key, list, index
-// pointer, pool membership) and the payload of rows that may be recycled.
-// A row that has not been exposed can be zeroed and handed to a different key as
-// soon as l.mu is write-locked, so every reader of an unexposed row MUST look it
-// up and copy its value (or index) before releasing l.mu. Rows that escaped the
-// lock (exposed/handleExposed) are never reused, so their holders may keep
-// reading through the signal's own mutex.
-type keyedRow[K comparable, T any] struct {
-	list          *KeyedList[K, T]
+// keyedRowCore holds the type-independent index, exposure, and generation state
+// of a keyedRow so index-syncing and row-update helpers compile once.
+type keyedRowCore struct {
 	index         *Signal[int] // allocated lazily only if Index.Get(tracked) is called
-	val           Signal[T]    // embedded inline: 0 extra heap alloc per row!
-	key           K
 	indexVal      atomicInt64
 	exposed       atomicBool // true once any tracked read or handle observed this row
 	handleExposed atomicBool // true once RowRead/RowsSnapshot handed out direct Read handles
@@ -25,35 +17,63 @@ type keyedRow[K comparable, T any] struct {
 	generation atomicUint64
 }
 
+//go:noinline
+func (rc *keyedRowCore) setIndexIfChanged(idx int) *Signal[int] {
+	if int(rc.indexVal.Load()) == idx {
+		return nil
+	}
+	rc.indexVal.Store(int64(idx))
+	return rc.index
+}
+
+//go:noinline
+func (rc *keyedRowCore) getIndex(mu *rwMutex, t *Track) int {
+	if t == nil || t == &untrackedSentinel || t.untracked {
+		validateTrack(t)
+		return int(rc.indexVal.Load())
+	}
+	mu.Lock()
+	sig := rc.index
+	if sig == nil {
+		sig = New(int(rc.indexVal.Load()))
+		rc.index = sig
+	}
+	mu.Unlock()
+	return sig.Get(t)
+}
+
+// keyedRow locking protocol: l.mu protects row identity (key, list, index
+// pointer, pool membership) and the payload of rows that may be recycled.
+// A row that has not been exposed can be zeroed and handed to a different key as
+// soon as l.mu is write-locked, so every reader of an unexposed row MUST look it
+// up and copy its value (or index) before releasing l.mu. Rows that escaped the
+// lock (exposed/handleExposed) are never reused, so their holders may keep
+// reading through the signal's own mutex.
+type keyedRow[K comparable, T any] struct {
+	keyedRowCore
+	list *KeyedList[K, T]
+	val  Signal[T] // embedded inline: 0 extra heap alloc per row!
+	key  K
+}
+
 // keyedRowIndex is a zero-allocation pointer-receiver Read[int] view of keyedRow.
 type keyedRowIndex[K comparable, T any] keyedRow[K, T]
 
 func (r *keyedRowIndex[K, T]) Get(t *Track) int {
-	if t == nil || t == &untrackedSentinel || t.untracked {
-		validateTrack(t)
-		return int(r.indexVal.Load())
-	}
-	l := r.list
-	l.mu.Lock()
-	sig := r.index
-	if sig == nil {
-		sig = New(int(r.indexVal.Load()))
-		r.index = sig
-	}
-	l.mu.Unlock()
-	return sig.Get(t)
+	return r.keyedRowCore.getIndex(&r.list.mu, t)
 }
 
 func (r *keyedRowIndex[K, T]) Peek() int {
 	return int(r.indexVal.Load())
 }
 
-type indexSync[K comparable, T any] struct {
-	row *keyedRow[K, T]
+type indexSync struct {
+	row *keyedRowCore
 	sig *Signal[int]
 }
 
-func syncIndexSig[K comparable, T any](r *keyedRow[K, T], sig *Signal[int]) {
+//go:noinline
+func syncIndexSig(r *keyedRowCore, sig *Signal[int]) {
 	checkMemoWrite()
 
 	sig.mu.Lock()
@@ -64,22 +84,14 @@ func syncIndexSig[K comparable, T any](r *keyedRow[K, T], sig *Signal[int]) {
 	}
 	sig.val = next
 	sig.ver.Add(1)
+	notifyAfterSet(&sig.mu, sig.subsHead, sig.devKey)
+}
 
-	var stackSubs [8]*compNode
-	subs := stackSubs[:0]
-	for e := sig.subsHead; e != nil; e = e.nextSub {
-		subs = append(subs, e.comp)
+//go:noinline
+func syncIndexSigs(syncs []indexSync) {
+	for _, s := range syncs {
+		syncIndexSig(s.row, s.sig)
 	}
-	sig.mu.Unlock()
-
-	if devhook.Enabled && sig.devKey != "" {
-		devhook.RecordCausal(devhook.CausalEvent{
-			Kind:   "signal.set",
-			Target: sig.devKey,
-		})
-	}
-
-	notifySubscribers(subs)
 }
 
 // KeyedRow is an immutable snapshot of a row's key and reactive item/index readers
@@ -109,6 +121,68 @@ type keyedListHook[K comparable] struct {
 	fn func(keyedListEvent[K])
 }
 
+// derivedHookList is parameterized only by K (not T), so all KeyedLists that share
+// a key type share one compiled copy of add/remove/emit.
+type derivedHookList[K comparable] struct {
+	hooks []keyedListHook[K]
+}
+
+//go:noinline
+func (d *derivedHookList[K]) add(c *keyedListCore, fn func(keyedListEvent[K])) func() {
+	c.mu.Lock()
+	c.nextHookID++
+	id := c.nextHookID
+	d.hooks = append(d.hooks, keyedListHook[K]{id: id, fn: fn})
+	c.hasHooks.Store(true)
+	c.mu.Unlock()
+	return func() {
+		d.remove(c, id)
+	}
+}
+
+//go:noinline
+func (d *derivedHookList[K]) remove(c *keyedListCore, id uint64) {
+	c.mu.Lock()
+	for i, h := range d.hooks {
+		if h.id == id {
+			copy(d.hooks[i:], d.hooks[i+1:])
+			d.hooks[len(d.hooks)-1] = keyedListHook[K]{}
+			d.hooks = d.hooks[:len(d.hooks)-1]
+			break
+		}
+	}
+	c.hasHooks.Store(len(d.hooks) > 0)
+	c.mu.Unlock()
+}
+
+//go:noinline
+func (d *derivedHookList[K]) emit(c *keyedListCore, ev keyedListEvent[K]) {
+	if !c.hasHooks.Load() {
+		return
+	}
+	c.mu.RLock()
+	n := len(d.hooks)
+	if n == 0 {
+		c.mu.RUnlock()
+		return
+	}
+	if n == 1 {
+		fn := d.hooks[0].fn
+		c.mu.RUnlock()
+		fn(ev)
+		return
+	}
+	var stack [4]func(keyedListEvent[K])
+	fns := stack[:0]
+	for _, h := range d.hooks {
+		fns = append(fns, h.fn)
+	}
+	c.mu.RUnlock()
+	for _, fn := range fns {
+		fn(ev)
+	}
+}
+
 type keyedRowUpdate[K comparable, T any] struct {
 	row *keyedRow[K, T]
 	// gen is row.generation captured under l.mu when the update was collected. The
@@ -120,56 +194,14 @@ type keyedRowUpdate[K comparable, T any] struct {
 }
 
 func (l *KeyedList[K, T]) addDerivedHook(fn func(keyedListEvent[K])) func() {
-	l.mu.Lock()
-	l.nextHookID++
-	id := l.nextHookID
-	l.derivedHooks = append(l.derivedHooks, keyedListHook[K]{id: id, fn: fn})
-	l.hasHooks.Store(true)
-	l.mu.Unlock()
-	return func() {
-		l.removeDerivedHook(id)
-	}
-}
-
-func (l *KeyedList[K, T]) removeDerivedHook(id uint64) {
-	l.mu.Lock()
-	for i, h := range l.derivedHooks {
-		if h.id == id {
-			copy(l.derivedHooks[i:], l.derivedHooks[i+1:])
-			l.derivedHooks[len(l.derivedHooks)-1] = keyedListHook[K]{}
-			l.derivedHooks = l.derivedHooks[:len(l.derivedHooks)-1]
-			break
-		}
-	}
-	l.hasHooks.Store(len(l.derivedHooks) > 0)
-	l.mu.Unlock()
+	return l.derivedHooks.add(&l.keyedListCore, fn)
 }
 
 func (l *KeyedList[K, T]) emitDerived(ev keyedListEvent[K]) {
 	if !l.hasHooks.Load() {
 		return
 	}
-	l.mu.RLock()
-	n := len(l.derivedHooks)
-	if n == 0 {
-		l.mu.RUnlock()
-		return
-	}
-	if n == 1 {
-		fn := l.derivedHooks[0].fn
-		l.mu.RUnlock()
-		fn(ev)
-		return
-	}
-	var stack [4]func(keyedListEvent[K])
-	fns := stack[:0]
-	for _, h := range l.derivedHooks {
-		fns = append(fns, h.fn)
-	}
-	l.mu.RUnlock()
-	for _, fn := range fns {
-		fn(ev)
-	}
+	l.derivedHooks.emit(&l.keyedListCore, ev)
 }
 
 // sortedNeighborCheck checks whether key k exists in l and whether item remains
@@ -278,10 +310,49 @@ func (l *KeyedList[K, T]) applyRowValForce(u keyedRowUpdate[K, T]) {
 	_ = l.storeRowVal(u.row, u.gen, true, u.val)
 }
 
+// notifyAfterRowValSet releases sigMu and valWriteMu (held by the caller with
+// the new row value already stored) and notifies subscribers linked from head.
+// Kept non-generic so every KeyedList type shares one copy.
+//
+//go:noinline
+func notifyAfterRowValSet(valWriteMu, sigMu *rwMutex, head *depEdge, devKey string) {
+	if head == nil {
+		sigMu.Unlock()
+		valWriteMu.RUnlock()
+		if devhook.Enabled && devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: devKey})
+		}
+		return
+	}
+	if head.nextSub == nil {
+		c := head.comp
+		sigMu.Unlock()
+		valWriteMu.RUnlock()
+		if devhook.Enabled && devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: devKey})
+		}
+		notifySingleSub(c)
+		return
+	}
+	var stackSubs [8]*compNode
+	subs := stackSubs[:0]
+	for e := head; e != nil; e = e.nextSub {
+		subs = append(subs, e.comp)
+	}
+	sigMu.Unlock()
+	valWriteMu.RUnlock()
+	if devhook.Enabled && devKey != "" {
+		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: devKey})
+	}
+	notifySubscribers(subs)
+}
+
 // storeRowVal is the shared writer. It verifies the generation under r.val.mu, the same
 // protocol UpdateKey uses, and reports false without writing when r was removed. When
 // skipEq is set the value is written even if it equals the stored one. Subscribers are
 // notified after every lock is released.
+//
+//go:noinline
 func (l *KeyedList[K, T]) storeRowVal(r *keyedRow[K, T], gen uint64, skipEq bool, next T) bool {
 	checkMemoWrite()
 
@@ -299,36 +370,7 @@ func (l *KeyedList[K, T]) storeRowVal(r *keyedRow[K, T], gen uint64, skipEq bool
 	}
 	r.val.val = next
 	r.val.ver.Add(1)
-	head := r.val.subsHead
-	if head == nil {
-		r.val.mu.Unlock()
-		l.valWriteMu.RUnlock()
-		if devhook.Enabled && r.val.devKey != "" {
-			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
-		}
-		return true
-	}
-	if head.nextSub == nil {
-		c := head.comp
-		r.val.mu.Unlock()
-		l.valWriteMu.RUnlock()
-		if devhook.Enabled && r.val.devKey != "" {
-			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
-		}
-		notifySingleSub(c)
-		return true
-	}
-	var stackSubs [8]*compNode
-	subs := stackSubs[:0]
-	for e := head; e != nil; e = e.nextSub {
-		subs = append(subs, e.comp)
-	}
-	r.val.mu.Unlock()
-	l.valWriteMu.RUnlock()
-	if devhook.Enabled && r.val.devKey != "" {
-		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
-	}
-	notifySubscribers(subs)
+	notifyAfterRowValSet(&l.valWriteMu, &r.val.mu, r.val.subsHead, r.val.devKey)
 	return true
 }
 
@@ -491,6 +533,7 @@ func (l *KeyedList[K, T]) releasePool() {
 		clear(l.updatesScratch)
 		l.updatesScratch = nil
 	}
+	l.releaseKeyScratchLocked()
 	l.mu.Unlock()
 	l.updateBuf.Swap(nil)
 }

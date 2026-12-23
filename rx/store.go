@@ -70,16 +70,38 @@ func ComposeLens[A, B, C any](outer Lens[A, B], inner Lens[B, C]) Lens[A, C] {
 	}
 }
 
+// finishCommitSignalLocked collects subscribers from head, unlocks mu, and records
+// the devhook causal event when enabled. Kept non-generic so every Signal value type
+// shares one copy.
+//
+//go:noinline
+func finishCommitSignalLocked(mu *rwMutex, head *depEdge, devKey string, subs *[]*compNode) {
+	for e := head; e != nil; e = e.nextSub {
+		*subs = append(*subs, e.comp)
+	}
+	mu.Unlock()
+	if devhook.Enabled && devKey != "" {
+		devhook.RecordCausal(devhook.CausalEvent{
+			Kind:   "signal.set",
+			Target: devKey,
+		})
+	}
+}
+
 // commitSignal updates sig's value and version if next differs according to
 // sig.eq, appending sig's subscribers to subs without flushing yet.
+//
+//go:noinline
 func commitSignal[V any](sig *Signal[V], next V, subs *[]*compNode) bool {
 	sig.mu.Lock()
 	unlocked := false
-	defer func() {
-		if !unlocked {
-			sig.mu.Unlock()
-		}
-	}()
+	if !noLock {
+		defer func() {
+			if !unlocked {
+				sig.mu.Unlock()
+			}
+		}()
+	}
 	if sig.eq(sig.val, next) {
 		unlocked = true
 		sig.mu.Unlock()
@@ -87,43 +109,64 @@ func commitSignal[V any](sig *Signal[V], next V, subs *[]*compNode) bool {
 	}
 	sig.val = next
 	sig.ver.Add(1)
-	for e := sig.subsHead; e != nil; e = e.nextSub {
-		*subs = append(*subs, e.comp)
-	}
 	unlocked = true
-	sig.mu.Unlock()
-
-	if devhook.Enabled && sig.devKey != "" {
-		devhook.RecordCausal(devhook.CausalEvent{
-			Kind:   "signal.set",
-			Target: sig.devKey,
-		})
-	}
+	finishCommitSignalLocked(&sig.mu, sig.subsHead, sig.devKey, subs)
 	return true
 }
 
 // commitSignalForce unconditionally updates sig's value and version, appending
 // sig's subscribers to subs without flushing yet.
+//
+//go:noinline
 func commitSignalForce[V any](sig *Signal[V], next V, subs *[]*compNode) {
 	sig.mu.Lock()
 	sig.val = next
 	sig.ver.Add(1)
-	for e := sig.subsHead; e != nil; e = e.nextSub {
-		*subs = append(*subs, e.comp)
-	}
-	sig.mu.Unlock()
+	finishCommitSignalLocked(&sig.mu, sig.subsHead, sig.devKey, subs)
+}
 
-	if devhook.Enabled && sig.devKey != "" {
-		devhook.RecordCausal(devhook.CausalEvent{
-			Kind:   "signal.set",
-			Target: sig.devKey,
-		})
+type storeHook struct {
+	id   uint64
+	sync func(subs *[]*compNode)
+}
+
+// storeCore holds the type-independent locking, version, hook registry, and
+// devtools metadata of a Store so FieldSignal operations share one implementation.
+type storeCore struct {
+	mu         mutex
+	ver        uint64
+	hooks      []storeHook
+	nextHookID uint64
+	name       string
+	devVal     func() any
+}
+
+//go:noinline
+func (sc *storeCore) addHookLocked(sync func(subs *[]*compNode)) uint64 {
+	sc.nextHookID++
+	id := sc.nextHookID
+	sc.hooks = append(sc.hooks, storeHook{id: id, sync: sync})
+	return id
+}
+
+//go:noinline
+func (sc *storeCore) removeHookLocked(hookID uint64) {
+	for i, h := range sc.hooks {
+		if h.id == hookID {
+			copy(sc.hooks[i:], sc.hooks[i+1:])
+			sc.hooks[len(sc.hooks)-1] = storeHook{}
+			sc.hooks = sc.hooks[:len(sc.hooks)-1]
+			break
+		}
 	}
 }
 
-type storeHook[T any] struct {
-	id   uint64
-	sync func(next T, subs *[]*compNode)
+func (sc *storeCore) runHooksLocked(skipID uint64, subs *[]*compNode) {
+	for _, h := range sc.hooks {
+		if h.id != skipID {
+			h.sync(subs)
+		}
+	}
 }
 
 // Store holds a structured reactive record T with fine-grained field lenses.
@@ -131,14 +174,10 @@ type storeHook[T any] struct {
 // equality checks so only changed fields notify their subscribers, and all
 // affected signals flush atomically without glitches.
 type Store[T any] struct {
-	mu         mutex
-	val        T
-	ver        uint64
-	eq         func(a, b T) bool
-	whole      *Signal[T]
-	hooks      []storeHook[T]
-	nextHookID uint64
-	name       string
+	storeCore
+	val   T
+	eq    func(a, b T) bool
+	whole *Signal[T]
 }
 
 // NewStore creates a Store initialized with initial. Whole-record Set calls
@@ -150,11 +189,15 @@ func NewStore[T any](initial T) *Store[T] {
 
 // NewStoreEqual creates a Store with a custom whole-record equality predicate.
 func NewStoreEqual[T any](initial T, eq func(T, T) bool) *Store[T] {
-	return &Store[T]{
+	s := &Store[T]{
 		val:   initial,
 		eq:    eq,
 		whole: NewEqual(initial, eq),
 	}
+	if devhook.Enabled {
+		s.devVal = func() any { return s.val }
+	}
+	return s
 }
 
 // Get reads the whole store record and subscribes t to whole-record updates.
@@ -184,21 +227,8 @@ func (s *Store[T]) applyWholeLocked(next T, subs []*compNode) []*compNode {
 	s.val = next
 	s.ver++
 	commitSignalForce(s.whole, next, &subs)
-	for _, h := range s.hooks {
-		h.sync(next, &subs)
-	}
+	s.runHooksLocked(0, &subs)
 	return subs
-}
-
-func (s *Store[T]) removeHookLocked(hookID uint64) {
-	for i, h := range s.hooks {
-		if h.id == hookID {
-			copy(s.hooks[i:], s.hooks[i+1:])
-			s.hooks[len(s.hooks)-1] = storeHook[T]{}
-			s.hooks = s.hooks[:len(s.hooks)-1]
-			break
-		}
-	}
 }
 
 // Set replaces the whole store record and fans out to registered field signals.
@@ -213,11 +243,13 @@ func (s *Store[T]) Set(next T) {
 	var stackSubs [8]*compNode
 	s.mu.Lock()
 	unlocked := false
-	defer func() {
-		if !unlocked {
-			s.mu.Unlock()
-		}
-	}()
+	if !noLock {
+		defer func() {
+			if !unlocked {
+				s.mu.Unlock()
+			}
+		}()
+	}
 	if s.eq != nil && s.eq(s.val, next) {
 		unlocked = true
 		s.mu.Unlock()
@@ -290,269 +322,251 @@ func (s *Store[T]) Update(fn func(*T)) {
 	}
 }
 
+type fieldUpdateStatus uint8
+
+const (
+	fieldUpdateOK fieldUpdateStatus = iota
+	fieldUpdateDead
+	fieldUpdateRetry
+)
+
+// fieldCore holds the type-independent write, update-retry, scope-lifecycle, and
+// disposal state of a FieldSignal so every (Store[T], F) pair shares one body.
+type fieldCore struct {
+	store    *storeCore
+	sigVer   *atomicUint64
+	hookID   uint64
+	disposed bool
+	scopeMu  mutex
+	scopeEnd bool
+	stopCtx  func() bool
+}
+
+//go:noinline
+func (fc *fieldCore) beginWrite() (uint64, bool) {
+	checkMemoWrite()
+	fc.store.mu.Lock()
+	if fc.disposed {
+		fc.store.mu.Unlock()
+		return 0, false
+	}
+	return fc.store.ver, true
+}
+
+//go:noinline
+func (fc *fieldCore) finishWrite(prevVer uint64, subs *[]*compNode, committed *bool, kind string) {
+	if !*committed {
+		fc.store.mu.Unlock()
+		return
+	}
+	var (
+		devName string
+		devNext any
+	)
+	if devhook.Enabled && fc.store.ver != prevVer && fc.store.name != "" {
+		devName = fc.store.name
+		if fc.store.devVal != nil {
+			devNext = fc.store.devVal()
+		}
+	}
+	fc.store.mu.Unlock()
+	if devhook.Enabled && devName != "" {
+		devhook.RecordStoreMutation(devName, kind, devNext)
+	}
+	notifySubscribers(*subs)
+}
+
+//go:noinline
+func (fc *fieldCore) beginUpdateRead() (uint64, bool) {
+	fc.store.mu.Lock()
+	if fc.disposed {
+		fc.store.mu.Unlock()
+		return 0, false
+	}
+	return fc.sigVer.Load(), true
+}
+
+//go:noinline
+func (fc *fieldCore) beginUpdateCommit(fieldVer uint64) (uint64, fieldUpdateStatus) {
+	fc.store.mu.Lock()
+	if fc.disposed {
+		fc.store.mu.Unlock()
+		return 0, fieldUpdateDead
+	}
+	if fc.sigVer.Load() != fieldVer {
+		fc.store.mu.Unlock()
+		return 0, fieldUpdateRetry
+	}
+	return fc.store.ver, fieldUpdateOK
+}
+
+//go:noinline
+func (fc *fieldCore) dispose() {
+	fc.scopeMu.Lock()
+	if fc.scopeEnd {
+		fc.scopeMu.Unlock()
+		return
+	}
+	fc.scopeEnd = true
+	sc := fc.stopCtx
+	fc.stopCtx = nil
+	fc.scopeMu.Unlock()
+
+	fc.store.mu.Lock()
+	if !fc.disposed {
+		fc.disposed = true
+		fc.store.removeHookLocked(fc.hookID)
+	}
+	fc.store.mu.Unlock()
+
+	if sc != nil {
+		sc()
+	}
+}
+
+//go:noinline
+func (fc *fieldCore) attachScope(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	owner, hasOwner := OwnerFromContext(ctx)
+	if hasOwner {
+		owner.OnCleanup(fc.dispose)
+	}
+	if ctx.Done() != nil {
+		sc := context.AfterFunc(ctx, fc.dispose)
+		fc.scopeMu.Lock()
+		if fc.scopeEnd {
+			fc.scopeMu.Unlock()
+			sc()
+			return
+		}
+		fc.stopCtx = sc
+		fc.scopeMu.Unlock()
+	}
+	if ctx.Err() != nil || (hasOwner && owner.Disposed()) {
+		fc.dispose()
+	}
+}
+
+//go:noinline
+func isFieldScopeDead(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	if ctx.Err() != nil {
+		return true
+	}
+	owner, hasOwner := OwnerFromContext(ctx)
+	return hasOwner && owner.Disposed()
+}
+
+func equalComparable[T comparable](a, b T) bool {
+	return a == b
+}
+
+func neverEqual[T any](_, _ T) bool {
+	return false
+}
+
 // FieldSignal is a fine-grained reactive read-write handle focused on a single
 // field F of a Store. It implements Writable[F] and Read[F].
 type FieldSignal[F any] struct {
-	sig     *Signal[F]
-	write   func(v F)
-	update  func(fn func(F) F)
-	dispose func()
+	sig   *Signal[F]
+	core  *fieldCore
+	apply func(v F, subs []*compNode) []*compNode
+	dead  bool
 }
 
 // Field creates a fine-grained FieldSignal on s using lens with == equality.
 // For short-lived components bound to a long-lived Store, prefer FieldScoped or
 // call Dispose when the FieldSignal is no longer needed.
 func Field[T any, F comparable](s *Store[T], lens Lens[T, F]) *FieldSignal[F] {
-	return FieldEqual(s, lens, func(a, b F) bool { return a == b })
+	return FieldEqual(s, lens, equalComparable[F])
 }
 
 // FieldScoped creates a fine-grained FieldSignal on s using lens with ==
 // equality whose store hook is automatically detached when ctx's Owner disposes
 // or ctx is cancelled.
 func FieldScoped[T any, F comparable](ctx context.Context, s *Store[T], lens Lens[T, F]) *FieldSignal[F] {
-	return FieldEqualScoped(ctx, s, lens, func(a, b F) bool { return a == b })
+	return FieldEqualScoped(ctx, s, lens, equalComparable[F])
 }
 
 // FieldEqualScoped creates a fine-grained FieldSignal on s using lens and a
 // custom equality predicate eq whose store hook is automatically detached when
 // ctx's Owner disposes or ctx is cancelled.
+//
+//go:noinline
 func FieldEqualScoped[T, F any](ctx context.Context, s *Store[T], lens Lens[T, F], eq func(F, F) bool) *FieldSignal[F] {
 	if s == nil {
 		return FieldEqual(s, lens, eq)
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	owner, hasOwner := OwnerFromContext(ctx)
-	if ctx.Err() != nil || (hasOwner && owner.Disposed()) {
-		var initVal F
-		func() {
-			s.mu.Lock()
+	if isFieldScopeDead(ctx) {
+		s.mu.Lock()
+		if !noLock {
 			defer s.mu.Unlock()
-			initVal = lens.Get(s.val)
-		}()
-		sig := NewEqual(initVal, eq)
+		}
 		return &FieldSignal[F]{
-			sig:     sig,
-			write:   func(F) {},
-			update:  func(func(F) F) {},
-			dispose: func() {},
+			sig:  NewEqual(lens.Get(s.val), eq),
+			dead: true,
 		}
 	}
-
 	fs := FieldEqual(s, lens, eq)
-	var (
-		scopeMu  mutex
-		scopeEnd bool
-		stopCtx  func() bool
-	)
-	baseDispose := fs.dispose
-	fullDispose := func() {
-		scopeMu.Lock()
-		if scopeEnd {
-			scopeMu.Unlock()
-			return
-		}
-		scopeEnd = true
-		sc := stopCtx
-		stopCtx = nil
-		scopeMu.Unlock()
-		if baseDispose != nil {
-			baseDispose()
-		}
-		if sc != nil {
-			sc()
-		}
-	}
-	fs.dispose = fullDispose
-
-	if hasOwner {
-		owner.OnCleanup(fullDispose)
-	}
-	if ctx.Done() != nil {
-		sc := context.AfterFunc(ctx, fullDispose)
-		scopeMu.Lock()
-		if scopeEnd {
-			scopeMu.Unlock()
-			sc()
-			return fs
-		}
-		stopCtx = sc
-		scopeMu.Unlock()
-	}
-	if ctx.Err() != nil || (hasOwner && owner.Disposed()) {
-		fullDispose()
-	}
+	fs.core.attachScope(ctx)
 	return fs
 }
 
 // FieldEqual creates a fine-grained FieldSignal on s using lens and a custom
 // equality predicate eq.
+//
+//go:noinline
 func FieldEqual[T, F any](s *Store[T], lens Lens[T, F], eq func(F, F) bool) *FieldSignal[F] {
 	if s == nil {
 		var zero F
-		sig := NewEqual(zero, eq)
 		return &FieldSignal[F]{
-			sig:     sig,
-			write:   sig.Set,
-			update:  sig.Update,
-			dispose: func() {},
+			sig: NewEqual(zero, eq),
 		}
 	}
 
 	hasEq := eq != nil
-	var (
-		sig      *Signal[F]
-		hookID   uint64
-		disposed bool
-	)
-	func() {
-		s.mu.Lock()
+	s.mu.Lock()
+	if !noLock {
 		defer s.mu.Unlock()
-		initVal := lens.Get(s.val)
-		sig = NewEqual(initVal, eq)
-		s.nextHookID++
-		hookID = s.nextHookID
-		s.hooks = append(s.hooks, storeHook[T]{
-			id: hookID,
-			sync: func(next T, subs *[]*compNode) {
-				commitSignal(sig, lens.Get(next), subs)
-			},
-		})
-	}()
-
-	applyFieldLocked := func(v F, subs []*compNode) []*compNode {
-		if lens.set == nil {
-			return subs
-		}
-		curField := sig.Peek()
-		if hasEq && eq(curField, v) {
-			return subs
-		}
-		next := s.val
-		lens.Set(&next, v)
-		actual := v
-		if lens.get != nil {
-			actual = lens.Get(next)
-			if hasEq && eq(curField, actual) {
+	}
+	sig := NewEqual(lens.Get(s.val), eq)
+	fc := &fieldCore{
+		store:  &s.storeCore,
+		sigVer: &sig.ver,
+	}
+	fc.hookID = s.addHookLocked(func(subs *[]*compNode) {
+		commitSignal(sig, lens.Get(s.val), subs)
+	})
+	return &FieldSignal[F]{
+		sig:  sig,
+		core: fc,
+		apply: func(v F, subs []*compNode) []*compNode {
+			if lens.set == nil {
 				return subs
 			}
-		}
-		s.val = next
-		s.ver++
-		commitSignalForce(sig, actual, &subs)
-		commitSignalForce(s.whole, next, &subs)
-		for _, h := range s.hooks {
-			if h.id != hookID {
-				h.sync(next, &subs)
+			curField := sig.Peek()
+			if hasEq && eq(curField, v) {
+				return subs
 			}
-		}
-		return subs
-	}
-
-	return &FieldSignal[F]{
-		sig: sig,
-		write: func(v F) {
-			checkMemoWrite()
-			var stackSubs [8]*compNode
-			var subs []*compNode
-			var (
-				devName string
-				devNext T
-			)
-			func() {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if disposed {
-					return
+			next := s.val
+			lens.Set(&next, v)
+			actual := v
+			if lens.get != nil {
+				actual = lens.Get(next)
+				if hasEq && eq(curField, actual) {
+					return subs
 				}
-				if devhook.Enabled {
-					prevVer := s.ver
-					subs = applyFieldLocked(v, stackSubs[:0])
-					if s.ver != prevVer {
-						devName = s.name
-						devNext = s.val
-					}
-					return
-				}
-				subs = applyFieldLocked(v, stackSubs[:0])
-			}()
-			if devhook.Enabled && devName != "" {
-				devhook.RecordStoreMutation(devName, "field.set", devNext)
 			}
-			notifySubscribers(subs)
-		},
-		update: func(fn func(F) F) {
-			if fn == nil {
-				return
-			}
-			checkMemoWrite()
-			var stackSubs [8]*compNode
-			for {
-				var (
-					cur      F
-					fieldVer uint64
-					dead     bool
-				)
-				s.mu.Lock()
-				if disposed {
-					dead = true
-				} else {
-					cur = sig.Peek()
-					fieldVer = sig.ver.Load()
-				}
-				s.mu.Unlock()
-				if dead {
-					return
-				}
-
-				nextVal := fn(cur)
-
-				var (
-					subs    []*compNode
-					retried bool
-					devName string
-					devNext T
-				)
-				func() {
-					s.mu.Lock()
-					defer s.mu.Unlock()
-					if disposed {
-						return
-					}
-					if sig.ver.Load() != fieldVer {
-						retried = true
-						return
-					}
-					if devhook.Enabled {
-						prevVer := s.ver
-						subs = applyFieldLocked(nextVal, stackSubs[:0])
-						if s.ver != prevVer {
-							devName = s.name
-							devNext = s.val
-						}
-						return
-					}
-					subs = applyFieldLocked(nextVal, stackSubs[:0])
-				}()
-				if retried {
-					continue
-				}
-				if devhook.Enabled && devName != "" {
-					devhook.RecordStoreMutation(devName, "field.update", devNext)
-				}
-				notifySubscribers(subs)
-				return
-			}
-		},
-		dispose: func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if disposed {
-				return
-			}
-			disposed = true
-			s.removeHookLocked(hookID)
+			s.val = next
+			s.ver++
+			commitSignalForce(sig, actual, &subs)
+			commitSignalForce(s.whole, next, &subs)
+			s.runHooksLocked(fc.hookID, &subs)
+			return subs
 		},
 	}
 }
@@ -583,28 +597,90 @@ func (f *FieldSignal[F]) Peek() F {
 // Set updates only this field in the backing store, notifying this field's
 // subscribers and whole-store subscribers without notifying unrelated fields.
 func (f *FieldSignal[F]) Set(v F) {
-	if f == nil || f.write == nil {
+	if f == nil || f.dead {
 		return
 	}
-	f.write(v)
+	if f.core == nil {
+		if f.sig != nil {
+			f.sig.Set(v)
+		}
+		return
+	}
+	var stackSubs [8]*compNode
+	subs := stackSubs[:0]
+	prevVer, ok := f.core.beginWrite()
+	if !ok {
+		return
+	}
+	committed := false
+	if noLock {
+		subs = f.apply(v, subs)
+		committed = true
+		f.core.finishWrite(prevVer, &subs, &committed, "field.set")
+		return
+	}
+	defer f.core.finishWrite(prevVer, &subs, &committed, "field.set")
+	subs = f.apply(v, subs)
+	committed = true
 }
 
 // Update computes the next field value from the current field value and commits it.
 func (f *FieldSignal[F]) Update(fn func(F) F) {
-	if f == nil || fn == nil || f.update == nil {
+	if f == nil || fn == nil || f.dead {
 		return
 	}
-	f.update(fn)
+	if f.core == nil {
+		if f.sig != nil {
+			f.sig.Update(fn)
+		}
+		return
+	}
+	checkMemoWrite()
+	var (
+		nextVal F
+		prevVer uint64
+	)
+	for {
+		fieldVer, ok := f.core.beginUpdateRead()
+		if !ok {
+			return
+		}
+		cur := f.sig.Peek()
+		f.core.store.mu.Unlock()
+
+		nextVal = fn(cur)
+
+		var status fieldUpdateStatus
+		prevVer, status = f.core.beginUpdateCommit(fieldVer)
+		if status == fieldUpdateDead {
+			return
+		}
+		if status == fieldUpdateOK {
+			break
+		}
+	}
+	var stackSubs [8]*compNode
+	subs := stackSubs[:0]
+	committed := false
+	if noLock {
+		subs = f.apply(nextVal, subs)
+		committed = true
+		f.core.finishWrite(prevVer, &subs, &committed, "field.update")
+		return
+	}
+	defer f.core.finishWrite(prevVer, &subs, &committed, "field.update")
+	subs = f.apply(nextVal, subs)
+	committed = true
 }
 
 // Dispose detaches this FieldSignal's hook from its backing Store and releases
 // any associated context/cleanup registration. Subsequent Set/Update calls on a
 // disposed FieldSignal are no-ops. Safe to call multiple times or on a nil receiver.
 func (f *FieldSignal[F]) Dispose() {
-	if f == nil || f.dispose == nil {
+	if f == nil || f.core == nil {
 		return
 	}
-	f.dispose()
+	f.core.dispose()
 }
 
 // KeyedFieldSignal focuses a Lens onto whichever row in a KeyedList is selected
@@ -626,7 +702,7 @@ func KeyedField[K comparable, T any, F comparable](
 	key Getter[K],
 	lens Lens[T, F],
 ) *KeyedFieldSignal[F] {
-	return KeyedFieldEqual(ctx, list, key, lens, func(a, b F) bool { return a == b })
+	return KeyedFieldEqual(ctx, list, key, lens, equalComparable[F])
 }
 
 // KeyedFieldEqual focuses lens onto the currently selected row in list with a

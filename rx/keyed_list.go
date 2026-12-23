@@ -2,54 +2,99 @@ package rx
 
 import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
+
+// keyedListCore holds the type-independent locking, version counters, metadata
+// signals, and hook bookkeeping of a KeyedList so bulk operations share one body.
+type keyedListCore struct {
+	mu         rwMutex
+	valWriteMu rwMutex
+	anyExposed atomicBool
+	byKeyCap   int
+	orderSig   *Signal[uint64]
+	contentSig *Signal[uint64]
+	lenSig     *Signal[int]
+	orderVer   uint64
+	contentVer uint64
+	devKey     string
+	hasHooks   atomicBool
+	nextHookID uint64
+}
+
+//go:noinline
+func (c *keyedListCore) initCore(capHint int) {
+	c.byKeyCap = capHint
+	c.orderSig = New[uint64](0)
+	c.contentSig = New[uint64](0)
+	c.lenSig = New[int](0)
+}
+
+//go:noinline
+func (c *keyedListCore) finishVersionsLocked(orderChanged, contentChanged bool) (orderV, contentV uint64) {
+	if orderChanged {
+		c.orderVer++
+		orderV = c.orderVer
+	}
+	if contentChanged {
+		c.contentVer++
+		contentV = c.contentVer
+	}
+	c.mu.Unlock()
+	return orderV, contentV
+}
+
+//go:noinline
+func (c *keyedListCore) publishVersions(setLen bool, newLen int, orderChanged, contentChanged bool, orderV, contentV uint64) {
+	if setLen {
+		c.lenSig.Set(newLen)
+	}
+	if orderChanged {
+		c.orderSig.setChecked(orderV)
+	}
+	if contentChanged {
+		c.contentSig.setChecked(contentV)
+	}
+}
+
+//go:noinline
+func (c *keyedListCore) panicDupKeyLocked() {
+	c.mu.Unlock()
+	panic(errcode.New(errcode.RXDupKey, "", nil))
+}
 
 // KeyedList is an ordered, keyed reactive collection with O(1) per-row updates
 // and separate order/content versioning for glitch-free list reconciliation.
 type KeyedList[K comparable, T any] struct {
-	mu             rwMutex
-	valWriteMu     rwMutex
+	keyedListCore
+	keyIndex[K]
 	keyFn          func(T) K
 	eq             func(a, b T) bool
 	rows           []*keyedRow[K, T]
 	rowsScratch    []*keyedRow[K, T]
 	rowPool        []*keyedRow[K, T]
 	poolDirty      bool // true when rowPool holds lazily-zeroed rows (still backed by source)
-	anyExposed     atomicBool
 	updatesScratch []keyedRowUpdate[K, T]
 	updateBuf      atomicPointer[T]
-	byKey          map[K]int
-	byKeyCap       int
-	orderSig       *Signal[uint64]
-	contentSig     *Signal[uint64]
-	lenSig         *Signal[int]
-	orderVer       uint64
-	contentVer     uint64
-	devKey         string
-	hasHooks       atomicBool
-	nextHookID     uint64
-	derivedHooks   []keyedListHook[K]
+	derivedHooks   derivedHookList[K]
 }
 
 // NewKeyedList creates a KeyedList for comparable item types using == equality.
 func NewKeyedList[K, T comparable](initial []T, keyFn func(T) K) *KeyedList[K, T] {
-	return NewKeyedListEqual(initial, keyFn, func(a, b T) bool { return a == b })
+	return NewKeyedListEqual(initial, keyFn, equalComparable[T])
 }
 
 // NewKeyedListEqual creates a KeyedList with a custom item equality predicate.
 func NewKeyedListEqual[K comparable, T any](initial []T, keyFn func(T) K, eq func(a, b T) bool) *KeyedList[K, T] {
 	if eq == nil {
-		eq = func(_, _ T) bool { return false }
+		eq = neverEqual[T]
 	}
 	l := &KeyedList[K, T]{
-		keyFn:      keyFn,
-		eq:         eq,
-		byKey:      make(map[K]int, len(initial)),
-		byKeyCap:   len(initial),
-		orderSig:   New[uint64](0),
-		contentSig: New[uint64](0),
-		lenSig:     New[int](0),
+		keyIndex: keyIndex[K]{byKey: make(map[K]int, len(initial))},
+		keyFn:    keyFn,
+		eq:       eq,
 	}
+	l.initCore(len(initial))
 	if len(initial) > 0 {
 		l.SetAll(initial)
 	}

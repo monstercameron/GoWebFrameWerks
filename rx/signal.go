@@ -22,7 +22,7 @@ type Signal[T any] struct {
 func New[T comparable](initial T) *Signal[T] {
 	s := &Signal[T]{
 		val:       initial,
-		eq:        func(a, b T) bool { return a == b },
+		eq:        equalComparable[T],
 		builtinEq: true,
 	}
 	if devhook.Enabled {
@@ -32,9 +32,11 @@ func New[T comparable](initial T) *Signal[T] {
 }
 
 // NewEqual creates a new Signal with a custom equality predicate.
+//
+//go:noinline
 func NewEqual[T any](initial T, eq func(a, b T) bool) *Signal[T] {
 	if eq == nil {
-		eq = func(_, _ T) bool { return false }
+		eq = neverEqual[T]
 	}
 	s := &Signal[T]{
 		val: initial,
