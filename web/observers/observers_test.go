@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -22,7 +23,7 @@ func testObserverCtx(t *testing.T) (context.Context, *Mocks, *rx.Owner) {
 
 func TestObserveIntersectionAndResize(t *testing.T) {
 	ctx, m, owner := testObserverCtx(t)
-	el := "hero-card"
+	el := new(h.ElRef)
 
 	inter := ObserveIntersection(ctx, el, IntersectionOpts{Thresholds: []float64{0, 0.5, 1}})
 	size := ObserveResize(ctx, el)
@@ -78,7 +79,7 @@ func TestObserveIntersectionAndResize(t *testing.T) {
 
 func TestObserveMutation(t *testing.T) {
 	ctx, m, _ := testObserverCtx(t)
-	el := "list"
+	el := new(h.ElRef)
 
 	calls := 0
 	stop := ObserveMutation(ctx, el, MutationOpts{ChildList: true, Subtree: true}, func() {
