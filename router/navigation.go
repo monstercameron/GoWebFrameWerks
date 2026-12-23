@@ -56,12 +56,16 @@ type leaveGuardEntry struct {
 // query, and "" is the current page without its fragment. In a page function the
 // current address is that of the page being built. See WithMergeQuery to add to
 // the query instead of replacing it.
+//
+// While a page is being built, by its page function or by an rx.Effect that the
+// page function creates, a target on the same page takes effect once the page is
+// on screen. The page is not built a second time for it, and until then the query
+// reads as before. A target on another page replaces the one being built.
 func (c *Context) Navigate(to string, opts ...NavOption) {
 	if c == nil {
 		return
 	}
 	from := c.here()
-	c = c.target()
 	var cfg navConfig
 	cfg.scroll = true
 	for _, opt := range opts {
@@ -69,7 +73,11 @@ func (c *Context) Navigate(to string, opts ...NavOption) {
 			opt.applyNav(&cfg)
 		}
 	}
-	c.navigateWithConfig(c.mux.resolveTarget(from, to, cfg.mergeQuery, cfg.noSticky), cfg)
+	target := c.mux.resolveTarget(from, to, cfg.mergeQuery, cfg.noSticky)
+	if c.holdNavigation(target, func() { c.Navigate(to, opts...) }) {
+		return
+	}
+	c.target().navigateWithConfig(target, cfg)
 }
 
 // Back navigates one step backward in session history.

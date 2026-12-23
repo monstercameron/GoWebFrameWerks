@@ -9,7 +9,6 @@ import (
 	"html"
 	"net/http"
 	"net/http/httptest"
-
 	"strings"
 	"testing"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/clientmount"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
+	"github.com/monstercameron/GoWebFrameWerks/router"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
@@ -247,12 +247,6 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 	}
 	reqCtx = pages.Context()
 
-	rxinternal.BeginMount(e.rt)
-	_, clientNode, err := pages.Open(cfg.Mux, routerCtx, path, true, nil)
-	if err != nil {
-		e.t.Fatalf("testkit.HydrateSSR(%q) route resolve: %v", path, err)
-	}
-
 	idx := buildSSRIndex(dom.root)
 	hyd := &hydrator{
 		dom:             dom,
@@ -260,8 +254,14 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 		idx:             idx,
 		recoverMismatch: recoverMismatch,
 	}
-	hyd.hydrateNode(reqCtx, dom.root, newCursor(dom.root), clientNode)
+	rxinternal.BeginMount(e.rt)
+	_, err := pages.Open(cfg.Mux, routerCtx, path, true, nil, func(_ *router.MatchResult, node h.Node) {
+		hyd.hydrateNode(reqCtx, dom.root, newCursor(dom.root), node)
+	})
 	rxinternal.EndMount(e.rt)
+	if err != nil {
+		e.t.Fatalf("testkit.HydrateSSR(%q) route resolve: %v", path, err)
+	}
 	e.Flush()
 
 	return dom, hyd.warns

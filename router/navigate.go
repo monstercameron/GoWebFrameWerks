@@ -364,6 +364,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			activeLC.activate()
 		}
 		c.recordRawNav(res.Location.Path, int64(time.Now().Sub(navStart)), dataNs, renderNs, prefetchHit, false)
+		c.releaseNavigations(scope, pageOwner)
 	}
 
 	if vt := c.mux.root.cfg.startViewTransition; vt != nil {

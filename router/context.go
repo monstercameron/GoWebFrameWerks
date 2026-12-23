@@ -78,6 +78,9 @@ type Context struct {
 	// released wakes the build-time readers that outlive the page, such as those
 	// of an app-level store the page created. They then subscribe to live.
 	released *rx.Signal[bool]
+	// held are the navigations of a request scope that wait for its page to be on
+	// screen; see holdNavigation.
+	held []func()
 }
 
 func (c *Context) target() *Context {
@@ -199,6 +202,7 @@ func (c *Context) CommitMatch(res *MatchResult) {
 	if lc != nil {
 		lc.activate()
 	}
+	c.releaseNavigations(scope, po)
 }
 
 // arrive makes loc the location of c when a page was swapped. scope is the

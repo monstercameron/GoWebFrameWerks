@@ -205,10 +205,23 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		rootCtx = pages.Context()
 	}
 
-	var initialNode h.Node = h.None()
-	var matchRes *router.MatchResult
+	mountFirst := func(res *router.MatchResult, node h.Node) {
+		hasSSRRoot := !versionSkew && mountEl.Call("hasAttribute", "data-fw-root").Bool()
+		var mountStartMs float64
+		if devhook.Enabled {
+			mountStartMs = devhook.NowMs()
+		}
+		swapPage(node, res, hasSSRRoot)
+		if devhook.Enabled {
+			label := "app.Mount"
+			if hasSSRRoot {
+				label = "app.Hydrate"
+			}
+			devhook.TraceSpan("DOM", label, "secondary", mountStartMs, selector)
+		}
+	}
 	if a.mux != nil {
-		res, node, err := pages.Open(a.mux, rc, initialURL, false, rt.reportError)
+		res, err := pages.Open(a.mux, rc, initialURL, false, rt.reportError, mountFirst)
 		if err != nil {
 			return err
 		}
@@ -216,21 +229,8 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 			rt.js.win.Get("location").Call("replace", res.Redirect.Target)
 			return nil
 		}
-		matchRes, initialNode = res, node
-	}
-
-	hasSSRRoot := !versionSkew && mountEl.Call("hasAttribute", "data-fw-root").Bool()
-	var mountStartMs float64
-	if devhook.Enabled {
-		mountStartMs = devhook.NowMs()
-	}
-	swapPage(initialNode, matchRes, hasSSRRoot)
-	if devhook.Enabled {
-		label := "app.Mount"
-		if hasSSRRoot {
-			label = "app.Hydrate"
-		}
-		devhook.TraceSpan("DOM", label, "secondary", mountStartMs, selector)
+	} else {
+		mountFirst(nil, h.None())
 	}
 
 	startStreamObserver(rootCtx, rt)

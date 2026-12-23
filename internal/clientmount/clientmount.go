@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -124,21 +125,24 @@ func (p *Pages) BindRouter(mux *router.Mux, url string, onCommit func(res *route
 	return rc
 }
 
-// Open resolves url with its guards and redirects, renders the page and commits
-// the match to rc. report receives a render error; the returned node is then the
-// error page, or empty. A redirect to another site is not rendered or committed:
-// the caller must check res.Redirect.
+// Open resolves url with its guards and redirects, renders the page, commits the
+// match to rc and calls mount to put the page on screen. report receives a render
+// error; the node is then the error page, or empty. A redirect to another site is
+// not rendered, committed or mounted: the caller must check res.Redirect.
+//
+// The commit and the mount are one rxinternal mount, so that what the page did to
+// its own address while it was built happens when it is on screen.
 //
 // The page gets its own owner, so the next page can replace it. With keep, it
 // renders under the root owner instead and lives as long as the app.
-func (p *Pages) Open(mux *router.Mux, rc *router.Context, url string, keep bool, report func(ctx context.Context, err error)) (*router.MatchResult, h.Node, error) {
+func (p *Pages) Open(mux *router.Mux, rc *router.Context, url string, keep bool, report func(ctx context.Context, err error), mount func(res *router.MatchResult, node h.Node)) (*router.MatchResult, error) {
 	ctx := p.Context()
 	res, err := mux.Resolve(ctx, url)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if res.Redirect != nil && res.Redirect.External {
-		return res, h.None(), nil
+		return res, nil
 	}
 	// Before the render, so that page code reads the target's address.
 	rc.ReplaceRedirect(res)
@@ -157,8 +161,12 @@ func (p *Pages) Open(mux *router.Mux, rc *router.Context, url string, keep bool,
 	if page != nil {
 		res.SetPageOwner(page)
 	}
+	rt := p.root.Runtime()
+	rxinternal.BeginMount(rt)
+	defer rxinternal.EndMount(rt)
 	rc.CommitMatch(res)
-	return res, node, nil
+	mount(res, node)
+	return res, nil
 }
 
 // Enter makes the page of res the current one, disposes the page before it and
