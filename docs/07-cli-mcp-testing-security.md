@@ -58,7 +58,19 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.21.0
+## Migrating to v1.22.0
+
+Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
+
+- **Selectors in tests.** `testkit` fails a test whose selector it cannot evaluate, where it used to find nothing. A check that something is absent may have passed without looking. `[href*="x"]` and the other attribute operators now work, and `[class="a b"]` compares the whole attribute.
+- **`Flush` in tests.** `testkit` waits for a drawing that runs on another goroutine. A test that looks at the page halfway through a drawing sees it finished. `GOMAXPROCS(1)` in a test helper is no longer needed for this.
+- **Toasts and dialogs.** Tab reaches the buttons of a toast in `ToastManager.Region()` while a dialog or drawer is open. Remove a key listener of your own that did this.
+- **Entrances.** `anim.Presence`, `anim.If` and `anim.ForFLIP` show content without its entrance when its element is not in the page.
+@@MIG@@
+
+---
+
+## Migrating to v1.21.0 <!-- fw:history -->
 
 Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
 
@@ -530,6 +542,9 @@ func TestEventsPage(t *testing.T) {
 
 ### Additional `testkit` Capabilities
 
+- **Selectors:** `QueryAll` takes tags, `*`, roles, `#id`, `.class`, `[attr]` and `[attr=value]` with the operators `=`, `^=`, `$=`, `*=`, `~=` and `|=` and the flags `i` and `s`, compounds of these, descendant and child combinators, and commas. Any other selector, such as one with a pseudo-class, fails the test, as it does for `QueryAllHandles`, `h.Portal` targets, `h.Delegate` and the `Find`, `FindAll` and `Closest` methods of `h.ElRef`.
+- **Drawing on another goroutine:** an answer that arrives on another goroutine draws the page there. `Flush`, the queries and the actions wait for such a drawing, because in a browser it is over before anybody can press. An element that it replaced between a query and a press is looked up again. A drawing that itself waits for the test is given up on after two seconds.
+- **Drag and drop:** `DispatchEventData("dragover", testkit.EventData{DataTypes: "Files"})` is a drag of files over an element, and `TestDOM.DropEffect` returns what the page answered with `h.Event.SetDropEffect`. `DropFiles` and `PasteFiles` deliver the files.
 - **Accessible queries:** `ByRole(role, name...)`, `ByLabel`, `ByText`, `ByTestID`, `QueryAll`. Names in `ByRole` and `FindByRole`, and label text in `ByLabel`, are what a screen reader gets: text inside `aria-hidden="true"`, `hidden` or `inert` is left out, so `<button>More<span aria-hidden="true">▾</span></button>` is found by `"More"`. `aria-labelledby` is followed, also to a hidden element, and an `aria-label` inside the content replaces the text it labels. `ByText` still matches all text. Hiding done by CSS is not seen, and `title`, `placeholder` and the `alt` of an image inside another element are not used as names.
 - **Deterministic async fakes:** `testkit.MockQuery`, `testkit.DeferredQuery`, `testkit.DeferredAction`, `testkit.MockTask`, `testkit.DeferredTask`, `env.Clock()` (`FakeClock`), `env.Storage()`, `env.Observers()`, `env.SetOnline(bool)`, `env.SetReducedMotion(bool)`.
 - **Hydration mismatch testing:** `testkit.RoundTripHydrateMismatch(t, a, path, mutateHTML)`.
