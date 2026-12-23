@@ -111,9 +111,11 @@ func (e Event) Repeat() bool { return e.data.Repeat }
 func (e Event) IsComposing() bool { return e.data.IsComposing }
 
 // TargetEditable reports whether the event target is an input, textarea or
-// select, or a node inside a contenteditable host. It is true only for
-// keyboard events on js/wasm; native builds and testkit report it from the
-// fixture data they dispatch.
+// select, or a node inside a contenteditable host. Both js/wasm and testkit
+// populate it for keyboard events (testkit derives it from the target element,
+// or from the focused element for document and window dispatches, and also
+// honours an explicit TargetEditable in testkit.EventData). Bare h.NewEvent
+// snapshots report whatever TargetEditable the caller supplied.
 func (e Event) TargetEditable() bool { return e.data.TargetEditable }
 
 // CtrlKey reports whether the Control key was pressed.

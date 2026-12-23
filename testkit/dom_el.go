@@ -177,6 +177,46 @@ func mouseButtonsMask(button int) int {
 	}
 }
 
+// isKeyboardEvent reports whether the lower-cased DOM event name belongs to
+// the keyboard event family, matching SnapshotEventData in internal/wasmel.
+func isKeyboardEvent(name string) bool {
+	return strings.HasPrefix(name, "key")
+}
+
+// editableNodeLocked reports whether n is an editable keyboard-event target,
+// matching editableEventTarget in internal/wasmel/handle_wasm.go: true for
+// <input>, <textarea>, and <select>, else the effective isContentEditable
+// inherited from ancestors until an ancestor sets contenteditable="false".
+// "", "true", and "plaintext-only" (any ASCII case) turn editability on; an
+// invalid value inherits. The caller holds dom.mu.
+func editableNodeLocked(n *domNode) bool {
+	if n == nil || n.kind != kindElement {
+		return false
+	}
+	if strings.EqualFold(n.tag, "input") || strings.EqualFold(n.tag, "textarea") || strings.EqualFold(n.tag, "select") {
+		return true
+	}
+	for cur := n; cur != nil; cur = cur.parent {
+		if cur.kind != kindElement {
+			continue
+		}
+		if k, ok := foldKey(cur.attrs, "contenteditable"); ok {
+			v := cur.attrs[k]
+			if v == "" || strings.EqualFold(v, "true") || strings.EqualFold(v, "plaintext-only") {
+				return true
+			}
+			if strings.EqualFold(v, "false") {
+				return false
+			}
+			continue
+		}
+		if k, ok := foldKey(cur.bools, "contenteditable"); ok && cur.bools[k] {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool) {
 	name = strings.ToLower(name)
 	if data.Type == "" {
@@ -208,6 +248,11 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 	if len(chain) > 0 && name == "toggle" && !data.HasOpen {
 		data.HasOpen = true
 		data.Open = chain[0].bools["open"]
+	}
+	// Mirror the browser: keyboard events report whether the target is an
+	// editable control or inherits contenteditable.
+	if len(chain) > 0 && isKeyboardEvent(name) && !data.TargetEditable {
+		data.TargetEditable = editableNodeLocked(chain[0])
 	}
 	e.dom.mu.RUnlock()
 
