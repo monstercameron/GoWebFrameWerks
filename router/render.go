@@ -48,6 +48,7 @@ func (r *MatchResult) renderFallbackNotFound(ctx context.Context, rc *Context) h
 }
 
 func (r *MatchResult) handleRenderErr(ctx context.Context, rc *Context, err error) (h.Node, error) {
+	rc.clearHeld()
 	isNF := r.ext != nil && r.ext.isNotFoundErr(err)
 	if !isNF {
 		if fc, ok := err.(interface{ FWCode() string }); ok && fc.FWCode() == notFoundWarnCode {
@@ -120,6 +121,11 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 		rc.scopeOwner = po
 		rc.renderKeepAlive = isKA
 		rc.renderLC = nil
+		if rc.live == nil && rc.pendingHeldOwner != nil && rc.pendingHeldOwner != po {
+			rc.pendingHeld = nil
+			rc.pendingHeldPath = ""
+			rc.pendingHeldOwner = nil
+		}
 		rc.mu.Unlock()
 	}
 
@@ -168,6 +174,7 @@ func (r *MatchResult) renderBody(ctx context.Context, rc *Context) (h.Node, erro
 	}
 	if renderErr == nil && rc != nil {
 		if rc.notFoundTriggered.Swap(false) {
+			rc.clearHeld()
 			r.NotFound = true
 			r.Status = 404
 			nfNode := r.renderFallbackNotFound(ctx, rc)

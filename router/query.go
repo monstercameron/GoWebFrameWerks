@@ -71,11 +71,17 @@ func (c *Context) QueryAll(t *rx.Track, k string) []string {
 // to the resulting URL. It changes something on the page that is being read, so it
 // keeps the scroll position; pass WithScroll(true) to scroll as Navigate to another
 // page does.
+//
+// Called while the page is being built, it takes effect once the page is on
+// screen, as described at Navigate.
 func (c *Context) SetQuery(k, v string, opts ...NavOption) {
 	if c == nil || k == "" {
 		return
 	}
 	cur := c.here()
+	if c.holdNavigation(cur.Path, func() { c.SetQuery(k, v, opts...) }) {
+		return
+	}
 	nextQuery := setQueryParam(cur.RawQuery, k, v)
 	target := formatURL(cur.Path, nextQuery, cur.Hash)
 	// The options of the caller come last, so that WithScroll(true) wins.

@@ -77,6 +77,45 @@ func New() *app.App {
 }
 `
 
+const lateSuggestionFixtureSrc = `package fixture
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+type Suggestion struct { Title string ` + "`json:\"title\"`" + ` }
+
+var Suggest = rpc.Query[string, Suggestion](rpc.NewRegistry(), "fixture.suggest")
+
+func NewLateSuggestion(fixed bool) *app.App {
+	mux := router.New()
+	mux.Handle("/", func(ctx context.Context, _ *router.Context) h.Node {
+		title := rx.New("Original")
+		var requestedTitle string
+		return h.Div(
+			h.Input(h.TestID("title"), h.BindValue(title)),
+			h.P(h.TestID("draft"), h.Text(func(tr *rx.Track) string { return title.Get(tr) })),
+			h.Button(h.TestID("suggest"), h.T("Suggest"), h.Click(func() {
+				requestedTitle = title.Peek()
+				go func() {
+					result, err := Suggest.Call(ctx, "draft")
+					if err != nil { return }
+					if fixed && title.Peek() != requestedTitle { return }
+					title.Set(result.Title)
+				}()
+			})),
+		)
+	})
+	return app.New(mux, app.WithBuildHash("late-suggestion-fixture"))
+}
+`
+
 // runConsumerTest writes a consumer module with the fixture app and the
 // generated test, then runs go test there.
 func runConsumerTest(t *testing.T, generated string, extra ...string) (string, error) {
@@ -112,6 +151,78 @@ func runConsumerTest(t *testing.T, generated string, extra ...string) (string, e
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err = cmd.Run()
 	return out.String(), err
+}
+
+func runLateSuggestionConsumerTest(t *testing.T, generated, fixed string) (string, error) {
+	t.Helper()
+	gobin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go is not on PATH")
+	}
+	dir := t.TempDir()
+	gomod := "module example.com/consumer\n\ngo 1.25.0\n\n" +
+		"require github.com/monstercameron/GoWebFrameWerks v0.0.0\n\n" +
+		"replace github.com/monstercameron/GoWebFrameWerks => " + filepath.ToSlash(repoRoot(t)) + "\n"
+	files := map[string]string{
+		"go.mod":                    gomod,
+		"fixture/fixture.go":        lateSuggestionFixtureSrc,
+		"fixture/generated_test.go": strings.Replace(generated, "fixture.NewLateSuggestion(false)", "fixture.NewLateSuggestion("+fixed+")", 1),
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(gobin, "test", "-count=1", "-v", "./fixture/")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err = cmd.Run()
+	return out.String(), err
+}
+
+func TestRecordedLateSuggestionFailsThenPassesAfterFix(t *testing.T) {
+	if testing.Short() {
+		t.Skip("consumer module build is slow")
+	}
+	_, dir, h := newReplayTestServer(t)
+	fixturePath := filepath.Join(repoRoot(t), "cmd", "fw", "internal", "mcpserver", "testdata", "late-suggestion.fwreplay.json")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const relPath = "late-suggestion.fwreplay.json"
+	if err := os.WriteFile(filepath.Join(dir, relPath), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resp, env := callReplayTool(t, h, 1, "fw_replay_to_test", map[string]any{
+		"path":        relPath,
+		"packageName": "fixture_test",
+		"testName":    "TestRecordedLateSuggestion",
+		"appFactory":  "fixture.NewLateSuggestion(false)",
+	})
+	if resp.Error != nil || env["ok"] != true {
+		t.Fatalf("fw_replay_to_test failed: rpc=%+v result=%+v", resp.Error, env)
+	}
+	code, _ := env["data"].(map[string]any)["goTestCode"].(string)
+	if code == "" {
+		t.Fatal("fw_replay_to_test returned empty code")
+	}
+	code = strings.Replace(code, "import (\n", "import (\n\t\"example.com/consumer/fixture\"\n", 1)
+
+	faultyOut, faultyErr := runLateSuggestionConsumerTest(t, code, "false")
+	if faultyErr == nil || !strings.Contains(faultyOut, `signal observation draft: got "Assistant suggestion", want "Human edit"`) {
+		t.Fatalf("faulty app result got (%v) and output:\n%s\n--- generated ---\n%s", faultyErr, faultyOut, code)
+	}
+	fixedOut, fixedErr := runLateSuggestionConsumerTest(t, code, "true")
+	if fixedErr != nil {
+		t.Fatalf("fixed app failed: %v\n%s\n--- generated ---\n%s", fixedErr, fixedOut, code)
+	}
 }
 
 func TestGeneratedTestsRunInConsumerModule(t *testing.T) {
@@ -246,6 +357,7 @@ func TestGeneratedRPCMockPlanning(t *testing.T) {
 		{name: "invalid JSON", step: replayStep{Seq: 1, Target: "A", Value: `{`, Meta: map[string]string{"proc": "p.A"}}, wantReason: "not valid JSON"},
 		{name: "payload does not fit type", step: replayStep{Seq: 1, Target: "A", Value: `"x"`, Meta: map[string]string{"proc": "p.A", "outType": "int"}}, wantReason: "cannot be decoded into int"},
 		{name: "action has no mock", step: replayStep{Seq: 1, Target: "A", Value: `{}`, Meta: map[string]string{"proc": "p.A", "kind": "action"}}, wantReason: "no testkit mock"},
+		{name: "deferred query needs a valid call identifier", step: replayStep{Seq: 1, Target: "A", Value: `{}`, Meta: map[string]string{"proc": "p.A", "deferred": "true", "call": "for"}}, wantReason: "valid Meta call identifier"},
 		{name: "query is planned", step: replayStep{Seq: 1, Target: "A", Value: `{}`, Meta: map[string]string{"proc": "p.A"}}},
 		{name: "task is planned", step: replayStep{Seq: 1, Target: "A", Value: `1`, Meta: map[string]string{"proc": "p.A", "kind": "task", "outType": "int"}}},
 	}

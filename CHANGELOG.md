@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.23.0] - 2026-12-23
+
+A page that writes its state to the address is built once, a page can send the visitor elsewhere during the first load, and tests can send a key from a text field. Application code builds as before. Read [Migrating to v1.23.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1230) for the small behaviour changes.
+
+### Added
+
+- `testkit`: `EventData.TargetEditable` says that a key dispatched on the document or window came from a text field (#254).
+- `fw mcp`: `fw_replay_to_test` turns a recorded RPC response that arrived late, marked `deferred` with the name of its call, into a `testkit.DeferredQuery`, so the generated test delivers the responses in the recorded order (#152).
+
+### Fixed
+
+- `router`: a page that calls `SetQuery`, or navigates to its own address, while it is being built is built once. The change takes effect when the page is on screen. This covers `rx.Effect` in a page function, on the first load and after a navigation, with `router.Loaded` too (#253).
+- `router`: a page that navigates to another page while it is built for the first load leads there. The first page used to replace the second one again (#253).
+- `app`: when server HTML cannot be hydrated and the page is drawn again, its effects and address changes belong to the new page (#253).
+- `testkit`: a key dispatched on an input, textarea, select or `contenteditable` element reports `TargetEditable`, as in a browser. A key dispatched on the document or window takes it from the focused element, so `h.SkipEditable` can be tested (#254).
+
 ## [1.22.0] - 2026-12-22
 
 Twenty issues in one release: Markdown drawn as elements, service workers that switch versions safely, relative router targets, and many fixes for content that arrives after the first mount. Application code builds as before. Read [Migrating to v1.22.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1220) before upgrading: `testkit` now fails a test with a selector it cannot evaluate, and a service worker no longer keeps visited pages.

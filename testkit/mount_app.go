@@ -86,12 +86,14 @@ func (e *Env) MountApp() *TestDOM {
 	rootCtx := dom.ctx
 	errCtx.Store(&rootCtx)
 
-	res, node, err := pages.Open(cfg.Mux, dom.router, startURL, false, func(ctx context.Context, err error) {
+	res, err := pages.Open(cfg.Mux, dom.router, startURL, false, func(ctx context.Context, err error) {
 		if cfg.OnError != nil {
 			cfg.OnError(ctx, err)
 			return
 		}
 		e.t.Logf("testkit.MountApp: rendering %q failed (register app.WithOnError to handle it): %v", startURL, err)
+	}, func(res *router.MatchResult, node h.Node) {
+		dom.replacePage(pages.Enter(res), node)
 	})
 	if err != nil {
 		e.t.Fatalf("testkit.MountApp: resolving %q: %v", startURL, err)
@@ -101,7 +103,6 @@ func (e *Env) MountApp() *TestDOM {
 		e.t.Logf("testkit.MountApp: %q redirects to another site, %q; nothing is mounted", startURL, res.Redirect.Target)
 		return dom
 	}
-	dom.replacePage(pages.Enter(res), node)
 	if cfg.OnMount != nil {
 		cfg.OnMount(rootCtx)
 	}

@@ -76,7 +76,8 @@ func (d *TestDOM) DispatchWindowEvent(name string, data view.EventData) bool {
 
 func (d *TestDOM) dispatchGlobalEvent(target, name string, data view.EventData) bool {
 	var prevented, stopped bool
-	data.Type = strings.ToLower(name)
+	name = strings.ToLower(name)
+	data.Type = name
 	data.PreventFn = func() {
 		prevented = true
 		data.DefaultPrevented = true
@@ -89,8 +90,11 @@ func (d *TestDOM) dispatchGlobalEvent(target, name string, data view.EventData) 
 		data.DataTypes = impliedDataTypes(data)
 	}
 	d.settle()
-	key := target + ":" + strings.ToLower(name)
+	key := target + ":" + name
 	d.mu.RLock()
+	if isKeyboardEvent(name) && !data.TargetEditable && d.focused != nil && connectedLocked(d.focused, d.root) {
+		data.TargetEditable = editableNodeLocked(d.focused)
+	}
 	entries := append([]globalEventEntry(nil), d.globalEvents[key]...)
 	d.mu.RUnlock()
 	for _, ent := range entries {

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.22.0",
+  "currentVersion": "1.23.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -5976,6 +5976,23 @@
           "hint": "Mock updates are not delivered for a value that a browser cannot observe, such as a string. Use a *h.ElRef."
         }
       ]
+    },
+    {
+      "version": "1.23.0",
+      "date": "2026-12-23",
+      "summary": "A page that changes its own query while it is built is built once, a page can lead elsewhere during the first load, and testkit reports keys from text fields.",
+      "added": [
+        {
+          "package": "testkit",
+          "symbol": "EventData.TargetEditable",
+          "kind": "field",
+          "summary": "Says that a key dispatched on the document or window came from a text field."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
     }
   ]
 }

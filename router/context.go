@@ -78,6 +78,14 @@ type Context struct {
 	// released wakes the build-time readers that outlive the page, such as those
 	// of an app-level store the page created. They then subscribe to live.
 	released *rx.Signal[bool]
+	// held are the navigations of a request scope that wait for its page to be on
+	// screen; see holdNavigation.
+	held []func()
+	// pendingHeld holds a committed page's held navigations on the live Context
+	// until AfterCommit runs them (or another page clears them).
+	pendingHeld      []func()
+	pendingHeldPath  string
+	pendingHeldOwner *rx.Owner
 }
 
 func (c *Context) target() *Context {
@@ -114,28 +122,6 @@ func (c *Context) newRequestScope(loc Location) *Context {
 	}
 }
 
-// markCommitted sends later reads of a request scope to live, and makes live
-// pass new locations on to the scope. Computations that ran while the page was
-// built are subscribed to the scope and are woken that way.
-func (c *Context) markCommitted() {
-	if c == nil || c.committed.Swap(true) || c.live == nil {
-		return
-	}
-	live := c.live
-	c.mu.Lock()
-	owner := c.scopeOwner
-	c.mu.Unlock()
-	live.mu.Lock()
-	live.followers = append(live.followers, c)
-	live.mu.Unlock()
-	if owner != nil {
-		owner.OnCleanup(func() {
-			live.removeFollower(c)
-			c.released.Set(true)
-		})
-	}
-}
-
 func (c *Context) removeFollower(scope *Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -158,11 +144,25 @@ func (c *Context) CommitMatch(res *MatchResult) {
 	}
 	c = c.target()
 	scope := res.Context
+	po := res.PageOwner()
+	lc := res.lifecycle
+	if res.hasResolveNavID && scope != c {
+		c.mu.Lock()
+		stale := c.disposed || c.navID != res.resolveNavID
+		c.mu.Unlock()
+		if stale {
+			if lc != nil {
+				lc.clear()
+			}
+			if po != nil {
+				po.Dispose()
+			}
+			return
+		}
+	}
 	if scope != nil {
 		res.Context = c
 	}
-	po := res.PageOwner()
-	lc := res.lifecycle
 	var kaOps keepAliveHandler
 	if c.mux != nil && c.mux.root != nil {
 		kaOps = c.mux.root.keepAliveOps
@@ -190,15 +190,29 @@ func (c *Context) CommitMatch(res *MatchResult) {
 		}
 	}
 	// Also preserve activeNode if CommitMatch is called for modal backgrounds.
+	c.mu.Lock()
 	if res.node != nil {
-		c.mu.Lock()
 		c.activeNode = res.node
-		c.mu.Unlock()
 	}
-	c.arrive(scope, res.Location, nil)
+	commitNavID := c.navID
+	c.mu.Unlock()
+	heldOwner := c.arrive(scope, res.Location, nil, po)
+	if c.supersededAfterCommit(commitNavID, res.Location.Path, po) {
+		if scope != nil {
+			res.Context = scope
+		}
+		return
+	}
 	if lc != nil {
 		lc.activate()
 	}
+	if c.supersededAfterCommit(commitNavID, res.Location.Path, po) {
+		if scope != nil {
+			res.Context = scope
+		}
+		return
+	}
+	c.releaseNavigations(po, heldOwner)
 }
 
 // arrive makes loc the location of c when a page was swapped. scope is the
@@ -206,16 +220,26 @@ func (c *Context) CommitMatch(res *MatchResult) {
 // they change with the page; both may be nil. It is one batch, so a computation
 // sees the state before the navigation or the one after it. It runs after the
 // previous page is gone, so that page's last hooks still see where they are.
-func (c *Context) arrive(scope *Context, loc Location, modal func()) {
+func (c *Context) arrive(scope *Context, loc Location, modal func(), po *rx.Owner) *rx.Owner {
+	var heldOwner *rx.Owner
 	c.runtime().Batch(func() {
-		if scope != c {
-			scope.markCommitted()
+		if scope != nil && scope != c {
+			heldOwner = scope.commitScope(loc.Path, po)
+		} else {
+			c.mu.Lock()
+			if len(c.pendingHeld) > 0 && (c.pendingHeldPath != loc.Path || (po != nil && c.pendingHeldOwner != po)) {
+				c.pendingHeld = nil
+				c.pendingHeldPath = ""
+				c.pendingHeldOwner = nil
+			}
+			c.mu.Unlock()
 		}
 		if modal != nil {
 			modal()
 		}
 		c.publishLocation(loc)
 	})
+	return heldOwner
 }
 
 // runtime returns the reactive runtime c navigates in. It is nil, on which Batch

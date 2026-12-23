@@ -232,6 +232,9 @@ func (ms *modalState) tryRestore(c *Context, targetPath, targetQuery, targetHash
 	c.activeLifecycle = bgLC
 	c.activeNode = bgNode
 	c.keepAlivePattern = bgPattern
+	c.pendingHeld = nil
+	c.pendingHeldPath = ""
+	c.pendingHeldOwner = nil
 	if bgLC != nil {
 		c.revalidator = bgLC.getRevalidator()
 	} else {
@@ -252,7 +255,7 @@ func (ms *modalState) tryRestore(c *Context, targetPath, targetQuery, targetHash
 	bgLoc.RawQuery = targetQuery
 	bgLoc.Hash = targetHash
 	c.setArrival(cfg.arrival())
-	c.arrive(nil, bgLoc, ms.setClosed)
+	c.arrive(nil, bgLoc, ms.setClosed, bgOwner)
 	if hc != nil {
 		var bgPage PageFunc
 		var bgLayouts []LayoutFunc

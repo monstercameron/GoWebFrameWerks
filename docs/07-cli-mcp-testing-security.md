@@ -75,7 +75,18 @@ The header reaches the browser in dev as it does in production, where nothing re
 
 ---
 
-## Migrating to v1.22.0
+## Migrating to v1.23.0
+
+Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
+
+- **Query changes during a build.** `rc.SetQuery`, or `rc.Navigate` to the same page, called while a page is being built takes effect once the page is on screen. The page is no longer built a second time. Until then `rc.PeekQuery` returns the old value; a tracked `rc.Query(t, ...)` runs again with the new one. A workaround that moved such an effect into `h.OnMount` can stay.
+- **Leaving during the first load.** A page function that calls `rc.Navigate` to another page now leads there on the first load too. Before, the first page was drawn over the second.
+- **App-level effects on the first load.** An `rx.Effect` that was created in `app.WithSetup` and reads the location runs for the first page after it is on screen, not just before.
+- **Keys in tests.** A key that a test dispatches on an input, textarea, select or `contenteditable` element reports `TargetEditable`, as in a browser. So does a key dispatched on the document or window while such an element has the focus, and an `h.Shortcut` with `h.SkipEditable` then ignores it. A test that expected the shortcut to run there has to move the focus first.
+
+---
+
+## Migrating to v1.22.0 <!-- fw:history -->
 
 Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
 
@@ -566,6 +577,7 @@ func TestEventsPage(t *testing.T) {
 
 - **Selectors:** `QueryAll` takes tags, `*`, roles, `#id`, `.class`, `[attr]` and `[attr=value]` with the operators `=`, `^=`, `$=`, `*=`, `~=` and `|=` and the flags `i` and `s`, compounds of these, descendant and child combinators, and commas. Any other selector, such as one with a pseudo-class, fails the test, as it does for `QueryAllHandles`, `h.Portal` targets, `h.Delegate` and the `Find`, `FindAll` and `Closest` methods of `h.ElRef`.
 - **Drawing on another goroutine:** an answer that arrives on another goroutine draws the page there. `Flush`, the queries and the actions wait for such a drawing, because in a browser it is over before anybody can press. An element that it replaced between a query and a press is looked up again. A drawing that itself waits for the test is given up on after two seconds.
+- **Keys from a text field:** a key dispatched on an input, textarea, select or `contenteditable` element reports `h.Event.TargetEditable()`, as in a browser. A key dispatched on the document or window, which is what `h.Shortcut` listens to, takes this from the focused element. Without one, `DispatchDocumentEventData("keydown", testkit.EventData{Key: "/", TargetEditable: true})` says that the key came from a text field.
 - **Drag and drop:** `DispatchEventData("dragover", testkit.EventData{DataTypes: "Files"})` is a drag of files over an element, and `TestDOM.DropEffect` returns what the page answered with `h.Event.SetDropEffect`. `DropFiles` and `PasteFiles` deliver the files.
 - **Accessible queries:** `ByRole(role, name...)`, `ByLabel`, `ByText`, `ByTestID`, `QueryAll`. Names in `ByRole` and `FindByRole`, and label text in `ByLabel`, are what a screen reader gets: text inside `aria-hidden="true"`, `hidden` or `inert` is left out, so `<button>More<span aria-hidden="true">▾</span></button>` is found by `"More"`. `aria-labelledby` is followed, also to a hidden element, and an `aria-label` inside the content replaces the text it labels. `ByText` still matches all text. Hiding done by CSS is not seen, and `title`, `placeholder` and the `alt` of an image inside another element are not used as names.
 - **Deterministic async fakes:** `testkit.MockQuery`, `testkit.DeferredQuery`, `testkit.DeferredAction`, `testkit.MockTask`, `testkit.DeferredTask`, `env.Clock()` (`FakeClock`), `env.Storage()`, `env.Observers()`, `env.SetOnline(bool)`, `env.SetReducedMotion(bool)`.
