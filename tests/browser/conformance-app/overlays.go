@@ -39,6 +39,8 @@ func mountScenario() bool {
 		})
 	case "modal-overlays":
 		_ = app.Mount("#app", modalScenario)
+	case "trap-parts":
+		_ = app.Mount("#app", trapPartsScenario)
 	case "pointer":
 		_ = app.Mount("#app", pointerScenario)
 	case "input":

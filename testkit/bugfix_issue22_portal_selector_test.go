@@ -77,7 +77,7 @@ func TestBugfixIssue22PortalUnsupportedSelectorFails(t *testing.T) {
 		{"pseudo-class", ".slot:hover"},
 		{"adjacent sibling", "#host + .slot"},
 		{"general sibling", "#host ~ .slot"},
-		{"attribute operator", `[data-x^="a"]`},
+		{"unknown attribute operator", `[data-x!="a"]`},
 		{"dangling child combinator", "#host >"},
 		{"empty comma part", "#host,"},
 	}

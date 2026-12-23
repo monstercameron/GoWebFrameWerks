@@ -36,6 +36,8 @@ func mountFirstRender() {
 		r.Handle("/flip", firstRenderFLIP)
 		r.Handle("/replay", firstRenderReplay)
 		r.Handle("/key", firstRenderKey)
+		r.Handle("/swap", firstRenderSwap)
+		r.Handle("/svg", firstRenderSVG)
 	})
 	_ = app.New(mux).Mount("#app")
 }
@@ -124,5 +126,58 @@ func firstRenderKey(_ context.Context, _ *router.Context) h.Node {
 				anim.Replay(func(t *rx.Track) int { return row.Get(t).Seats }, firstRenderFade),
 				h.Key(func(t *rx.Track) int { return row.Get(t).Seats }, art), h.Span(h.T(row.Peek().ID)))
 		}),
+	)
+}
+
+// firstRenderSwap holds entrances inside branches that h.Key swaps and rows that
+// arrive later, directly and below another control (issue #238).
+func firstRenderSwap(_ context.Context, _ *router.Context) h.Node {
+	n := rx.New(1)
+	always := func(*rx.Track) bool { return true }
+	enter := func(id string) h.Node {
+		return anim.If(always, firstRenderFade, func(context.Context) h.Node { return h.Div(h.TestID(id), h.T(id)) })
+	}
+	key := func(node func() h.Node) h.Node {
+		return h.Key(n.Get, func(context.Context, int) h.Node { return node() })
+	}
+	return h.Div(
+		h.Button(h.TestID("fr-swap"), h.T("swap"), h.Click(func() { n.Update(func(v int) int { return v + 1 }) })),
+		h.Div(key(func() h.Node { return enter("sw-key") })),
+		h.Div(key(func() h.Node { return h.Div(enter("sw-key-div")) })),
+		h.Div(h.Span(h.T("before")), key(func() h.Node { return h.Div(key(func() h.Node { return h.P(enter("sw-key-key")) })) })),
+		h.Div(h.If(always, func(context.Context) h.Node { return key(func() h.Node { return h.Div(enter("sw-if-key")) }) })),
+		h.Div(h.ForSlice(func(t *rx.Track) []int {
+			v := n.Get(t)
+			return []int{-v, 0, v}
+		}, strconv.Itoa, func(a, b int) bool { return a == b }, func(_ context.Context, r rx.Read[int], _ rx.Read[int]) h.Node {
+			id := "sw-row-" + strconv.Itoa(r.Peek())
+			return h.Div(h.Div(enter(id)))
+		})),
+	)
+}
+
+// firstRenderSVG draws shapes inside an svg after the first mount: a branch, rows
+// and HTML in a foreignObject (issue #234).
+func firstRenderSVG(_ context.Context, _ *router.Context) h.Node {
+	n := rx.New(1)
+	shapes := func(v int) h.Node {
+		return h.G(h.Circle(h.Attr("r", "20"), h.Attr("cx", strconv.Itoa(20*v)), h.Attr("cy", "50")),
+			h.G(h.Elem("image", h.Attr("width", "20"), h.Attr("height", "20"))))
+	}
+	ints := func(t *rx.Track) []int {
+		out := make([]int, n.Get(t))
+		for i := range out {
+			out[i] = i
+		}
+		return out
+	}
+	return h.Div(
+		h.Button(h.TestID("fr-more"), h.T("more"), h.Click(func() { n.Update(func(v int) int { return v + 1 }) })),
+		h.Svg(h.TestID("svg-key"), h.ViewBox("0 0 100 100"), h.G(h.Key(n.Get, func(_ context.Context, v int) h.Node { return shapes(v) }))),
+		h.Svg(h.TestID("svg-if"), h.ViewBox("0 0 100 100"), h.If(func(t *rx.Track) bool { return n.Get(t) > 1 }, func(context.Context) h.Node { return shapes(1) })),
+		h.Svg(h.TestID("svg-for"), h.ViewBox("0 0 100 100"), h.G(h.ForSlice(ints, strconv.Itoa, func(a, b int) bool { return a == b },
+			func(_ context.Context, r rx.Read[int], _ rx.Read[int]) h.Node { return shapes(r.Peek()) }))),
+		h.Svg(h.TestID("svg-html"), h.ViewBox("0 0 100 100"), h.ForeignObject(h.Width("100"), h.Height("100"),
+			h.Key(n.Get, func(_ context.Context, v int) h.Node { return h.P(h.T(strconv.Itoa(v))) }))),
 	)
 }

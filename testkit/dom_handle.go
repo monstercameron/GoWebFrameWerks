@@ -302,6 +302,9 @@ func (h *headlessHandle) Closest(selector string) view.ElementHandle {
 	if h == nil || h.dom == nil || h.el == nil || selector == "" {
 		return nil
 	}
+	if !h.dom.requireSupportedSelector("ElRef.Closest", selector) {
+		return nil
+	}
 	h.dom.mu.RLock()
 	defer h.dom.mu.RUnlock()
 	for cur := h.el; cur != nil; cur = cur.parent {
@@ -316,6 +319,9 @@ func (h *headlessHandle) Matches(selector string) bool {
 	if h == nil || h.dom == nil || h.el == nil || selector == "" {
 		return false
 	}
+	if !h.dom.requireSupportedSelector("ElRef.Matches", selector) {
+		return false
+	}
 	h.dom.mu.RLock()
 	defer h.dom.mu.RUnlock()
 	return h.el.kind == kindElement && matchSelectorOrRole(h.el, selector)
@@ -323,6 +329,9 @@ func (h *headlessHandle) Matches(selector string) bool {
 
 func (h *headlessHandle) Find(selector string) view.ElementHandle {
 	if h == nil || h.dom == nil || h.el == nil || selector == "" {
+		return nil
+	}
+	if !h.dom.requireSupportedSelector("ElRef.Find", selector) {
 		return nil
 	}
 	h.dom.mu.RLock()
@@ -339,6 +348,9 @@ func (h *headlessHandle) Find(selector string) view.ElementHandle {
 
 func (h *headlessHandle) FindAll(selector string) []view.ElementHandle {
 	if h == nil || h.dom == nil || h.el == nil || selector == "" {
+		return nil
+	}
+	if !h.dom.requireSupportedSelector("ElRef.FindAll", selector) {
 		return nil
 	}
 	h.dom.mu.RLock()
@@ -424,6 +436,9 @@ func (h *headlessHandle) AddListener(event string, fn func(view.EventData), capt
 
 func (h *headlessHandle) AddDelegatedListener(event, selector string, fn func(view.EventData, view.ElementHandle)) func() {
 	if h == nil || h.dom == nil || h.el == nil || event == "" || selector == "" || fn == nil {
+		return func() {}
+	}
+	if !h.dom.requireSupportedSelector("delegated listener", selector) {
 		return func() {}
 	}
 	container := h.el

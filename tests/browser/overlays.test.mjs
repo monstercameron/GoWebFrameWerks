@@ -1003,6 +1003,62 @@ describe("GoWebFrameWerks overlay placement, motion and pointer capture in Chrom
     expect(cssText.includes("::-moz-range-thumb")).toBe(false);
   });
 
+  guarded("#245 Tab goes round a dialog, its further parts and a toast, and nowhere else", async () => {
+    await load("trap-parts");
+    const focused = () => ev(`document.activeElement?.getAttribute('data-testid') || document.activeElement?.tagName`);
+    const tab = async (shift) => {
+      const base = { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: shift ? 8 : 0 };
+      await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+      return focused();
+    };
+    const inert = (id) => ev(`!!window.__q('${id}').closest('[inert]')`);
+    await ev(`window.__q('tp-trigger').focus()`);
+    await ev(`window.__click('tp-trigger')`);
+    await cdp.waitFor(`document.activeElement?.getAttribute('data-testid') === 'tp-first'`, 3000);
+    expect(await inert("tp-behind")).toBe(true);
+    expect(await inert("tp-also")).toBe(false);
+    const around = async (shift, n) => { const out = []; for (let i = 0; i < n; i++) out.push(await tab(shift)); return out; };
+    expect(await around(false, 4)).toEqual(["tp-toast", "tp-last", "tp-also", "tp-first"]);
+
+    // The toast comes while the dialog is open.
+    await ev(`window.__click('tp-toast')`);
+    await cdp.waitFor(`!!window.__q('tp-undo')`, 3000);
+    expect(await inert("tp-undo")).toBe(false);
+    await ev(`window.__q('tp-first').focus()`);
+    expect(await around(false, 5)).toEqual(["tp-toast", "tp-last", "tp-also", "tp-undo", "tp-first"]);
+    expect(await around(true, 5)).toEqual(["tp-undo", "tp-also", "tp-last", "tp-toast", "tp-first"]);
+
+    // Undo works from the keyboard. Its button is gone afterwards and the
+    // dialog keeps the focus.
+    expect(await tab(true)).toBe("tp-undo");
+    await ev(`window.__click('tp-undo')`);
+    await cdp.waitFor(`window.__q('tp-undone').textContent === 'undone' && !window.__q('tp-undo')`, 3000);
+    expect(await tab(false)).toBe("tp-first");
+    await pressKey("Escape", "Escape", 27);
+    await cdp.waitFor(`!window.__q('tp-first')`, 3000);
+    await cdp.waitFor(`document.activeElement?.getAttribute('data-testid') === 'tp-trigger'`, 3000);
+    expect(await ev(`document.querySelectorAll('[inert]').length`)).toBe(0);
+  });
+
+  guarded("#239 click and contextmenu say which pointer they come from", async () => {
+    await load("trap-parts");
+    const at = await ev(`(() => { const r = window.__q('tp-behind').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const press = async (button) => {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button, clickCount: 1 });
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button, clickCount: 1 });
+    };
+    await press("left");
+    await cdp.waitFor(`window.__q('tp-pointer').textContent === 'click:mouse'`, 3000);
+    await press("right");
+    await cdp.waitFor(`window.__q('tp-pointer').textContent === 'contextmenu:mouse'`, 3000);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...at, id: 1, radiusX: 4, radiusY: 4, force: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.waitFor(`window.__q('tp-pointer').textContent === 'click:touch'`, 3000);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  });
+
   test("Zero uncaught page exceptions or console errors", async () => {
     expect(pageErrors).toHaveLength(0);
   });
