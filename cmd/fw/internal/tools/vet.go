@@ -3168,9 +3168,12 @@ func checkWebBlockingInHandlers(fset *token.FileSet, f *ast.File, relPath string
 								emitBlocking(node.Pos(), "pwa.InstallPrompt.Prompt")
 								return true
 							}
-							if (fn.Sel.Name == "Unregister" || fn.Sel.Name == "Update") && matchesTrackedReceiver(fn, pwaRegRecvNames) {
-								emitBlocking(node.Pos(), "pwa.Registration."+fn.Sel.Name)
-								return true
+							if matchesTrackedReceiver(fn, pwaRegRecvNames) {
+								switch fn.Sel.Name {
+								case "ApplyUpdate", "Unregister", "Update":
+									emitBlocking(node.Pos(), "pwa.Registration."+fn.Sel.Name)
+									return true
+								}
 							}
 						}
 						if parallelFound && fn.Sel.Name == "Run" && matchesTrackedReceiver(fn, parallelTaskRecvNames) {
