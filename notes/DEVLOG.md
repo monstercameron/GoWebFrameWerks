@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.23.0 — One Build Per Page (`2026-12-23`)
+
+- A page built twice (#253). An effect made by a page function runs before the page is committed. At that moment the live context holds the previous page, or on the first load a location without a pattern, so a change of the query looked like a navigation to another page. The request scope now holds such calls and makes them again after the mount. It holds the call and not the address, because two calls of `SetQuery` must add up.
+- The commit and the first mount became one `rxinternal` mount. Applying the query between them would have hydrated server HTML against an address that the server never saw.
+
+---
+
 ## v1.22.0 — Content That Arrives After The First Mount, And A Stricter Testkit (`2026-12-22`)
 
 - Two paths, two bugs (#234, #238). The first mount and an update take different routes to the DOM. An update parsed its markup in a plain `<template>`, so a shape inside an `h.Svg` became an HTML element of the same name, and mount hooks ran on a row before it was in the page, so an entrance measured nothing and stayed at its first frame. Updates now parse inside an `<svg>` wrapper where the parent asks for it, and hold their mount hooks until the insert. Content staged by `h.Suspense` can still run its hooks detached; the entrance is skipped there rather than left invisible.
