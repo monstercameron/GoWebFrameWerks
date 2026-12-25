@@ -156,7 +156,9 @@ func (s *prerenderedSite) serve(w http.ResponseWriter, r *http.Request) bool {
 	if s.cfg.security.hsts.maxAge >= 0 && requestIsHTTPS(r) && hstsHostEligible(r) {
 		h.Set("Strict-Transport-Security", s.cfg.security.hsts.render())
 	}
-	h.Set("Cache-Control", "no-cache")
+	if h.Get("Cache-Control") == "" {
+		h.Set("Cache-Control", "no-cache")
+	}
 	if entry.File == "" {
 		w.WriteHeader(entry.Status)
 		return true

@@ -102,10 +102,22 @@ func isLocalhostHost(host string) bool {
 	return h == "localhost" || h == "127.0.0.1" || h == "::1"
 }
 
-// SetCookie buffers an HTTP cookie during SSR (defaulting HttpOnly: true,
-// SameSite: Lax, Path: "/", and Secure: true off localhost), or returns
-// errcode.SSRHeadersFlushed if called after the SSR shell has flushed.
+// SetCookie buffers an HTTP cookie during SSR (forcing HttpOnly: true and
+// defaulting SameSite: Lax, Path: "/", and Secure: true off localhost), or
+// returns errcode.SSRHeadersFlushed if called after the SSR shell has flushed.
 func SetCookie(ctx context.Context, c *http.Cookie) error {
+	return setSSRCookie(ctx, c, true)
+}
+
+// SetClientCookie buffers a client-readable HTTP cookie during SSR (preserving
+// c.HttpOnly as false and defaulting SameSite: Lax, Path: "/", and Secure: true
+// off localhost), for non-sensitive UI hint cookies. Use SetCookie for session
+// or authentication cookies.
+func SetClientCookie(ctx context.Context, c *http.Cookie) error {
+	return setSSRCookie(ctx, c, false)
+}
+
+func setSSRCookie(ctx context.Context, c *http.Cookie, forceHttpOnly bool) error {
 	if c == nil {
 		return nil
 	}
@@ -114,7 +126,9 @@ func SetCookie(ctx context.Context, c *http.Cookie) error {
 		return nil
 	}
 	cp := *c
-	cp.HttpOnly = true
+	if forceHttpOnly {
+		cp.HttpOnly = true
+	}
 	if cp.SameSite == 0 {
 		cp.SameSite = http.SameSiteLaxMode
 	}

@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.26.0 — Client Cookies, DeleteCookie Options, Outer Cache-Control, and Batch SetQueries (`2026-12-25`)
+
+- Client-readable SSR cookies (#277). Added `rpc.SetClientCookie` sharing `setSSRCookie` with `rpc.SetCookie` (`forceHttpOnly: true` stays the default on `SetCookie`, while `SetClientCookie` preserves `c.HttpOnly`).
+- Cookie deletion with options (#278). Added `web/storage.DeleteCookieWithOptions(ctx, name, opts)` on native and `js/wasm` so callers can pass matching `Path`, `Domain`, `Secure`, and `SameSite` attributes when expiring cookies without breaking `DeleteCookie`'s existing signature.
+- Preserve outer `Cache-Control` (#279). `app/server_handler_native.go` and `app/prerender_native.go` now default `Cache-Control` to `"no-cache"` only when the header is empty so outer middleware directives like `private, no-store` are never downgraded.
+- Atomic multi-param query updates (#280). Added `router.Context.SetQueries(updates, opts...)` backed by `setQueryParams` (zero `net/url` dependency in Wasm), sorting newly added keys deterministically and skipping navigation when unchanged.
+
+---
+
 ## v1.25.1 — Router Fragment Active State, Dispatch Scope, Error Fallback, Cancelled Nav Context, and GFM Checkboxes (`2026-12-25`)
 
 - Fragment active state (#271). `activeMatch` now returns `false` when a link has both a path and a non-empty fragment (e.g. `/services#brief`), while keeping pathless targets (`#x`, `?a=1`, `""`) matching the current page as pinned by `TestBugfixIssue247Active`.

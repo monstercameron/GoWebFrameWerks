@@ -75,7 +75,18 @@ The header reaches the browser in dev as it does in production, where nothing re
 
 ---
 
-## Migrating to v1.25.0
+## Migrating to v1.26.0
+
+Application code builds as before: no exported symbol was removed or changed.
+
+- **Client-readable SSR cookies.** `rpc.SetCookie` continues to force `HttpOnly: true`. Use `rpc.SetClientCookie` for non-sensitive UI hint cookies that client-side Wasm reads.
+- **Expiring cookies with matching attributes.** `web/storage.DeleteCookie` keeps its existing signature. Use `web/storage.DeleteCookieWithOptions(ctx, name, opts)` when a cookie requires matching `Path`, `Domain`, `Secure`, or `SameSite` attributes to expire.
+- **Outer `Cache-Control` preservation.** `app.Handler` (SSR, `/manifest.webmanifest`, `/sw.js`) and prerendered responses now only default `Cache-Control` to `no-cache` when no `Cache-Control` header has already been set, preserving outer middleware directives such as `private, no-store`.
+- **Batch query updates.** `router.Context.SetQueries(updates, opts...)` updates or removes multiple query parameters in one navigation (empty string removes a key) and skips navigating when unchanged.
+
+---
+
+## Migrating to v1.25.0 <!-- fw:history -->
 
 Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
 

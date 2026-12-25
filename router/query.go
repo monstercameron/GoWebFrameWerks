@@ -88,6 +88,35 @@ func (c *Context) SetQuery(k, v string, opts ...NavOption) {
 	c.Navigate(target, append([]NavOption{WithScroll(false)}, opts...)...)
 }
 
+// SetQueries applies all key/value updates atomically in a single navigation
+// (empty string removes a key, empty keys are ignored). It keeps the scroll
+// position by default (pass WithScroll(true) to scroll) and skips navigating
+// when the resulting query string is unchanged.
+//
+// Called while the page is being built, it takes effect once the page is on
+// screen, as described at Navigate.
+func (c *Context) SetQueries(updates map[string]string, opts ...NavOption) {
+	if c == nil || len(updates) == 0 {
+		return
+	}
+	cur := c.here()
+	if c.holdNavigation(cur.Path, func() {
+		snap := make(map[string]string, len(updates))
+		for k, v := range updates {
+			snap[k] = v
+		}
+		c.SetQueries(snap, opts...)
+	}) {
+		return
+	}
+	nextQuery := setQueryParams(cur.RawQuery, updates)
+	if nextQuery == cur.RawQuery {
+		return
+	}
+	target := formatURL(cur.Path, nextQuery, cur.Hash)
+	c.Navigate(target, append([]NavOption{WithScroll(false)}, opts...)...)
+}
+
 func copyStrings(in []string) []string {
 	if len(in) == 0 {
 		return nil

@@ -1,6 +1,9 @@
 package router
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 const upperHex = "0123456789ABCDEF"
 
@@ -95,6 +98,67 @@ func queryValues(rawQuery, key string) []string {
 		out = append(out, v)
 		rawQuery = rest
 	}
+}
+
+func setQueryParams(rawQuery string, updates map[string]string) string {
+	type kv struct {
+		k string
+		v string
+	}
+	var pairs []kv
+	replaced := make(map[string]bool, len(updates))
+
+	rem := rawQuery
+	for len(rem) > 0 {
+		part := rem
+		if i := strings.IndexByte(rem, '&'); i >= 0 {
+			part = rem[:i]
+			rem = rem[i+1:]
+		} else {
+			rem = ""
+		}
+		if part == "" {
+			continue
+		}
+		pk, pv := part, ""
+		if eq := strings.IndexByte(part, '='); eq >= 0 {
+			pk = part[:eq]
+			pv = part[eq+1:]
+		}
+		dk := queryUnescape(pk)
+		if val, ok := updates[dk]; ok && dk != "" {
+			if !replaced[dk] && val != "" {
+				pairs = append(pairs, kv{k: dk, v: val})
+				replaced[dk] = true
+			}
+			continue
+		}
+		pairs = append(pairs, kv{k: dk, v: queryUnescape(pv)})
+	}
+
+	var added []string
+	for k, v := range updates {
+		if k != "" && v != "" && !replaced[k] {
+			added = append(added, k)
+		}
+	}
+	slices.Sort(added)
+	for _, k := range added {
+		pairs = append(pairs, kv{k: k, v: updates[k]})
+	}
+	if len(pairs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, p := range pairs {
+		if i > 0 {
+			b.WriteByte('&')
+		}
+		b.WriteString(queryEscape(p.k))
+		b.WriteByte('=')
+		b.WriteString(queryEscape(p.v))
+	}
+	return b.String()
 }
 
 func setQueryParam(rawQuery, key, val string) string {

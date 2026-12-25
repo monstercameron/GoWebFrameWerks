@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.26.0] - 2026-12-25
+
+Adds client-readable SSR cookies, cookie deletion with matching options, outer `Cache-Control` preservation in `app.Handler` and prerendered responses, and atomic multi-param `router.Context.SetQueries`. No exported symbol was removed or changed. Read [Migrating to v1.26.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1260).
+
+### Added
+
+- `rpc`: `SetClientCookie` buffers non-sensitive, client-readable cookies during SSR without forcing `HttpOnly: true`, while `SetCookie` keeps `HttpOnly: true` forced by default (#277).
+- `web/storage`: `DeleteCookieWithOptions(ctx, name, opts)` expires a cookie with matching `Path`, `Domain`, `Secure`, and `SameSite` attributes while preserving the existing `DeleteCookie` signature (#278).
+- `router`: `Context.SetQueries(updates map[string]string, opts ...NavOption)` applies multiple query parameter updates and removals atomically in a single navigation and skips navigating when unchanged (#280).
+
+### Fixed
+
+- `app`: `Handler` (SSR, `/manifest.webmanifest`, `/sw.js`) and prerendered responses only default `Cache-Control` to `no-cache` when none is already set, preserving outer middleware directives such as `private, no-store` (#279).
+
+---
+
 ## [1.25.1] - 2026-12-25
 
 Bug-fix release for router links, navigation contexts, default error fallbacks, and GFM task-list checkboxes in `sanitize.ProsePolicy`.
