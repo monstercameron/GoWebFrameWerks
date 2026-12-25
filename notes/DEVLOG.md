@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.27.1 — Wasm SSE Auto-Reconnect and Last-Event-ID Parity (`2026-12-25`)
+
+- Wasm stream reconnect parity (#287). Moved `defaultSSERetry`, `sseCursor`, `sseReconnectDelay`, `runSSE`, `parseSSERetry`, and `lastErrOrClosed` into portable `rpc/sse_reconnect.go` and wired `rpc/transport_subscribe_wasm.go` through `runSSE` so `js/wasm` streams parse `retry:`, send `Last-Event-ID` on reconnect (both direct `fetch` and interceptor paths), wake early on browser `"online"` events, respect `SingleAttempt()` and `ResumeFromCursor()`, and stop cleanly on non-2xx responses or context cancellation.
+
+---
+
 ## v1.27.0 — CSS Fallback Preservation, Logical/Table/Typography Helpers, and Unsafe-Attr Message (`2026-12-25`)
 
 - Preserve fallback declarations with `css.DeclsFallback` (#282). Kept `css.Decls`'s tested last-wins contract (`TestDeclsLastWins`) and zero extra allocation (`TestDeclsAllocs`), and added `css.DeclsFallback` setting `keepDuplicates` on `multiDeclRule` so distinct fallback values (e.g. `min-height: 100vh; min-height: 100dvh`) survive in source order while exact duplicates collapse and later overriding rules cleanly replace prior declarations.

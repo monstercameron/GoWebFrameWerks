@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.27.0",
+  "currentVersion": "1.27.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -6163,6 +6163,16 @@
         {"package": "css", "symbol": "OverflowX", "kind": "func", "summary": "Sets overflow-x."},
         {"package": "css", "symbol": "OverflowY", "kind": "func", "summary": "Sets overflow-y."}
       ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.27.1",
+      "date": "2026-12-25",
+      "summary": "Adds automatic SSE reconnection, retry: backoff, Last-Event-ID resumption, and online wake-up to the js/wasm rpc stream transport for parity with native.",
+      "added": [],
       "deprecated": [],
       "renamed": [],
       "breaking": [],

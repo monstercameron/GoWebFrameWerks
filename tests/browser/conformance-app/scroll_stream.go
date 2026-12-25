@@ -150,8 +150,9 @@ func streamSection(_ context.Context) h.Node {
 			def := streamDefs[m]
 			var opts []rpc.SubscribeOption
 			switch m {
+			case "eof":
+				opts = append(opts, rpc.SingleAttempt())
 			case "dup":
-				// Wasm never reconnects, so this only drops repeated ids.
 				opts = append(opts, rpc.ResumeFromCursor())
 			case "dupplain":
 				def = streamDefs["dup"]

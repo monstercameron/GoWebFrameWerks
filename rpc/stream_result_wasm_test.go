@@ -70,21 +70,26 @@ func installFakeFetch(t *testing.T, status int, steps []string) (cancels *int) {
 
 func TestStreamResultWasm(t *testing.T) {
 	tests := []struct {
-		name     string
-		status   int
-		steps    []string
-		want     StreamOutcome
-		wantMsgs int
+		name       string
+		status     int
+		steps      []string
+		singleOnly bool
+		want       StreamOutcome
+		wantMsgs   int
 	}{
-		{"clean end across split frames", 200, []string{"data: 1\n", "\nevent: en", "d\ndata: {}\n\n"}, StreamCompleted, 1},
-		{"error event then end", 200, []string{"data: 1\n\nevent: error\ndata: {\"message\":\"boom\"}\n\nevent: end\ndata: {}\n\n"}, StreamFailed, 1},
-		{"failed status", 500, nil, StreamFailed, 0},
-		{"eof before end", 200, []string{"data: 1\n\n", stepEOF}, StreamTruncated, 1},
-		{"read failure", 200, []string{"data: 1\n\n", stepFail}, StreamTruncated, 1},
-		{"error event then eof", 200, []string{"event: error\ndata: {\"message\":\"boom\"}\n\n", stepEOF}, StreamFailed, 0},
+		{"clean end across split frames", 200, []string{"data: 1\n", "\nevent: en", "d\ndata: {}\n\n"}, false, StreamCompleted, 1},
+		{"error event then end", 200, []string{"data: 1\n\nevent: error\ndata: {\"message\":\"boom\"}\n\nevent: end\ndata: {}\n\n"}, false, StreamFailed, 1},
+		{"failed status", 500, nil, false, StreamFailed, 0},
+		{"eof before end", 200, []string{"data: 1\n\n", stepEOF}, true, StreamTruncated, 1},
+		{"read failure", 200, []string{"data: 1\n\n", stepFail}, true, StreamTruncated, 1},
+		{"error event then eof", 200, []string{"event: error\ndata: {\"message\":\"boom\"}\n\n", stepEOF}, true, StreamFailed, 0},
 	}
 	for _, tc := range tests {
-		for _, single := range []bool{false, true} {
+		modes := []bool{false, true}
+		if tc.singleOnly {
+			modes = []bool{true}
+		}
+		for _, single := range modes {
 			name := tc.name
 			if single {
 				name += "/single"
