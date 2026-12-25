@@ -526,12 +526,20 @@ func SetCookie(ctx context.Context, name, val string, opts CookieOptions) error 
 
 // DeleteCookie deletes the named cookie by expiring it on document.cookie.
 func DeleteCookie(ctx context.Context, name string) error {
-	return SetCookie(ctx, name, "", CookieOptions{
-		Path:      "/",
-		MaxAge:    0,
-		HasMaxAge: true,
-		Expires:   time.Unix(0, 0).UTC(),
-	})
+	return DeleteCookieWithOptions(ctx, name, CookieOptions{Path: "/"})
+}
+
+// DeleteCookieWithOptions deletes the named cookie using the matching Path,
+// Domain, Secure, and SameSite attributes from opts (defaulting Path to "/"
+// when empty) so browsers reliably expire it.
+func DeleteCookieWithOptions(ctx context.Context, name string, opts CookieOptions) error {
+	if opts.Path == "" {
+		opts.Path = "/"
+	}
+	opts.MaxAge = 0
+	opts.HasMaxAge = true
+	opts.Expires = time.Unix(0, 0).UTC()
+	return SetCookie(ctx, name, "", opts)
 }
 
 type promiseResult struct {

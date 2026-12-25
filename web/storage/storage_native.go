@@ -299,6 +299,11 @@ func SetCookie(ctx context.Context, name, val string, opts CookieOptions) error 
 
 // DeleteCookie deletes the named cookie.
 func DeleteCookie(ctx context.Context, name string) error {
+	return DeleteCookieWithOptions(ctx, name, CookieOptions{Path: "/"})
+}
+
+// DeleteCookieWithOptions deletes the named cookie with matching options.
+func DeleteCookieWithOptions(ctx context.Context, name string, _ CookieOptions) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

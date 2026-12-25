@@ -228,7 +228,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		if cfg.pwaCfg != nil {
 			if p == "/manifest.webmanifest" {
 				w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
-				w.Header().Set("Cache-Control", "no-cache")
+				if w.Header().Get("Cache-Control") == "" {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
 				w.Header().Set("X-Content-Type-Options", "nosniff")
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write(manifestBytes)
@@ -236,7 +238,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			}
 			if p == "/sw.js" {
 				w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-				w.Header().Set("Cache-Control", "no-cache")
+				if w.Header().Get("Cache-Control") == "" {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
 				w.Header().Set("X-Content-Type-Options", "nosniff")
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write(swBytes)
@@ -304,7 +308,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		nonce := cfg.nonceFn(r)
 		applyContentPolicyHeaders(w.Header(), compiledCSP.forPath(p), nonce)
 		cfg.security.applyPageHeaders(w.Header(), r, a.contentLanguage(r, cfg.security), cfg.coiEnabled, cfg.coepMode)
-		w.Header().Set("Cache-Control", "no-cache")
+		if w.Header().Get("Cache-Control") == "" {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 
 		start := time.Now()
 		streaming := cfg.ssrMode == SSRStream

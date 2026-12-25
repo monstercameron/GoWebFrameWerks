@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.25.1",
+  "currentVersion": "1.26.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -6097,6 +6097,35 @@
       "date": "2026-12-25",
       "summary": "Router fragment active state, DOM dispatch-scope stripping for navigation and prefetch, default router error fallback, superseded navigation context cancellation, and read-only GFM task-list checkboxes in sanitize.ProsePolicy.",
       "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.26.0",
+      "date": "2026-12-25",
+      "summary": "Adds rpc.SetClientCookie, web/storage.DeleteCookieWithOptions, outer Cache-Control preservation in app.Handler and prerendered responses, and router.Context.SetQueries.",
+      "added": [
+        {
+          "package": "rpc",
+          "symbol": "SetClientCookie",
+          "kind": "func",
+          "summary": "Buffers a client-readable HTTP cookie during SSR without forcing HttpOnly: true."
+        },
+        {
+          "package": "web/storage",
+          "symbol": "DeleteCookieWithOptions",
+          "kind": "func",
+          "summary": "Expires a cookie with matching Path, Domain, Secure, and SameSite options."
+        },
+        {
+          "package": "router",
+          "symbol": "Context.SetQueries",
+          "kind": "method",
+          "summary": "Applies multiple query parameter updates and removals atomically in a single navigation."
+        }
+      ],
       "deprecated": [],
       "renamed": [],
       "breaking": [],
