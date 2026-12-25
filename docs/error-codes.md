@@ -115,7 +115,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-RX-STALE-TRACK` | `rx` | false | Signal.Get called with nil or escaped *rx.Track | Use sig.Get(t) only synchronously inside the reactive closure that received t, or call sig.Peek() / sig.Get(rx.Untracked). | `always-panic` |
 | `FW-SEC-CSP-VIOLATION` | `sec` | true | Content Security Policy violation detected | Avoid inline scripts/styles; use css.Style/Bind* and nonce-bearing tags. | `always-error` |
 | `FW-SEC-RAW-CSS-ESCAPE` | `sec` | true | Rejected unsafe characters in CSS custom property or raw declaration | Remove ';', '{', '}', '</style', or disallowed url() values. | `always-error` |
-| `FW-SEC-UNSAFE-ATTR` | `sec` | true | Blocked unsafe HTML attribute (on* or srcdoc) | Use typed h.On* event builders instead of raw on* attributes. | `always-error` |
+| `FW-SEC-UNSAFE-ATTR` | `sec` | true | Blocked unsafe HTML attribute (on*, srcdoc, or style) | Use typed h.On* event builders instead of raw on* attributes, and css.Style / css.CustomProp or data-* attributes instead of inline style. | `always-error` |
 | `FW-SEC-UNSAFE-URL` | `sec` | true | Blocked disallowed URL protocol | Use http, https, mailto, tel, or relative URLs (or explicit h.UnsafeURL if audited). | `always-error` |
 | `FW-SSR-HEAD-FLUSHED` | `ssr` | true | head.* invoked inside a deferred Suspense branch after flush | Place SEO head.* tags outside deferred h.Suspense boundaries. | `always-error` |
 | `FW-SSR-HEADERS-FLUSHED` | `ssr` | true | Attempted to write cookies or headers after streaming flush | Move rpc.SetCookie / rpc.ResponseHeader into a blocking router.Loaded loader or guard. | `always-error` |

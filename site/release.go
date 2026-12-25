@@ -16,20 +16,19 @@ import (
 const (
 	// siteVersion is the release line shown in the header, the footer and the
 	// build hash.
-	siteVersion = "1.26"
+	siteVersion = "1.27"
 	// siteReleaseNotesFor names the release line that releaseSummary and
 	// releaseChanges were written for.
-	siteReleaseNotesFor = "1.26"
+	siteReleaseNotesFor = "1.27"
 )
 
-const releaseSummary = "Adds rpc.SetClientCookie for client-readable SSR cookies, web/storage.DeleteCookieWithOptions for expiring cookies with matching attributes, outer Cache-Control preservation in app.Handler and prerendered responses, and atomic multi-param router.Context.SetQueries. No exported symbol was removed or changed."
+const releaseSummary = "Adds css.DeclsFallback to preserve distinct repeated fallback declarations in source order, adds 25 typed CSS helpers in css/props.go for logical layout, tables, text decoration, flex, and overflow, and updates FW-SEC-UNSAFE-ATTR to name style alongside on* and srcdoc. No exported symbol was removed or changed."
 
 // Each row pairs a task with its command or migration step.
-const releaseChanges = `Client-readable SSR cookies|rpc.SetClientCookie preserves HttpOnly: false for non-sensitive UI hint cookies while rpc.SetCookie continues to force HttpOnly: true.
-DeleteCookie with options|web/storage.DeleteCookieWithOptions expires cookies with matching Path, Domain, Secure, and SameSite attributes.
-Outer Cache-Control|app.Handler and prerendered responses default Cache-Control to no-cache only when none is set, preserving private, no-store from outer middleware.
-Batch query updates|router.Context.SetQueries applies multiple query parameter updates and removals atomically in a single navigation.
-Moving an application|Update the module to v1.26.0, then run fw update --to v1.26.0 --dry-run.`
+const releaseChanges = `CSS fallbacks|css.DeclsFallback keeps distinct repeated declarations (e.g. min-height: 100vh; min-height: 100dvh) in source order while css.Decls keeps its last-wins contract.
+Typed CSS helpers|css/props.go adds logical sizing/padding/borders, table, text-decoration, flex, align-items, and overflow-x/y helpers.
+Unsafe-attr message|FW-SEC-UNSAFE-ATTR names style alongside on* and srcdoc and points to css.Style, css.CustomProp, and data-* attributes.
+Moving an application|Update the module to v1.27.0, then run fw update --to v1.27.0 --dry-run.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,
@@ -39,7 +38,7 @@ func releaseSection(ctx context.Context) h.Node {
 		}, textRows(releaseChanges)),
 		linkRow(ctx,
 			extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1260", "Migration guide"),
+			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1270", "Migration guide"),
 			extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")),
 	)
 }

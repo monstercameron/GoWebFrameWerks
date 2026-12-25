@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.27.0 — CSS Fallback Preservation, Logical/Table/Typography Helpers, and Unsafe-Attr Message (`2026-12-25`)
+
+- Preserve fallback declarations with `css.DeclsFallback` (#282). Kept `css.Decls`'s tested last-wins contract (`TestDeclsLastWins`) and zero extra allocation (`TestDeclsAllocs`), and added `css.DeclsFallback` setting `keepDuplicates` on `multiDeclRule` so distinct fallback values (e.g. `min-height: 100vh; min-height: 100dvh`) survive in source order while exact duplicates collapse and later overriding rules cleanly replace prior declarations.
+- Typed CSS helpers (#283). Added 25 additive helpers in `css/props.go` covering logical sizing, logical padding/borders, tables, text decoration, flex, align-items, and overflow-x/y (`FlexWrapValue` leaves the existing 0-arg `FlexWrap()` intact).
+- `FW-SEC-UNSAFE-ATTR` wording (#284). Updated the message and remediation across `internal/errcode`, `docs/error-codes.md`, and `cmd/fw/internal/mcpserver` to mention `style` and point to `css.Style`, `css.CustomProp`, and `data-*`.
+
+---
+
 ## v1.26.0 — Client Cookies, DeleteCookie Options, Outer Cache-Control, and Batch SetQueries (`2026-12-25`)
 
 - Client-readable SSR cookies (#277). Added `rpc.SetClientCookie` sharing `setSSRCookie` with `rpc.SetCookie` (`forceHttpOnly: true` stays the default on `SetCookie`, while `SetClientCookie` preserves `c.HttpOnly`).

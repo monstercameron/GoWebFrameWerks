@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.27.0] - 2026-12-25
+
+Preserves fallback declarations with repeated property names in `css.Decls`, adds typed CSS helpers for logical sizing/padding/borders, tables, text decoration, flex, and overflow, and updates `FW-SEC-UNSAFE-ATTR` to mention `style`. No exported symbol was removed or changed. Read [Migrating to v1.27.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1270).
+
+### Added
+
+- `css`: added typed property helpers `InlineSize`, `BlockSize`, `MinInlineSize`, `MaxInlineSize`, `PaddingBlockStart`, `PaddingBlockEnd`, `PaddingInlineStart`, `PaddingInlineEnd`, `BorderBlockStart`, `BorderBlockEnd`, `BorderInlineStart`, `BorderInlineEnd`, `BorderCollapse`, `FontVariantNumeric`, `VerticalAlign`, `TextDecorationLine`, `TextDecorationColor`, `TextDecorationThickness`, `TextUnderlineOffset`, `Flex`, `FlexShrink`, `FlexWrapValue`, `AlignItems`, `OverflowX`, and `OverflowY` (#283).
+
+### Fixed
+
+- `css`: `DeclsFallback` preserves distinct repeated declarations of the same property within a single call in source order so CSS fallback pairs (such as `min-height: 100vh; min-height: 100dvh`) survive emission, while `Decls` preserves its existing last-wins contract (#282).
+- `internal/errcode`, `docs/error-codes.md`, `cmd/fw`: `FW-SEC-UNSAFE-ATTR` now names `style` alongside `on*` and `srcdoc` and points callers to `css.Style`, `css.CustomProp`, and `data-*` attributes (#284).
+
+---
+
 ## [1.26.0] - 2026-12-25
 
 Adds client-readable SSR cookies, cookie deletion with matching options, outer `Cache-Control` preservation in `app.Handler` and prerendered responses, and atomic multi-param `router.Context.SetQueries`. No exported symbol was removed or changed. Read [Migrating to v1.26.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1260).

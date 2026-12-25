@@ -604,7 +604,7 @@ var builtinErrorCodes = []errorCodeEntry{
 	{"FW-RPC-UNAVAILABLE", "rpc", true, "RPC service is temporarily unavailable (HTTP 503)", "Retry after a short backoff or check upstream health."},
 
 	{"FW-SEC-UNSAFE-URL", "sec", true, "Blocked disallowed URL protocol", "Use http, https, mailto, tel, or relative URLs (or explicit h.UnsafeURL if audited)."},
-	{"FW-SEC-UNSAFE-ATTR", "sec", true, "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.Click/h.Submit/h.On event builders instead of raw on* attributes."},
+	{"FW-SEC-UNSAFE-ATTR", "sec", true, "Blocked unsafe HTML attribute (on*, srcdoc, or style)", "Use typed h.Click/h.Submit/h.On event builders instead of raw on* attributes, and css.Style / css.CustomProp or data-* attributes instead of inline style."},
 	{"FW-SEC-CSP-VIOLATION", "sec", true, "Content Security Policy violation detected", "Avoid inline scripts/styles; use css.Style/Bind* and nonce-bearing tags."},
 	{"FW-SEC-RAW-CSS-ESCAPE", "sec", true, "Rejected unsafe characters in CSS custom property or raw declaration", "Remove ';', '{', '}', '</style', or disallowed url() values."},
 

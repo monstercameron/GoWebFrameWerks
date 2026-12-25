@@ -75,7 +75,17 @@ The header reaches the browser in dev as it does in production, where nothing re
 
 ---
 
-## Migrating to v1.26.0
+## Migrating to v1.27.0
+
+Application code builds as before: no exported symbol was removed or changed.
+
+- **Fallback declarations in `css.DeclsFallback`.** `css.Decls` preserves its existing last-wins contract. Use `css.DeclsFallback` to keep distinct repeated declarations of the same property (for example `min-height: 100vh; min-height: 100dvh`) in source order. Separate rules overriding a property continue to replace earlier declarations.
+- **New typed CSS helpers.** `css/props.go` adds logical sizing, logical padding and borders, table, text-decoration, flex, and overflow helpers so component styles can avoid raw `css.Decls` strings.
+- **`FW-SEC-UNSAFE-ATTR` wording.** The error message now mentions `style` alongside `on*` and `srcdoc` and points to `css.Style`, `css.CustomProp`, and `data-*`.
+
+---
+
+## Migrating to v1.26.0 <!-- fw:history -->
 
 Application code builds as before: no exported symbol was removed or changed.
 
