@@ -30,7 +30,8 @@ func (r declRule) StyleEntries() []view.StyleRuleEntry {
 
 type multiDeclRule struct {
 	ruleItemMarker
-	decls []declRule
+	decls          []declRule
+	keepDuplicates bool
 }
 
 func (multiDeclRule) cssRule() {}

@@ -500,3 +500,86 @@ func CustomProp(name, v string) Rule {
 
 // WhiteSpace sets the white-space property to its argument.
 func WhiteSpace(v string) Rule { return propDecl("white-space", v) }
+
+// Logical sizing helpers.
+
+// InlineSize sets inline-size to v.
+func InlineSize(v Length) Rule { return propDecl("inline-size", string(v)) }
+
+// BlockSize sets block-size to v.
+func BlockSize(v Length) Rule { return propDecl("block-size", string(v)) }
+
+// MinInlineSize sets min-inline-size to v.
+func MinInlineSize(v Length) Rule { return propDecl("min-inline-size", string(v)) }
+
+// MaxInlineSize sets max-inline-size to v.
+func MaxInlineSize(v Length) Rule { return propDecl("max-inline-size", string(v)) }
+
+// Logical padding and border helpers.
+
+// PaddingBlockStart sets padding-block-start to v.
+func PaddingBlockStart(v Length) Rule { return propDecl("padding-block-start", string(v)) }
+
+// PaddingBlockEnd sets padding-block-end to v.
+func PaddingBlockEnd(v Length) Rule { return propDecl("padding-block-end", string(v)) }
+
+// PaddingInlineStart sets padding-inline-start to v.
+func PaddingInlineStart(v Length) Rule { return propDecl("padding-inline-start", string(v)) }
+
+// PaddingInlineEnd sets padding-inline-end to v.
+func PaddingInlineEnd(v Length) Rule { return propDecl("padding-inline-end", string(v)) }
+
+// BorderBlockStart sets border-block-start to its argument.
+func BorderBlockStart(v string) Rule { return propDecl("border-block-start", v) }
+
+// BorderBlockEnd sets border-block-end to its argument.
+func BorderBlockEnd(v string) Rule { return propDecl("border-block-end", v) }
+
+// BorderInlineStart sets border-inline-start to its argument.
+func BorderInlineStart(v string) Rule { return propDecl("border-inline-start", v) }
+
+// BorderInlineEnd sets border-inline-end to its argument.
+func BorderInlineEnd(v string) Rule { return propDecl("border-inline-end", v) }
+
+// Table and text-decoration helpers.
+
+// BorderCollapse sets border-collapse to its argument.
+func BorderCollapse(v string) Rule { return propDecl("border-collapse", v) }
+
+// FontVariantNumeric sets font-variant-numeric to its argument.
+func FontVariantNumeric(v string) Rule { return propDecl("font-variant-numeric", v) }
+
+// VerticalAlign sets vertical-align to its argument.
+func VerticalAlign(v string) Rule { return propDecl("vertical-align", v) }
+
+// TextDecorationLine sets text-decoration-line to its argument.
+func TextDecorationLine(v string) Rule { return propDecl("text-decoration-line", v) }
+
+// TextDecorationColor sets text-decoration-color to its argument.
+func TextDecorationColor(v string) Rule { return propDecl("text-decoration-color", v) }
+
+// TextDecorationThickness sets text-decoration-thickness to v.
+func TextDecorationThickness(v Length) Rule { return propDecl("text-decoration-thickness", string(v)) }
+
+// TextUnderlineOffset sets text-underline-offset to v.
+func TextUnderlineOffset(v Length) Rule { return propDecl("text-underline-offset", string(v)) }
+
+// Flex and overflow helpers.
+
+// Flex sets the flex shorthand property to its argument.
+func Flex(v string) Rule { return propDecl("flex", v) }
+
+// FlexShrink sets flex-shrink to its argument.
+func FlexShrink(v string) Rule { return propDecl("flex-shrink", v) }
+
+// FlexWrapValue sets flex-wrap to its argument (e.g. "nowrap", "wrap", "wrap-reverse").
+func FlexWrapValue(v string) Rule { return propDecl("flex-wrap", v) }
+
+// AlignItems sets align-items to its argument (e.g. "baseline", "end", "center").
+func AlignItems(v string) Rule { return propDecl("align-items", v) }
+
+// OverflowX sets overflow-x to its argument.
+func OverflowX(v string) Rule { return propDecl("overflow-x", v) }
+
+// OverflowY sets overflow-y to its argument.
+func OverflowY(v string) Rule { return propDecl("overflow-y", v) }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.26.0",
+  "currentVersion": "1.27.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -6125,6 +6125,43 @@
           "kind": "method",
           "summary": "Applies multiple query parameter updates and removals atomically in a single navigation."
         }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.27.0",
+      "date": "2026-12-25",
+      "summary": "Preserves fallback declarations in css.Decls, adds 25 typed CSS helpers in css/props.go, and updates FW-SEC-UNSAFE-ATTR to mention style.",
+      "added": [
+        {"package": "css", "symbol": "DeclsFallback", "kind": "func", "summary": "Parses a declaration list while preserving distinct repeated fallback declarations in source order."},
+        {"package": "css", "symbol": "InlineSize", "kind": "func", "summary": "Sets inline-size."},
+        {"package": "css", "symbol": "BlockSize", "kind": "func", "summary": "Sets block-size."},
+        {"package": "css", "symbol": "MinInlineSize", "kind": "func", "summary": "Sets min-inline-size."},
+        {"package": "css", "symbol": "MaxInlineSize", "kind": "func", "summary": "Sets max-inline-size."},
+        {"package": "css", "symbol": "PaddingBlockStart", "kind": "func", "summary": "Sets padding-block-start."},
+        {"package": "css", "symbol": "PaddingBlockEnd", "kind": "func", "summary": "Sets padding-block-end."},
+        {"package": "css", "symbol": "PaddingInlineStart", "kind": "func", "summary": "Sets padding-inline-start."},
+        {"package": "css", "symbol": "PaddingInlineEnd", "kind": "func", "summary": "Sets padding-inline-end."},
+        {"package": "css", "symbol": "BorderBlockStart", "kind": "func", "summary": "Sets border-block-start."},
+        {"package": "css", "symbol": "BorderBlockEnd", "kind": "func", "summary": "Sets border-block-end."},
+        {"package": "css", "symbol": "BorderInlineStart", "kind": "func", "summary": "Sets border-inline-start."},
+        {"package": "css", "symbol": "BorderInlineEnd", "kind": "func", "summary": "Sets border-inline-end."},
+        {"package": "css", "symbol": "BorderCollapse", "kind": "func", "summary": "Sets border-collapse."},
+        {"package": "css", "symbol": "FontVariantNumeric", "kind": "func", "summary": "Sets font-variant-numeric."},
+        {"package": "css", "symbol": "VerticalAlign", "kind": "func", "summary": "Sets vertical-align."},
+        {"package": "css", "symbol": "TextDecorationLine", "kind": "func", "summary": "Sets text-decoration-line."},
+        {"package": "css", "symbol": "TextDecorationColor", "kind": "func", "summary": "Sets text-decoration-color."},
+        {"package": "css", "symbol": "TextDecorationThickness", "kind": "func", "summary": "Sets text-decoration-thickness."},
+        {"package": "css", "symbol": "TextUnderlineOffset", "kind": "func", "summary": "Sets text-underline-offset."},
+        {"package": "css", "symbol": "Flex", "kind": "func", "summary": "Sets flex."},
+        {"package": "css", "symbol": "FlexShrink", "kind": "func", "summary": "Sets flex-shrink."},
+        {"package": "css", "symbol": "FlexWrapValue", "kind": "func", "summary": "Sets flex-wrap to a given value."},
+        {"package": "css", "symbol": "AlignItems", "kind": "func", "summary": "Sets align-items to a given value."},
+        {"package": "css", "symbol": "OverflowX", "kind": "func", "summary": "Sets overflow-x."},
+        {"package": "css", "symbol": "OverflowY", "kind": "func", "summary": "Sets overflow-y."}
       ],
       "deprecated": [],
       "renamed": [],

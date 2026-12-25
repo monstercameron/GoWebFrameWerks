@@ -486,6 +486,20 @@ func badDecl(msg string) {
 // built from checked parts, Decls is not an escape hatch and fw vet does not
 // report it; use RawDecl only for a property outside the table.
 func Decls(list string) Rule {
+	return parseDecls(list, false)
+}
+
+// DeclsFallback parses a CSS declaration list like Decls, but preserves
+// distinct repeated declarations of the same property within this call in
+// source order so progressive-enhancement fallbacks (such as
+// "min-height: 100vh; min-height: 100dvh") survive emission. Exact duplicate
+// values collapse, and a later rule overriding the same property replaces the
+// earlier declarations.
+func DeclsFallback(list string) Rule {
+	return parseDecls(list, true)
+}
+
+func parseDecls(list string, keepDuplicates bool) Rule {
 	out := make([]declRule, 0, strings.Count(list, ";")+1)
 	for len(list) > 0 {
 		var item string
@@ -520,7 +534,7 @@ func Decls(list string) Rule {
 	if len(out) == 0 {
 		badDecl("css.Decls got an empty declaration list")
 	}
-	return multiDeclRule{decls: out}
+	return multiDeclRule{decls: out, keepDuplicates: keepDuplicates}
 }
 
 // quoteForMsg returns s shortened and stripped of control bytes so a hostile

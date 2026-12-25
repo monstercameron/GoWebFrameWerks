@@ -103,7 +103,7 @@ const (
 
 	// Security (h, css, sanitize)
 	SecUnsafeURL Code = "FW-SEC-UNSAFE-URL"
-	// SecUnsafeAttr reports: Blocked unsafe HTML attribute (on* or srcdoc).
+	// SecUnsafeAttr reports: Blocked unsafe HTML attribute (on*, srcdoc, or style).
 	SecUnsafeAttr Code = "FW-SEC-UNSAFE-ATTR"
 	// SecCSPViolation reports: Content Security Policy violation detected.
 	SecCSPViolation Code = "FW-SEC-CSP-VIOLATION"
@@ -363,7 +363,7 @@ var catalog = []Spec{
 	{RPCUnavailable, "rpc", "RPC service is temporarily unavailable (HTTP 503)", "Retry after a short backoff or check upstream health.", true, "always-error"},
 
 	{SecUnsafeURL, "sec", "Blocked disallowed URL protocol", "Use http, https, mailto, tel, or relative URLs (or explicit h.UnsafeURL if audited).", true, "always-error"},
-	{SecUnsafeAttr, "sec", "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.On* event builders instead of raw on* attributes.", true, "always-error"},
+	{SecUnsafeAttr, "sec", "Blocked unsafe HTML attribute (on*, srcdoc, or style)", "Use typed h.On* event builders instead of raw on* attributes, and css.Style / css.CustomProp or data-* attributes instead of inline style.", true, "always-error"},
 	{SecCSPViolation, "sec", "Content Security Policy violation detected", "Avoid inline scripts/styles; use css.Style/Bind* and nonce-bearing tags.", true, "always-error"},
 	{SecRawCSSEscape, "sec", "Rejected unsafe characters in CSS custom property or raw declaration", "Remove ';', '{', '}', '</style', or disallowed url() values.", true, "always-error"},
 	{CSSClassCollision, "css", "Two different CSS rules hash to the same class name", "Rename one of the colliding rules or change its declarations so the 64-bit hash differs; production builds keep the first rule seen.", false, "dev-panic-prod-skip"},

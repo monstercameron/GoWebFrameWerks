@@ -24,15 +24,65 @@ func (a *ruleAccumulator) addDecls(decls []declRule) {
 	}
 }
 
+func (a *ruleAccumulator) addDeclsKeepDup(decls []declRule) {
+	a.baseDecls = mergeDeclsKeepDup(a.baseDecls, decls)
+}
+
+func mergeDeclsKeepDup(dst, src []declRule) []declRule {
+	if len(src) == 0 {
+		return dst
+	}
+	cleared := make(map[string]bool, len(src))
+	for _, d := range src {
+		if !cleared[d.prop] {
+			cleared[d.prop] = true
+			dst = removeProp(dst, d.prop)
+		}
+		if hasExactDecl(dst, d) {
+			continue
+		}
+		dst = append(dst, d)
+	}
+	return dst
+}
+
+func removeProp(decls []declRule, prop string) []declRule {
+	w := 0
+	for _, d := range decls {
+		if d.prop != prop {
+			decls[w] = d
+			w++
+		}
+	}
+	return decls[:w]
+}
+
+func hasExactDecl(decls []declRule, d declRule) bool {
+	for _, x := range decls {
+		if x.prop == d.prop && x.val == d.val {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *ruleAccumulator) addVariant(atRules []string, suffix string, disabled bool, decls []declRule) {
+	a.addVariantMode(atRules, suffix, disabled, decls, false)
+}
+
+func (a *ruleAccumulator) addVariantMode(atRules []string, suffix string, disabled bool, decls []declRule, keepDup bool) {
 	if len(decls) == 0 {
 		return
 	}
 	for i := range a.variants {
 		v := &a.variants[i]
 		if v.suffix == suffix && v.disabled == disabled && equalStrings(v.atRules, atRules) {
-			for _, d := range decls {
-				v.decls = upsertDecl(v.decls, d)
+			if keepDup {
+				v.decls = mergeDeclsKeepDup(v.decls, decls)
+			} else {
+				for _, d := range decls {
+					v.decls = upsertDecl(v.decls, d)
+				}
 			}
 			return
 		}
@@ -40,8 +90,12 @@ func (a *ruleAccumulator) addVariant(atRules []string, suffix string, disabled b
 	cpAt := make([]string, len(atRules))
 	copy(cpAt, atRules)
 	var merged []declRule
-	for _, d := range decls {
-		merged = upsertDecl(merged, d)
+	if keepDup {
+		merged = mergeDeclsKeepDup(merged, decls)
+	} else {
+		for _, d := range decls {
+			merged = upsertDecl(merged, d)
+		}
 	}
 	a.variants = append(a.variants, compiledVariant{
 		atRules:  cpAt,
@@ -52,12 +106,18 @@ func (a *ruleAccumulator) addVariant(atRules []string, suffix string, disabled b
 }
 
 func upsertDecl(decls []declRule, d declRule) []declRule {
-	for i := range decls {
-		if decls[i].prop == d.prop {
-			copy(decls[i:], decls[i+1:])
-			decls[len(decls)-1] = d
-			return decls
+	w := 0
+	found := false
+	for _, cur := range decls {
+		if cur.prop == d.prop {
+			found = true
+			continue
 		}
+		decls[w] = cur
+		w++
+	}
+	if found {
+		return append(decls[:w], d)
 	}
 	return append(decls, d)
 }
@@ -88,9 +148,13 @@ func (a *ruleAccumulator) collect(atRules []string, suffix string, disabled bool
 			}
 		case multiDeclRule:
 			if len(atRules) == 0 && suffix == "" && !disabled {
-				a.addDecls(v.decls)
+				if v.keepDuplicates {
+					a.addDeclsKeepDup(v.decls)
+				} else {
+					a.addDecls(v.decls)
+				}
 			} else {
-				a.addVariant(atRules, suffix, disabled, v.decls)
+				a.addVariantMode(atRules, suffix, disabled, v.decls, v.keepDuplicates)
 			}
 		case *sheet:
 			if len(atRules) == 0 && suffix == "" && !disabled {
