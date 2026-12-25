@@ -6,6 +6,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -118,7 +119,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			hc := c.history
 			baseCtx := context.Background()
 			if hc != nil && hc.ctx != nil {
-				baseCtx = hc.ctx
+				baseCtx = jsutil.WithoutEventDispatch(hc.ctx)
 			}
 			c.mu.Unlock()
 			if prevCancel != nil {
@@ -177,7 +178,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	activeKeepAlivePattern := c.keepAlivePattern
 	baseCtx := context.Background()
 	if hc != nil && hc.ctx != nil {
-		baseCtx = hc.ctx
+		baseCtx = jsutil.WithoutEventDispatch(hc.ctx)
 	}
 	navCtx, cancel := context.WithCancel(baseCtx)
 	c.navCancel = cancel
@@ -187,7 +188,14 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		prevCancel()
 	}
 
-	defer cancel()
+	// Keep navCtx alive past navigateWithConfig when the route commits so
+	// loaderCtx/pageCtx/layoutCtx stay open until pageOwner is disposed.
+	keepNavCtx := false
+	defer func() {
+		if !keepNavCtx {
+			cancel()
+		}
+	}()
 
 	// Check if navigating back to the preserved background route of an active modal.
 	if modalCtrl != nil {
@@ -257,7 +265,10 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	pageOwner := baseOwner.NewChild()
 	res.SetPageOwner(pageOwner)
 	res.inNavigate = true
-	pageCtx := rx.WithOwner(baseCtx, pageOwner)
+	// Derive pageCtx from navCtx so superseding navigations close pageCtx.Done()
+	// immediately for in-flight loaders while keeping it open after commit until
+	// pageOwner is disposed.
+	pageCtx := rx.WithOwner(navCtx, pageOwner)
 
 	renderStart := time.Now()
 	stopAbort := context.AfterFunc(navCtx, pageOwner.Dispose)
@@ -301,6 +312,8 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	// LIFO: registered after res.Render so OnDeactivate runs before page-level
 	// OnCleanup hooks if the root owner disposes before rc.dispose().
+	pageOwner.OnCleanup(cancel)
+	keepNavCtx = true
 	if lc != nil {
 		pageOwner.OnCleanup(func() {
 			lc.deactivate()

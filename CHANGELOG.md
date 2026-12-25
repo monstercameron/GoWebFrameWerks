@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.25.1] - 2026-12-25
+
+Bug-fix release for router links, navigation contexts, default error fallbacks, and GFM task-list checkboxes in `sanitize.ProsePolicy`.
+
+### Fixed
+
+- `router`: `Link`/`Active` no longer mark path-plus-fragment links (e.g. `/services#brief`) as `aria-current="page"` based on path equality alone (#271).
+- `router`: client-side navigation (`navigateWithConfig`) and `Prefetch` now strip the DOM event dispatch scope with `jsutil.WithoutEventDispatch` so `router.Loaded` RPC loaders no longer panic with `FW-APP-BLOCKING-HANDLER` under `fwdev` (#273).
+- `router`: `renderError` now renders a safe default fallback view (`data-fw-default-error="true"`) and emits a `fwdev` warning marker when neither a layout error boundary nor `mux.ErrorPage` is registered (#274).
+- `sanitize`: `ProsePolicy` now preserves read-only GFM task-list checkboxes as canonical `<input type="checkbox"[ checked=""] disabled="">` while keeping `input` out of `AllowedTags` and blocking all other input types and attributes (#275).
+- `router`: `pageCtx` now derives from `navCtx` so superseding navigations immediately cancel in-flight loader contexts while keeping committed page, layout, and loader contexts open until `pageOwner` is disposed (#276).
+
+---
+
 ## [1.25.0] - 2026-12-25
 
 Cross-origin and custom-prefix RPC clients now work identically on native and `js/wasm` targets, `rpc.WithTrustedOrigins` answers CORS preflights and sets CORS headers, uploads run client interceptors, HTTP body reads allocate a single buffer when `Content-Length` is known, and non-framework 401/404/429/503 responses carry dedicated `FW-RPC-*` error codes. Application code builds as before. Read [Migrating to v1.25.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1250) for the small behaviour changes.

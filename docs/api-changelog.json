@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.25.0",
+  "currentVersion": "1.25.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -6091,6 +6091,16 @@
           "hint": "Non-framework 401/404/429/503 responses now map to FW-RPC-UNAUTHORIZED, FW-RPC-NOT-FOUND, FW-RPC-RATE-LIMITED, and FW-RPC-UNAVAILABLE instead of FW-RPC-INTERNAL."
         }
       ]
+    },
+    {
+      "version": "1.25.1",
+      "date": "2026-12-25",
+      "summary": "Router fragment active state, DOM dispatch-scope stripping for navigation and prefetch, default router error fallback, superseded navigation context cancellation, and read-only GFM task-list checkboxes in sanitize.ProsePolicy.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
     }
   ]
 }

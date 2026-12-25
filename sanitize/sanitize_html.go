@@ -156,6 +156,15 @@ func HTML(raw string, policy Policy) SafeHTML {
 		}
 
 		if !policy.AllowedTags[tagName] {
+			if tagName == "input" && policy.allowTaskCheckbox {
+				if ok, checked := isTaskCheckboxInput(inside[tagEnd:]); ok {
+					out.WriteString(`<input type="checkbox"`)
+					if checked {
+						out.WriteString(` checked=""`)
+					}
+					out.WriteString(` disabled="">`)
+				}
+			}
 			continue
 		}
 
@@ -282,6 +291,65 @@ func hasSelfClosingSlash(attrPart string) bool {
 		}
 	}
 	return false
+}
+
+// isTaskCheckboxInput reports whether attrPart on an <input> element
+// specifies type="checkbox" (case-insensitive) and whether checked is present.
+// All other attributes are ignored so callers emit a canonical read-only checkbox.
+func isTaskCheckboxInput(s string) (ok bool, checked bool) {
+	i := 0
+	n := len(s)
+	seenType := false
+	for i < n {
+		for i < n && (isSpace(s[i]) || s[i] == '/') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		nameStart := i
+		for i < n && !isSpace(s[i]) && s[i] != '=' && s[i] != '/' {
+			i++
+		}
+		name := strings.ToLower(stripASCIIControls(s[nameStart:i]))
+		for i < n && isSpace(s[i]) {
+			i++
+		}
+		var val string
+		hasVal := false
+		if i < n && s[i] == '=' {
+			hasVal = true
+			i++
+			for i < n && isSpace(s[i]) {
+				i++
+			}
+			if i < n && (s[i] == '"' || s[i] == '\'') {
+				q := s[i]
+				i++
+				valStart := i
+				for i < n && s[i] != q {
+					i++
+				}
+				val = s[valStart:i]
+				if i < n {
+					i++
+				}
+			} else {
+				valStart := i
+				for i < n && !isSpace(s[i]) {
+					i++
+				}
+				val = s[valStart:i]
+			}
+		}
+		if name == "type" && !seenType {
+			seenType = true
+			ok = hasVal && strings.EqualFold(stdhtml.UnescapeString(val), "checkbox")
+		} else if name == "checked" {
+			checked = true
+		}
+	}
+	return ok, checked
 }
 
 func writeSanitizedAttrs(out *strings.Builder, s string, policy Policy) {

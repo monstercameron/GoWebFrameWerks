@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.25.1 — Router Fragment Active State, Dispatch Scope, Error Fallback, Cancelled Nav Context, and GFM Checkboxes (`2026-12-25`)
+
+- Fragment active state (#271). `activeMatch` now returns `false` when a link has both a path and a non-empty fragment (e.g. `/services#brief`), while keeping pathless targets (`#x`, `?a=1`, `""`) matching the current page as pinned by `TestBugfixIssue247Active`.
+- Event dispatch scope in navigation and prefetch (#273). `navigateWithConfig` and `Prefetch` strip the root DOM event dispatch scope with `jsutil.WithoutEventDispatch` so `router.Loaded` RPC loaders no longer panic with `FW-APP-BLOCKING-HANDLER` under `-tags fwdev`.
+- Default error fallback (#274). Added `defaultErrorNode` mirroring `defaultNotFoundNode`: renders generic `<main data-fw-default-error="true"><h1>Something went wrong</h1><p>Unable to load <path>.</p></main>` (never leaking internal error text to the DOM) and emits a `router.ErrorPage` warning marker under `devhook.Enabled`.
+- GFM task-list checkboxes (#275). Added unexported `allowTaskCheckbox` on `Policy` (preserved by `Clone` and `With`, enabled only by `ProsePolicy`, keeping `"input"` out of `AllowedTags`). Only `<input>` whose first `type` attribute is `checkbox` (case-insensitive) passes, rewritten to `<input type="checkbox"[ checked=""] disabled="">`.
+- Superseded navigation context cancellation (#276). Derived `pageCtx` from `navCtx` with `keepNavCtx` and `pageOwner.OnCleanup(cancel)` so superseding navigations cancel `pageCtx.Err()`/`Done()` immediately while committed routes keep their contexts open until `pageOwner` is disposed.
+
+---
+
 ## v1.25.0 — Cross-Origin RPC, Custom Endpoints, Upload Interceptors, Body Preallocation, and Status Codes (`2026-12-25`)
 
 - Portable base URL and custom path prefix (#260, #264). Moved `WithBaseURL` into portable `rpc/endpoint.go` and added `DefaultRPCPrefix`, `WithEndpoint(ctx, baseURL, prefix)`, `WithClientEndpoint(baseURL, prefix)`, and `WithPathPrefix(prefix)`. All native and `js/wasm` transports (query POST/GET, action, SSE stream, fetch/XHR upload, batch) now resolve `(base, prefix)` uniformly. Requests outside a custom server prefix return 404.

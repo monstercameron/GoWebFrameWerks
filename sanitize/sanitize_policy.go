@@ -20,6 +20,10 @@ type Policy struct {
 
 	// restrictID applies the id charset rule. Set only by ProsePolicy.
 	restrictID bool
+	// allowTaskCheckbox permits read-only GFM task-list checkboxes
+	// (<input type="checkbox"[ checked=""] disabled="">) without adding
+	// input to AllowedTags. Set only by ProsePolicy.
+	allowTaskCheckbox bool
 	// classPrefixes is nil for an unrestricted class attribute.
 	classPrefixes []string
 }
@@ -29,10 +33,11 @@ type Policy struct {
 // falls back to DefaultPolicy for a zero Policy.
 func (p Policy) Clone() Policy {
 	return Policy{
-		AllowedTags:   cloneSet(p.AllowedTags),
-		AllowedAttrs:  cloneSet(p.AllowedAttrs),
-		restrictID:    p.restrictID,
-		classPrefixes: cloneStrings(p.classPrefixes),
+		AllowedTags:       cloneSet(p.AllowedTags),
+		AllowedAttrs:      cloneSet(p.AllowedAttrs),
+		restrictID:        p.restrictID,
+		allowTaskCheckbox: p.allowTaskCheckbox,
+		classPrefixes:     cloneStrings(p.classPrefixes),
 	}
 }
 
@@ -134,6 +139,7 @@ func ProsePolicy() Policy {
 		},
 	)
 	p.restrictID = true
+	p.allowTaskCheckbox = true
 	p.classPrefixes = []string{"language-", "lang-", "footnote"}
 	return p
 }
