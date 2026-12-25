@@ -20,6 +20,7 @@ func allDeclaredCodes() []Code {
 		RouterConflict, RouterRedirectLoop, RouterHashWithSSR, RouterNotFound, RouterLoaderEncode,
 		RPCUnregistered, RPCDupName, RPCInvalidName, RPCActionInSSR, RPCCSRF,
 		RPCTooLarge, RPCTimeout, RPCBadRequest, RPCInternal, RPCFormBusy,
+		RPCUnauthorized, RPCNotFound, RPCRateLimited, RPCUnavailable,
 		SecUnsafeURL, SecUnsafeAttr, SecCSPViolation, SecRawCSSEscape,
 		CSSClassCollision, CSSBadDecl,
 		DevtoolsUnavailable, DevtoolsBreakConfig, DevtoolsBreakCondition,

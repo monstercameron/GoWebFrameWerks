@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.25.0 — Cross-Origin RPC, Custom Endpoints, Upload Interceptors, Body Preallocation, and Status Codes (`2026-12-25`)
+
+- Portable base URL and custom path prefix (#260, #264). Moved `WithBaseURL` into portable `rpc/endpoint.go` and added `DefaultRPCPrefix`, `WithEndpoint(ctx, baseURL, prefix)`, `WithClientEndpoint(baseURL, prefix)`, and `WithPathPrefix(prefix)`. All native and `js/wasm` transports (query POST/GET, action, SSE stream, fetch/XHR upload, batch) now resolve `(base, prefix)` uniformly. Requests outside a custom server prefix return 404.
+- Trusted-origin CORS preflight and headers (#261). Exported `HeaderFWRequestID`, `AllowedCORSHeaders()`, and `ExposedCORSHeaders()`. `HTTPHandler` and `BatchHandler` answer `OPTIONS` preflights from exact trusted origins with `204 No Content`, emit matching `Access-Control-*` headers and `Vary`, and never emit CORS headers for untrusted origins (which still receive 403/405). `app.Handler` keeps `Cross-Origin-Resource-Policy: same-origin` on `/_fw/rpc/*`.
+- Upload client interceptors (#262). Wired `ClientInterceptor` chains through `uploadTransport` on native (`bytes.NewReader` so retries re-send the multipart payload) and `js/wasm` (both `fetch` and `XMLHttpRequest`, without setting `Content-Type` so the browser supplies the multipart boundary).
+- Single-buffer body reading (#263). Added `readBodyWithHint` in `rpc/body_native.go` to allocate one exact buffer when `Content-Length` is known and within limits (capped at 64 MiB when no explicit limit is given), probing one byte past `Content-Length` so underreported bodies still trigger `http.MaxBytesError`. Oversized or unknown `Content-Length` falls back to `io.ReadAll` without preallocating.
+- Non-framework HTTP status codes (#265). Added `FW-RPC-UNAUTHORIZED`, `FW-RPC-NOT-FOUND`, `FW-RPC-RATE-LIMITED`, and `FW-RPC-UNAVAILABLE` and unified `decodeNativeHTTPError`, `decodeHTTPError`, and `batchStatusCode` on `httpStatusErrorCode`. `isRetryableError` treats 401 and 404 as non-retryable.
+
+---
+
 ## v1.24.0 — Persistent Layouts, Keyed Focus, CSR Dev CSP, and Overlay Insets (`2026-12-23`)
 
 - Persistent layouts (#259). Each `Mux.Layout` layer now receives a monotonic `layoutID` on `muxRoot`. Client contexts bound via `mux.Bind` enable persistent layouts and keep a slice of `layoutFrame`s (`id`, `owner`, `slot`, `outlet`). On navigation, `commonLayoutPrefix` skips re-executing shared outer `LayoutFunc`s, swaps only the innermost shared slot inside `onCommit` (preserving scroll-save-before-swap, scroll-restore-after-swap, and `WithA11yFocus`), and disposes diverging inner layouts and leaf pages.

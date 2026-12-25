@@ -113,20 +113,9 @@ func decodeHTTPError(status int, body []byte) error {
 		}
 		return &se
 	}
-	code := string(errcode.RPCInternal)
-	switch status {
-	case 400:
-		code = string(errcode.RPCBadRequest)
-	case 403:
-		code = string(errcode.RPCCSRF)
-	case 413:
-		code = string(errcode.RPCTooLarge)
-	case 504:
-		code = string(errcode.RPCTimeout)
-	}
 	return &StatusError{
 		Status:  status,
-		Code:    code,
+		Code:    httpStatusErrorCode(status),
 		Message: "rpc request failed",
 	}
 }

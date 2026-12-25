@@ -25,7 +25,7 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 		}
 		return nil
 	}
-	baseEndpoint := "/_fw/rpc/" + m.name
+	baseEndpoint := resolveProcEndpoint(ctx, m.name)
 	endpoint := baseEndpoint
 	method := "POST"
 
@@ -68,7 +68,8 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 			opts["headers"] = hdrs
 		}
 
-		resp, err := awaitPromise(ctx, js.Global().Call("fetch", endpoint, opts))
+		target, _ := resolveTargetURL(ctx, endpoint)
+		resp, err := awaitPromise(ctx, js.Global().Call("fetch", target, opts))
 		if err != nil {
 			return err
 		}
@@ -194,7 +195,8 @@ func postBatchTransport(ctx context.Context, endpoint string, rawBody []byte) (t
 		"body":        string(rawBody),
 	}
 
-	resp, err := awaitPromise(ctx, js.Global().Call("fetch", endpoint, opts))
+	target, _ := resolveTargetURL(ctx, endpoint)
+	resp, err := awaitPromise(ctx, js.Global().Call("fetch", target, opts))
 	if err != nil {
 		return transportResponse{}, err
 	}

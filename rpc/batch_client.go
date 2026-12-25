@@ -286,18 +286,7 @@ func decodeBatchItemError(br batchClientResponse) error {
 }
 
 func batchStatusCode(status int) string {
-	switch status {
-	case 400:
-		return string(errcode.RPCBadRequest)
-	case 403:
-		return string(errcode.RPCCSRF)
-	case 413:
-		return string(errcode.RPCTooLarge)
-	case 504:
-		return string(errcode.RPCTimeout)
-	default:
-		return string(errcode.RPCInternal)
-	}
+	return httpStatusErrorCode(status)
 }
 
 // WithBatching configures an rpc.Client to coalesce concurrent Query and Action

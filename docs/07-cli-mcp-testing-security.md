@@ -75,7 +75,18 @@ The header reaches the browser in dev as it does in production, where nothing re
 
 ---
 
-## Migrating to v1.24.0
+## Migrating to v1.25.0
+
+Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
+
+- **Dedicated HTTP error codes for non-framework 401/404/429/503 responses.** Proxies or older servers returning 401, 404, 429, or 503 without a framework JSON `StatusError` body now produce `FW-RPC-UNAUTHORIZED`, `FW-RPC-NOT-FOUND`, `FW-RPC-RATE-LIMITED`, or `FW-RPC-UNAVAILABLE` instead of `FW-RPC-INTERNAL`. Other unmapped statuses still fall back to `FW-RPC-INTERNAL`; check `StatusError.Status` alongside `Code`.
+- **Portable `rpc.WithBaseURL` and custom RPC prefixes.** Shared packages may now call `rpc.WithBaseURL`, `rpc.WithEndpoint(ctx, baseURL, prefix)`, and `rpc.WithClientEndpoint(baseURL, prefix)` on both native and `js/wasm` builds. Servers configured with `rpc.WithPathPrefix` reject requests outside that prefix with 404.
+- **CORS on `rpc.WithTrustedOrigins`.** Standalone `Registry.HTTPHandler` and `BatchHandler` now answer `OPTIONS` preflights from exact trusted origins with `204 No Content` and attach matching `Access-Control-*` and `Vary` headers. `app.App`'s built-in handler continues to set `Cross-Origin-Resource-Policy: same-origin` on `/_fw/rpc/*`.
+- **Upload client interceptors.** `rpc.UploadProc` and `rpc.Upload` now invoke registered `ClientInterceptor`s (such as `AuthHeaderInterceptor`) on both native and `js/wasm` transports.
+
+---
+
+## Migrating to v1.24.0 <!-- fw:history -->
 
 Application code builds as before: no exported symbol was removed or changed. Check these behaviour changes before upgrading.
 

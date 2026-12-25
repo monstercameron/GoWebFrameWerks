@@ -122,7 +122,8 @@ func isRetryableError(err error) bool {
 	var ce *errcode.Error
 	if errors.As(err, &ce) && ce != nil {
 		switch ce.Code {
-		case errcode.RPCBadRequest, errcode.RPCCSRF, errcode.RPCTooLarge, errcode.RPCActionInSSR:
+		case errcode.RPCBadRequest, errcode.RPCCSRF, errcode.RPCTooLarge, errcode.RPCActionInSSR,
+			errcode.RPCUnauthorized, errcode.RPCNotFound:
 			return false
 		}
 	}

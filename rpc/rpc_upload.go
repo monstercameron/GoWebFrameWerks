@@ -38,7 +38,7 @@ func Upload[Out any](ctx context.Context, path string, fields map[string]string,
 		ctx = context.Background()
 	}
 	var out Out
-	if err := uploadTransport(ctx, path, fields, files, onProgress, &out); err != nil {
+	if err := uploadTransport(ctx, path, path, fields, files, onProgress, &out); err != nil {
 		return zero, err
 	}
 	return out, nil

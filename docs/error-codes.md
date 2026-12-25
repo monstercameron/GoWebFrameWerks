@@ -96,8 +96,12 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-RPC-FORM-BUSY` | `rpc` | true | A form submission is already in flight | Wait for the pending submission to settle (IsPending) before submitting again. | `always-error` |
 | `FW-RPC-INTERNAL` | `rpc` | true | Internal server error during RPC execution | Inspect server logs using the returned request_id. | `always-error` |
 | `FW-RPC-INVALID-NAME` | `rpc` | false | Invalid RPC procedure name | Names must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$. | `always-panic` |
+| `FW-RPC-NOT-FOUND` | `rpc` | true | RPC endpoint or procedure was not found (HTTP 404) | Check the endpoint URL/prefix and that the server registers this procedure. | `always-error` |
+| `FW-RPC-RATE-LIMITED` | `rpc` | true | RPC request was rate limited (HTTP 429) | Respect Retry-After if present and retry with backoff. | `always-error` |
 | `FW-RPC-TIMEOUT` | `rpc` | true | RPC handler exceeded execution timeout | Optimize the handler or configure rpc.WithTimeout. | `always-error` |
 | `FW-RPC-TOO-LARGE` | `rpc` | true | RPC request body exceeded MaxBodyBytes limit | Reduce payload size or configure rpc.WithMaxBodyBytes. | `always-error` |
+| `FW-RPC-UNAUTHORIZED` | `rpc` | true | RPC request was not authorized (HTTP 401) | Re-authenticate or supply valid credentials and retry. | `always-error` |
+| `FW-RPC-UNAVAILABLE` | `rpc` | true | RPC service is temporarily unavailable (HTTP 503) | Retry after a short backoff or check upstream health. | `always-error` |
 | `FW-RPC-UNREGISTERED` | `rpc` | false | Registered RPC contract has no server handler | Attach a server handler with rpc.Handle(app, proc, fn) before calling a.Handler(). | `always-panic` |
 | `FW-RUNTIME-EXIT` | `runtime` | false | Fatal Go WebAssembly runtime exit, OOM, or unrecovered raw JS callback panic | Inspect crash beacon/console, wrap custom JS callbacks with app.Expose/interop.SafeFunc, and bound Wasm memory below 4 GiB. | `fatal-exit` |
 | `FW-RX-CYCLE` | `rx` | false | Reactive flush cycle limit exceeded | Break the circular Signal.Set inside Effect or guard with equality checks. | `always-panic` |

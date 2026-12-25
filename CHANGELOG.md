@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.25.0] - 2026-12-25
+
+Cross-origin and custom-prefix RPC clients now work identically on native and `js/wasm` targets, `rpc.WithTrustedOrigins` answers CORS preflights and sets CORS headers, uploads run client interceptors, HTTP body reads allocate a single buffer when `Content-Length` is known, and non-framework 401/404/429/503 responses carry dedicated `FW-RPC-*` error codes. Application code builds as before. Read [Migrating to v1.25.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1250) for the small behaviour changes.
+
+### Added
+
+- `rpc`: `WithBaseURL` is now portable across native and `js/wasm` builds for queries, actions, streams, uploads, and batches (#260).
+- `rpc`: `DefaultRPCPrefix`, `WithEndpoint(ctx, baseURL, prefix)`, `WithClientEndpoint(baseURL, prefix)`, and server `WithPathPrefix(prefix)` let clients and servers use a path prefix other than `/_fw/rpc/` (#264).
+- `rpc`: `HeaderFWRequestID`, `AllowedCORSHeaders()`, and `ExposedCORSHeaders()` export the canonical CORS request and response header lists for cross-origin RPC endpoints (#261).
+- `internal/errcode`, `docs/error-codes.md`, `cmd/fw`: added `FW-RPC-UNAUTHORIZED` (`RPCUnauthorized`), `FW-RPC-NOT-FOUND` (`RPCNotFound`), `FW-RPC-RATE-LIMITED` (`RPCRateLimited`), and `FW-RPC-UNAVAILABLE` (`RPCUnavailable`) for HTTP 401, 404, 429, and 503 responses without a framework JSON body (#265).
+
+### Changed
+
+- `rpc`: `WithTrustedOrigins` now answers `OPTIONS` CORS preflights with `204 No Content` and emits exact `Access-Control-Allow-Origin`, `Access-Control-Allow-Headers`, `Access-Control-Expose-Headers`, `Access-Control-Allow-Credentials: true`, and `Vary` headers on `HTTPHandler` and `BatchHandler` for configured trusted origins (#261).
+- `rpc`: `UploadProc` and `rpc.Upload` now run registered `ClientInterceptor` hooks (such as `AuthHeaderInterceptor`) on native and `js/wasm` (`fetch` and `XMLHttpRequest`) transports with `ClientRequest.Kind == "upload"` (#262).
+- `rpc`: server request bodies (`HTTPHandler`, `BatchHandler`) and native client response bodies allocate a single exact buffer when `Content-Length` is known and within limits instead of growing via repeated copies (#263).
+- `rpc`: `decodeNativeHTTPError`, `decodeHTTPError`, and `batchStatusCode` share `httpStatusErrorCode`, mapping 401, 404, 429, and 503 to their dedicated `FW-RPC-*` codes; `isRetryableError` treats 401 and 404 as non-retryable (#265).
+
+---
+
 ## [1.24.0] - 2026-12-23
 
 Shared router layouts now stay mounted across client-side navigations, keyed lists preserve keyboard focus when rows move, `fw dev` lets browser-injected `css` styles apply in CSR mode when the app sends no CSP header, and `a11y.PositionOptions.Inset` adds per-side viewport clearances for overlays. Application code builds as before. Read [Migrating to v1.24.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1240) for the small behaviour changes.

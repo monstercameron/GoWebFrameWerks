@@ -12,6 +12,7 @@ import (
 )
 
 func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *streamState, onRawMsg func([]byte), onErr func(error)) {
+	endpoint := resolveProcEndpoint(ctx, m.name)
 	interceptors := clientFromCtx(ctx).clientInterceptors()
 
 	go func() {
@@ -47,7 +48,7 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *stre
 			}
 
 			var err error
-			resp, err = awaitPromise(ctx, js.Global().Call("fetch", "/_fw/rpc/"+m.name, opts))
+			resp, err = awaitPromise(ctx, js.Global().Call("fetch", endpoint, opts))
 			if err != nil {
 				fail(err)
 				return
@@ -92,7 +93,7 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *stre
 				if hm := stringMapToAnyMap(r.Headers); hm != nil {
 					opts["headers"] = hm
 				}
-				rVal, err := awaitPromise(ictx, js.Global().Call("fetch", "/_fw/rpc/"+m.name, opts))
+				rVal, err := awaitPromise(ictx, js.Global().Call("fetch", endpoint, opts))
 				if err != nil {
 					return nil, err
 				}

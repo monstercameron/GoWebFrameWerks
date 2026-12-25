@@ -30,6 +30,8 @@ type clientConfig struct {
 	interceptors  []ClientInterceptor
 	cache         *QueryCache
 	batcher       *batchCoalescer
+	baseURL       string
+	pathPrefix    string
 }
 
 // ClientOption configures an rpc.Client.

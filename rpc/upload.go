@@ -185,8 +185,10 @@ func UploadProc[Out any](reg *Registry, name string, opts ...UploadOption) *Uplo
 
 // RegisterUpload declares a typed upload procedure on reg, attaches its server
 // handler (on native builds), and returns a typed *UploadDef[Out] client handle.
-// Registered upload procedures are served at POST /_fw/rpc/<name> and inherit
-// registry CSRF protection, middleware, logging, tracing, and metrics.
+// Registered upload procedures are served at POST /_fw/rpc/<name> (or the
+// prefix configured via WithPathPrefix / WithEndpoint) and inherit registry
+// CSRF protection, middleware, logging, tracing, metrics, and client
+// interceptors.
 func RegisterUpload[Out any](
 	reg *Registry,
 	name string,
@@ -242,7 +244,7 @@ func (u *UploadDef[Out]) Call(
 	}
 
 	var out Out
-	if err := uploadTransport(ctx, "/_fw/rpc/"+u.m.name, fields, []MultipartFile{file}, onProgress, &out); err != nil {
+	if err := uploadTransport(ctx, u.m.name, resolvePathPrefix(ctx)+u.m.name, fields, []MultipartFile{file}, onProgress, &out); err != nil {
 		return zero, err
 	}
 	return out, nil
