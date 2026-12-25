@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "GoWebFrameWerks DevTools",
   "short_name": "GoWebFrameWerks",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "description": "Components, signals, causality, breaks and probes for GoWebFrameWerks dev builds, with Recorder export to .fwreplay.json.",
   "minimum_chrome_version": "129",
   "devtools_page": "devtools.html",

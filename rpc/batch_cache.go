@@ -100,12 +100,19 @@ func BatchHandler(reg *Registry, opts BatchOptions) http.Handler {
 		}
 	}
 	cop := http.NewCrossOriginProtection()
+	trustedSet := make(map[string]struct{}, len(cfg.trustedOrigins))
 	for _, origin := range cfg.trustedOrigins {
-		if origin != "" {
-			_ = cop.AddTrustedOrigin(origin)
+		if origin == "" {
+			continue
 		}
+		_ = cop.AddTrustedOrigin(origin)
+		trustedSet[origin] = struct{}{}
 	}
+	prefix := normalizeRPCPrefix(cfg.pathPrefix)
 	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if len(trustedSet) > 0 {
+			appendVary(w.Header(), "Origin")
+		}
 		writeJSONError(w, http.StatusForbidden, &StatusError{
 			Status:  http.StatusForbidden,
 			Code:    string(errcode.RPCCSRF),
@@ -114,6 +121,10 @@ func BatchHandler(reg *Registry, opts BatchOptions) http.Handler {
 	}))
 
 	core := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handleCORSPreflight(w, r, trustedSet, "POST, OPTIONS") {
+			return
+		}
+		writeTrustedCORSHeaders(w, r, trustedSet)
 		if r.Method != http.MethodPost {
 			writeJSONError(w, http.StatusMethodNotAllowed, &StatusError{
 				Status:  http.StatusMethodNotAllowed,
@@ -134,7 +145,7 @@ func BatchHandler(reg *Registry, opts BatchOptions) http.Handler {
 		}
 
 		limited := http.MaxBytesReader(w, r.Body, maxBody)
-		rawBody, err := io.ReadAll(limited)
+		rawBody, err := readBodyWithHint(limited, r.ContentLength, maxBody)
 		if err != nil {
 			var maxErr *http.MaxBytesError
 			if errors.As(err, &maxErr) {
@@ -196,7 +207,7 @@ func BatchHandler(reg *Registry, opts BatchOptions) http.Handler {
 			subBody := []byte(item.Input)
 			subReq := r.Clone(r.Context())
 			subReq.Method = http.MethodPost
-			subReq.URL = &url.URL{Path: "/_fw/rpc/" + item.Procedure}
+			subReq.URL = &url.URL{Path: prefix + item.Procedure}
 			subReq.RequestURI = subReq.URL.Path
 			subReq.Body = io.NopCloser(bytes.NewReader(subBody))
 			subReq.ContentLength = int64(len(subBody))

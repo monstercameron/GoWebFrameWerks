@@ -92,6 +92,14 @@ const (
 	RPCInternal Code = "FW-RPC-INTERNAL"
 	// RPCFormBusy reports: A form submission is already in flight.
 	RPCFormBusy Code = "FW-RPC-FORM-BUSY"
+	// RPCUnauthorized reports: HTTP 401 response without a framework error body.
+	RPCUnauthorized Code = "FW-RPC-UNAUTHORIZED"
+	// RPCNotFound reports: HTTP 404 response without a framework error body.
+	RPCNotFound Code = "FW-RPC-NOT-FOUND"
+	// RPCRateLimited reports: HTTP 429 response without a framework error body.
+	RPCRateLimited Code = "FW-RPC-RATE-LIMITED"
+	// RPCUnavailable reports: HTTP 503 response without a framework error body.
+	RPCUnavailable Code = "FW-RPC-UNAVAILABLE"
 
 	// Security (h, css, sanitize)
 	SecUnsafeURL Code = "FW-SEC-UNSAFE-URL"
@@ -349,6 +357,10 @@ var catalog = []Spec{
 	{RPCBadRequest, "rpc", "Malformed RPC request payload", "Verify client and server request DTO schemas match.", true, "always-error"},
 	{RPCInternal, "rpc", "Internal server error during RPC execution", "Inspect server logs using the returned request_id.", true, "always-error"},
 	{RPCFormBusy, "rpc", "A form submission is already in flight", "Wait for the pending submission to settle (IsPending) before submitting again.", true, "always-error"},
+	{RPCUnauthorized, "rpc", "RPC request was not authorized (HTTP 401)", "Re-authenticate or supply valid credentials and retry.", true, "always-error"},
+	{RPCNotFound, "rpc", "RPC endpoint or procedure was not found (HTTP 404)", "Check the endpoint URL/prefix and that the server registers this procedure.", true, "always-error"},
+	{RPCRateLimited, "rpc", "RPC request was rate limited (HTTP 429)", "Respect Retry-After if present and retry with backoff.", true, "always-error"},
+	{RPCUnavailable, "rpc", "RPC service is temporarily unavailable (HTTP 503)", "Retry after a short backoff or check upstream health.", true, "always-error"},
 
 	{SecUnsafeURL, "sec", "Blocked disallowed URL protocol", "Use http, https, mailto, tel, or relative URLs (or explicit h.UnsafeURL if audited).", true, "always-error"},
 	{SecUnsafeAttr, "sec", "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.On* event builders instead of raw on* attributes.", true, "always-error"},

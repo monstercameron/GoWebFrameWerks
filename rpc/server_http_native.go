@@ -5,7 +5,6 @@ package rpc
 import (
 	"context"
 	"errors"
-	"io"
 	"log"
 	"log/slog"
 	"mime"
@@ -19,6 +18,7 @@ import (
 type httpHandlerConfig struct {
 	resolvedPeer       bool
 	trustedOrigins     []string
+	pathPrefix         string
 	buildID            string
 	errorLogger        func(requestID string, err error)
 	logger             *slog.Logger
@@ -39,10 +39,33 @@ func WithUploadAdmission(fn func(context.Context, *http.Request) error) HTTPHand
 	return func(c *httpHandlerConfig) { c.uploadAdmission = fn }
 }
 
-// WithTrustedOrigins adds trusted cross-origin origins to http.CrossOriginProtection.
+// WithTrustedOrigins adds exact trusted cross-origin origins (scheme://host[:port])
+// to http.CrossOriginProtection and enables CORS handling for those origins on
+// Registry.HTTPHandler and BatchHandler: OPTIONS preflight requests receive
+// 204 No Content with Access-Control-Allow-Origin, Access-Control-Allow-Methods,
+// Access-Control-Allow-Headers (from AllowedCORSHeaders),
+// Access-Control-Expose-Headers (from ExposedCORSHeaders),
+// Access-Control-Allow-Credentials: true, and Vary; non-preflight responses
+// carry the matching Allow-Origin, Expose-Headers, Allow-Credentials, and
+// Vary: Origin headers. Untrusted origins never receive CORS headers and are
+// rejected on state-changing requests (403) and preflights (405).
+//
+// Note: app.App's built-in HTTP server continues to set
+// Cross-Origin-Resource-Policy: same-origin on /_fw/rpc/* responses; mount
+// Registry.HTTPHandler directly on your own mux when serving a separate browser
+// origin.
 func WithTrustedOrigins(origins ...string) HTTPHandlerOption {
 	return func(c *httpHandlerConfig) {
 		c.trustedOrigins = append(c.trustedOrigins, origins...)
+	}
+}
+
+// WithPathPrefix configures the URL path prefix served by Registry.HTTPHandler
+// and expected on sub-requests dispatched by BatchHandler (default
+// DefaultRPCPrefix, "/_fw/rpc/"). Requests outside a custom prefix receive 404.
+func WithPathPrefix(prefix string) HTTPHandlerOption {
+	return func(c *httpHandlerConfig) {
+		c.pathPrefix = normalizeRPCPrefix(prefix)
 	}
 }
 
@@ -101,12 +124,14 @@ func WithStreamMaxBuffer(n int) HTTPHandlerOption {
 	}
 }
 
-// HTTPHandler returns an http.Handler serving /_fw/rpc/<name> for all
-// registered procedures. It validates handler completeness at startup.
+// HTTPHandler returns an http.Handler serving /_fw/rpc/<name> (or the prefix
+// configured via WithPathPrefix) for all registered procedures. It validates
+// handler completeness at startup.
 func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 	r.ValidateCompleteness()
 
 	cfg := httpHandlerConfig{
+		pathPrefix:         DefaultRPCPrefix,
 		buildID:            "dev",
 		pingInterval:       defaultPingInterval,
 		streamWriteTimeout: defaultStreamWriteTimeout,
@@ -120,6 +145,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			opt(&cfg)
 		}
 	}
+	prefix := normalizeRPCPrefix(cfg.pathPrefix)
 
 	cop := http.NewCrossOriginProtection()
 	trustedSet := make(map[string]struct{}, len(cfg.trustedOrigins))
@@ -131,15 +157,18 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 		trustedSet[origin] = struct{}{}
 	}
 	deny := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if len(trustedSet) > 0 {
+			appendVary(w.Header(), "Origin")
+		}
 		if cfg.buildID != "" {
-			w.Header().Set("X-FW-Build", cfg.buildID)
+			w.Header().Set(HeaderFWBuild, cfg.buildID)
 		}
 		if cfg.logger != nil {
 			reqID := requestIDFromRequest(req)
 			securityLogger(cfg.logger, cfg.resolvedPeer, req).WarnContext(req.Context(), "rpc security rejection",
 				"event", "csrf_rejected",
 				"code", string(errcode.RPCCSRF),
-				"procedure", rpcProcedureFromPath(req.URL.Path),
+				"procedure", rpcProcedureFromPathPrefix(req.URL.Path, prefix),
 				"origin", req.Header.Get("Origin"),
 				"sec_fetch_site", req.Header.Get("Sec-Fetch-Site"),
 				"request_id", reqID,
@@ -155,10 +184,14 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 
 	core := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if cfg.buildID != "" {
-			w.Header().Set("X-FW-Build", cfg.buildID)
+			w.Header().Set(HeaderFWBuild, cfg.buildID)
 		}
+		if handleCORSPreflight(w, req, trustedSet, "GET, POST, OPTIONS") {
+			return
+		}
+		writeTrustedCORSHeaders(w, req, trustedSet)
 
-		name := rpcProcedureFromPath(req.URL.Path)
+		name := rpcProcedureFromPathPrefix(req.URL.Path, prefix)
 		if name == "" {
 			writeJSONError(w, http.StatusNotFound, &StatusError{
 				Status:  http.StatusNotFound,
@@ -208,7 +241,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 				return
 			}
 			limited := http.MaxBytesReader(w, req.Body, m.maxBodyBytes)
-			rawBody, err = io.ReadAll(limited)
+			rawBody, err = readBodyWithHint(limited, req.ContentLength, m.maxBodyBytes)
 			if err != nil {
 				var maxErr *http.MaxBytesError
 				if errors.As(err, &maxErr) {

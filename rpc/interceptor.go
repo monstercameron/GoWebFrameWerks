@@ -9,7 +9,7 @@ import (
 // registered ClientInterceptor hooks.
 type ClientRequest struct {
 	Procedure string
-	Kind      string // "query", "action", or "stream"
+	Kind      string // "query", "action", "stream", or "upload"
 	Method    string
 	Headers   map[string]string
 	Body      []byte

@@ -120,6 +120,8 @@ func WithTimeout(d time.Duration) commonOptFn {
 }
 
 // WithMaxBodyBytes overrides the default 1 MiB request body limit for a procedure.
+// For large binary payloads, prefer UploadProc (multipart streaming without
+// base64 JSON inflation) or a custom binary codec via WithCodec.
 func WithMaxBodyBytes(n int64) commonOptFn {
 	return commonOptFn(func(cfg *procConfig) {
 		if n > 0 {

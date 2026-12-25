@@ -267,10 +267,10 @@ func sanitizeRequestID(raw string) string {
 
 func requestIDFromRequest(req *http.Request) string {
 	if req != nil {
-		if v := sanitizeRequestID(req.Header.Get("X-FW-Request-ID")); v != "" {
+		if v := sanitizeRequestID(req.Header.Get(HeaderFWRequestID)); v != "" {
 			return v
 		}
-		if v := sanitizeRequestID(req.Header.Get("X-FW-Correlation-ID")); v != "" {
+		if v := sanitizeRequestID(req.Header.Get(HeaderFWCorrelationID)); v != "" {
 			return v
 		}
 	}
@@ -278,8 +278,80 @@ func requestIDFromRequest(req *http.Request) string {
 }
 
 func rpcProcedureFromPath(path string) string {
-	name := strings.TrimPrefix(path, "/_fw/rpc/")
-	return strings.TrimPrefix(name, "/")
+	return rpcProcedureFromPathPrefix(path, DefaultRPCPrefix)
+}
+
+func rpcProcedureFromPathPrefix(path, prefix string) string {
+	if prefix == "" {
+		prefix = DefaultRPCPrefix
+	}
+	if !strings.HasPrefix(path, prefix) {
+		if prefix == DefaultRPCPrefix {
+			return strings.TrimPrefix(path, "/")
+		}
+		return ""
+	}
+	return strings.TrimPrefix(path[len(prefix):], "/")
+}
+
+func appendVary(h http.Header, tokens ...string) {
+	existing := h.Values("Vary")
+	has := func(tok string) bool {
+		for _, line := range existing {
+			for _, part := range strings.Split(line, ",") {
+				if strings.EqualFold(strings.TrimSpace(part), tok) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, tok := range tokens {
+		if tok != "" && !has(tok) {
+			h.Add("Vary", tok)
+			existing = append(existing, tok)
+		}
+	}
+}
+
+func writeTrustedCORSHeaders(w http.ResponseWriter, req *http.Request, trustedSet map[string]struct{}) bool {
+	if len(trustedSet) == 0 {
+		return false
+	}
+	appendVary(w.Header(), "Origin")
+	origin := req.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	if _, ok := trustedSet[origin]; !ok {
+		return false
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Access-Control-Expose-Headers", exposedCORSHeadersValue)
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+	return true
+}
+
+func handleCORSPreflight(w http.ResponseWriter, req *http.Request, trustedSet map[string]struct{}, allowMethods string) bool {
+	if req.Method != http.MethodOptions || len(trustedSet) == 0 {
+		return false
+	}
+	appendVary(w.Header(), "Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers")
+	origin := req.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	if _, ok := trustedSet[origin]; !ok {
+		return false
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Access-Control-Allow-Methods", allowMethods)
+	w.Header().Set("Access-Control-Allow-Headers", allowedCORSHeadersValue)
+	w.Header().Set("Access-Control-Expose-Headers", exposedCORSHeadersValue)
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+	w.Header().Set("Access-Control-Max-Age", "600")
+	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 func logStatusError(ctx context.Context, logger *slog.Logger, se *StatusError, status int, procedure, reqID string) {

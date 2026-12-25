@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
@@ -47,8 +48,50 @@ func buildFormData(fields map[string]string, files []MultipartFile) (js.Value, e
 	return fd, nil
 }
 
-func uploadTransport(ctx context.Context, path string, fields map[string]string, files []MultipartFile, onProgress func(sent, total int64), outPtr any) error {
+func readXHRHeaders(xhr js.Value) map[string]string {
+	fn := xhr.Get("getAllResponseHeaders")
+	if fn.Type() == js.TypeFunction {
+		v := xhr.Call("getAllResponseHeaders")
+		if v.Type() == js.TypeString {
+			raw := v.String()
+			if raw != "" {
+				out := make(map[string]string)
+				for _, line := range strings.Split(raw, "\n") {
+					line = strings.TrimRight(line, "\r")
+					k, val, ok := strings.Cut(line, ":")
+					if !ok {
+						continue
+					}
+					k = strings.TrimSpace(k)
+					if k != "" {
+						out[k] = strings.TrimSpace(val)
+					}
+				}
+				if len(out) > 0 {
+					return out
+				}
+			}
+		}
+	}
+	out := make(map[string]string, 3)
+	if b := readXHRHeader(xhr, HeaderFWBuild); b != "" {
+		out[HeaderFWBuild] = b
+	}
+	if rm := readXHRHeader(xhr, HeaderFWReloadMax); rm != "" {
+		out[HeaderFWReloadMax] = rm
+	}
+	if rv := readXHRHeader(xhr, HeaderRevalidateTags); rv != "" {
+		out[HeaderRevalidateTags] = rv
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func uploadTransport(ctx context.Context, procName, path string, fields map[string]string, files []MultipartFile, onProgress func(sent, total int64), outPtr any) error {
 	devhook.AssertNotInEventDispatch(ctx, "rpc.uploadTransport")
+	target, _ := resolveTargetURL(ctx, path)
 	fd, err := buildFormData(fields, files)
 	if err != nil {
 		return err
@@ -57,70 +100,163 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 	if devhook.Enabled {
 		startMs := devhook.NowMs()
 		defer func() {
-			devhook.TraceSpan("RPC", "rpc."+path, "secondary-light", startMs, "POST")
+			devhook.TraceSpan("RPC", "rpc."+procName, "secondary-light", startMs, "POST")
 		}()
 	}
 
-	if onProgress == nil {
-		ac := js.Global().Get("AbortController").New()
-		stop := context.AfterFunc(ctx, func() {
-			ac.Call("abort")
-		})
-		defer stop()
-
-		opts := map[string]any{
-			"method":      "POST",
-			"body":        fd,
-			"signal":      ac.Get("signal"),
-			"credentials": "same-origin",
+	var tr transportResponse
+	interceptors := clientFromCtx(ctx).clientInterceptors()
+	if len(interceptors) == 0 {
+		if onProgress == nil {
+			tr, err = uploadViaFetch(ctx, target, "POST", fd, applyOutgoingFWHeaders(nil, ctx))
+			if err != nil {
+				return err
+			}
+		} else {
+			tr, err = uploadViaXHR(ctx, target, "POST", fd, applyOutgoingFWHeadersString(nil, ctx), onProgress)
+			if err != nil {
+				return err
+			}
 		}
-		if hdrs := applyOutgoingFWHeaders(nil, ctx); hdrs != nil {
-			opts["headers"] = hdrs
+	} else {
+		creq := &ClientRequest{
+			Procedure: procName,
+			Kind:      procedureKindString(KindUpload),
+			Method:    "POST",
+			Headers:   applyOutgoingFWHeadersString(nil, ctx),
 		}
-		resp, err := awaitPromise(ctx, js.Global().Call("fetch", path, opts))
+		invoke := func(ictx context.Context, r *ClientRequest) (*ClientResponse, error) {
+			reqMethod := r.Method
+			if reqMethod == "" {
+				reqMethod = "POST"
+			}
+			if onProgress == nil {
+				return uploadViaFetchClientResponse(ictx, target, reqMethod, fd, stringMapToAnyMap(r.Headers))
+			}
+			return uploadViaXHRClientResponse(ictx, target, reqMethod, fd, r.Headers, onProgress)
+		}
+		cresp, err := runClientInterceptors(ctx, interceptors, creq, invoke)
 		if err != nil {
 			return err
 		}
-		status := resp.Get("status").Int()
-		body, err := readResponseBytes(ctx, resp)
-		if err != nil {
-			return err
+		if cresp == nil {
+			return errcode.New(errcode.RPCInternal, "rpc interceptor returned nil response", nil)
 		}
-		tr := transportResponse{
-			StatusCode: status,
-			Build:      readFetchHeader(resp, HeaderFWBuild),
-			ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
-			Revalidate: readFetchHeader(resp, HeaderRevalidateTags),
-			Body:       body,
+		tr = transportResponse{
+			StatusCode: cresp.StatusCode,
+			Build:      headerGetFold(cresp.Headers, HeaderFWBuild),
+			ReloadMax:  headerGetFold(cresp.Headers, HeaderFWReloadMax),
+			Revalidate: headerGetFold(cresp.Headers, HeaderRevalidateTags),
+			Body:       cresp.Body,
 		}
-		inspectTransportResponse(ctx, tr)
-		if tr.StatusCode < 200 || tr.StatusCode >= 300 {
-			return decodeHTTPError(tr.StatusCode, tr.Body)
-		}
-		if outPtr != nil && len(tr.Body) > 0 {
-			return json.Unmarshal(tr.Body, outPtr)
-		}
-		return nil
 	}
 
+	inspectTransportResponse(ctx, tr)
+	if tr.StatusCode < 200 || tr.StatusCode >= 300 {
+		return decodeHTTPError(tr.StatusCode, tr.Body)
+	}
+	if outPtr != nil && len(tr.Body) > 0 {
+		return json.Unmarshal(tr.Body, outPtr)
+	}
+	return nil
+}
+
+func uploadViaFetch(ctx context.Context, target, method string, fd js.Value, hdrs map[string]any) (transportResponse, error) {
+	ac := js.Global().Get("AbortController").New()
+	stop := context.AfterFunc(ctx, func() {
+		ac.Call("abort")
+	})
+	defer stop()
+
+	opts := map[string]any{
+		"method":      method,
+		"body":        fd,
+		"signal":      ac.Get("signal"),
+		"credentials": "same-origin",
+	}
+	if hdrs != nil {
+		opts["headers"] = hdrs
+	}
+	resp, err := awaitPromise(ctx, js.Global().Call("fetch", target, opts))
+	if err != nil {
+		return transportResponse{}, err
+	}
+	status := resp.Get("status").Int()
+	body, err := readResponseBytes(ctx, resp)
+	if err != nil {
+		return transportResponse{}, err
+	}
+	return transportResponse{
+		StatusCode: status,
+		Build:      readFetchHeader(resp, HeaderFWBuild),
+		ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
+		Revalidate: readFetchHeader(resp, HeaderRevalidateTags),
+		Body:       body,
+	}, nil
+}
+
+func uploadViaFetchClientResponse(ctx context.Context, target, method string, fd js.Value, hdrs map[string]any) (*ClientResponse, error) {
+	ac := js.Global().Get("AbortController").New()
+	stop := context.AfterFunc(ctx, func() {
+		ac.Call("abort")
+	})
+	defer stop()
+
+	opts := map[string]any{
+		"method":      method,
+		"body":        fd,
+		"signal":      ac.Get("signal"),
+		"credentials": "same-origin",
+	}
+	if hdrs != nil {
+		opts["headers"] = hdrs
+	}
+	resp, err := awaitPromise(ctx, js.Global().Call("fetch", target, opts))
+	if err != nil {
+		return nil, err
+	}
+	status := resp.Get("status").Int()
+	body, err := readResponseBytes(ctx, resp)
+	if err != nil {
+		return nil, err
+	}
+	return &ClientResponse{
+		StatusCode: status,
+		Headers:    readFetchHeaders(resp),
+		Body:       body,
+	}, nil
+}
+
+func uploadViaXHR(ctx context.Context, target, method string, fd js.Value, hdrs map[string]string, onProgress func(sent, total int64)) (transportResponse, error) {
+	cresp, err := uploadViaXHRClientResponse(ctx, target, method, fd, hdrs, onProgress)
+	if err != nil {
+		return transportResponse{}, err
+	}
+	return transportResponse{
+		StatusCode: cresp.StatusCode,
+		Build:      headerGetFold(cresp.Headers, HeaderFWBuild),
+		ReloadMax:  headerGetFold(cresp.Headers, HeaderFWReloadMax),
+		Revalidate: headerGetFold(cresp.Headers, HeaderRevalidateTags),
+		Body:       cresp.Body,
+	}, nil
+}
+
+func uploadViaXHRClientResponse(ctx context.Context, target, method string, fd js.Value, hdrs map[string]string, onProgress func(sent, total int64)) (*ClientResponse, error) {
 	xhr := js.Global().Get("XMLHttpRequest").New()
-	xhr.Call("open", "POST", path, true)
+	xhr.Call("open", method, target, true)
 	xhr.Set("withCredentials", true)
 	xhr.Set("responseType", "arraybuffer")
-	if cb := clientBuildFromContext(ctx); cb != "" {
-		xhr.Call("setRequestHeader", HeaderFWBuild, cb)
-	}
-	if cid := readCorrelationID(); cid != "" {
-		xhr.Call("setRequestHeader", HeaderFWCorrelationID, cid)
+	for k, v := range hdrs {
+		if k != "" {
+			xhr.Call("setRequestHeader", k, v)
+		}
 	}
 
 	type xhrResult struct {
-		status     int
-		build      string
-		reloadMax  string
-		revalidate string
-		body       []byte
-		err        error
+		status  int
+		headers map[string]string
+		body    []byte
+		err     error
 	}
 	ch := make(chan xhrResult, 1)
 	// The task is made where the request is sent. The progress callback and the
@@ -150,11 +286,9 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 			}
 		}
 		res := xhrResult{
-			status:     status,
-			build:      readXHRHeader(xhr, HeaderFWBuild),
-			reloadMax:  readXHRHeader(xhr, HeaderFWReloadMax),
-			revalidate: readXHRHeader(xhr, HeaderRevalidateTags),
-			body:       body,
+			status:  status,
+			headers: readXHRHeaders(xhr),
+			body:    body,
 		}
 		task.Run(func() {
 			select {
@@ -216,25 +350,15 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 		if stop() {
 			xhr.Call("abort")
 		}
-		return ctx.Err()
+		return nil, ctx.Err()
 	case res := <-ch:
 		if res.err != nil {
-			return res.err
+			return nil, res.err
 		}
-		tr := transportResponse{
+		return &ClientResponse{
 			StatusCode: res.status,
-			Build:      res.build,
-			ReloadMax:  res.reloadMax,
-			Revalidate: res.revalidate,
+			Headers:    res.headers,
 			Body:       res.body,
-		}
-		inspectTransportResponse(ctx, tr)
-		if tr.StatusCode < 200 || tr.StatusCode >= 300 {
-			return decodeHTTPError(tr.StatusCode, tr.Body)
-		}
-		if outPtr != nil && len(tr.Body) > 0 {
-			return json.Unmarshal(tr.Body, outPtr)
-		}
-		return nil
+		}, nil
 	}
 }

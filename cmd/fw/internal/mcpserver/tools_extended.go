@@ -598,6 +598,10 @@ var builtinErrorCodes = []errorCodeEntry{
 	{"FW-RPC-TIMEOUT", "rpc", true, "RPC handler exceeded execution timeout", "Optimize the handler or configure rpc.WithTimeout."},
 	{"FW-RPC-BAD-REQUEST", "rpc", true, "Malformed RPC request payload", "Verify client and server request DTO schemas match."},
 	{"FW-RPC-INTERNAL", "rpc", true, "Internal server error during RPC execution", "Inspect server logs using the returned request_id."},
+	{"FW-RPC-UNAUTHORIZED", "rpc", true, "RPC request was not authorized (HTTP 401)", "Re-authenticate or supply valid credentials and retry."},
+	{"FW-RPC-NOT-FOUND", "rpc", true, "RPC endpoint or procedure was not found (HTTP 404)", "Check the endpoint URL/prefix and that the server registers this procedure."},
+	{"FW-RPC-RATE-LIMITED", "rpc", true, "RPC request was rate limited (HTTP 429)", "Respect Retry-After if present and retry with backoff."},
+	{"FW-RPC-UNAVAILABLE", "rpc", true, "RPC service is temporarily unavailable (HTTP 503)", "Retry after a short backoff or check upstream health."},
 
 	{"FW-SEC-UNSAFE-URL", "sec", true, "Blocked disallowed URL protocol", "Use http, https, mailto, tel, or relative URLs (or explicit h.UnsafeURL if audited)."},
 	{"FW-SEC-UNSAFE-ATTR", "sec", true, "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.Click/h.Submit/h.On event builders instead of raw on* attributes."},

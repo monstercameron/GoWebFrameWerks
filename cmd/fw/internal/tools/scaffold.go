@@ -15,7 +15,7 @@ import (
 const (
 	// FrameworkModuleVersion is the pinned GoWebFrameWerks module version
 	// written into scaffolded project go.mod files.
-	FrameworkModuleVersion = "v1.24.0"
+	FrameworkModuleVersion = "v1.25.0"
 	// TemplateDefault scaffolds the minimal SSR + Wasm counter starter project.
 	TemplateDefault = "default"
 	// TemplateLocalFirst scaffolds a zero-dependency local-first CRUD app using

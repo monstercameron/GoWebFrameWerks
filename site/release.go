@@ -16,20 +16,22 @@ import (
 const (
 	// siteVersion is the release line shown in the header, the footer and the
 	// build hash.
-	siteVersion = "1.24"
+	siteVersion = "1.25"
 	// siteReleaseNotesFor names the release line that releaseSummary and
 	// releaseChanges were written for.
-	siteReleaseNotesFor = "1.24"
+	siteReleaseNotesFor = "1.25"
 )
 
-const releaseSummary = "Shared router layouts stay mounted across sibling and nested navigations, keyed list moves preserve keyboard focus, fw dev allows browser-injected css styles in CSR mode without an app CSP header, and a11y overlays accept per-side viewport insets. No exported symbol was removed or changed."
+const releaseSummary = "RPC clients support portable base URLs and custom path prefixes across native and js/wasm builds, WithTrustedOrigins handles CORS preflights and headers, uploads run client interceptors, known Content-Length bodies read into a single buffer, and non-framework 401/404/429/503 responses map to dedicated FW-RPC-* codes. No exported symbol was removed or changed."
 
 // Each row pairs a task with its command or migration step.
-const releaseChanges = `Persistent layouts|mux.Layout keeps shared outer layouts, their DOM nodes, reactive owners, and head tags mounted across sibling and nested navigations. Only the diverging inner layout or leaf page swaps, using <!--$o--> outlet markers that leave existing SSR scope numbers intact.
-Keyed list focus|Moving connected rows in h.ForSlice and h.For uses parent.moveBefore(node, before) when available and falls back to restoring document.activeElement with { preventScroll: true }. testkit simulates focus drop on raw moves and preserves focus on keyed list moves.
-CSR dev CSP|When features.ssrMode is "csr" and the app server sends no Content-Security-Policy header, fw dev sets style-src 'self' 'unsafe-inline' so css styles apply. App-provided policies and SSR modes stay strict.
-Overlay insets|a11y.PositionOptions.Inset adds per-side EdgeInset clearances on top of Padding for flip and shift calculations (for example, keeping menus above a fixed bottom bar).
-Moving an application|Update the module to v1.24.0, then run fw update --to v1.24.0 --dry-run. Shared layouts are no longer disposed on sibling navigation.`
+const releaseChanges = `Portable base URLs|rpc.WithBaseURL, rpc.WithEndpoint, and rpc.WithClientEndpoint work on both native and js/wasm builds for queries, actions, streams, uploads, and batches.
+Custom RPC prefixes|rpc.WithPathPrefix configures Registry.HTTPHandler and BatchHandler to serve any prefix instead of /_fw/rpc/; requests outside a custom prefix receive 404.
+CORS for trusted origins|rpc.WithTrustedOrigins answers OPTIONS preflights with 204 No Content and emits Access-Control-* and Vary headers on HTTPHandler and BatchHandler, with AllowedCORSHeaders and ExposedCORSHeaders exported.
+Upload interceptors|rpc.UploadProc and rpc.Upload run client interceptors such as AuthHeaderInterceptor on native and js/wasm (fetch and XMLHttpRequest) transports.
+Single-buffer body reads|Server request bodies and native client responses allocate one buffer when Content-Length is known and within limits, while preserving http.MaxBytesError checks.
+HTTP error codes|Non-framework 401, 404, 429, and 503 responses map to FW-RPC-UNAUTHORIZED, FW-RPC-NOT-FOUND, FW-RPC-RATE-LIMITED, and FW-RPC-UNAVAILABLE.
+Moving an application|Update the module to v1.25.0, then run fw update --to v1.25.0 --dry-run.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,
@@ -39,7 +41,7 @@ func releaseSection(ctx context.Context) h.Node {
 		}, textRows(releaseChanges)),
 		linkRow(ctx,
 			extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1240", "Migration guide"),
+			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1250", "Migration guide"),
 			extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")),
 	)
 }

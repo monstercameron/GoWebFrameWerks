@@ -4,11 +4,19 @@ package rpc
 
 import (
 	"strconv"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 // StatusError represents an application-level RPC error that is safe to
 // serialize to clients with an HTTP status code, canonical code, message, and
 // optional per-field validation errors.
+//
+// When a non-framework HTTP response (for example from a reverse proxy) does
+// not carry a JSON StatusError body, the client maps common statuses (400, 401,
+// 403, 404, 413, 429, 503, 504) to their corresponding FW-RPC-* code and falls
+// back to FW-RPC-INTERNAL for other statuses. Callers deciding on arbitrary
+// upstream responses should inspect Status alongside Code.
 type StatusError struct {
 	Status  int               `json:"status,omitempty"`
 	Code    string            `json:"code"`
@@ -68,5 +76,28 @@ func Error(status int, code, message string, fields ...map[string]string) error 
 		Code:    code,
 		Message: message,
 		Fields:  merged,
+	}
+}
+
+func httpStatusErrorCode(status int) string {
+	switch status {
+	case 400:
+		return string(errcode.RPCBadRequest)
+	case 401:
+		return string(errcode.RPCUnauthorized)
+	case 403:
+		return string(errcode.RPCCSRF)
+	case 404:
+		return string(errcode.RPCNotFound)
+	case 413:
+		return string(errcode.RPCTooLarge)
+	case 429:
+		return string(errcode.RPCRateLimited)
+	case 503:
+		return string(errcode.RPCUnavailable)
+	case 504:
+		return string(errcode.RPCTimeout)
+	default:
+		return string(errcode.RPCInternal)
 	}
 }

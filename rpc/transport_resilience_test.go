@@ -344,11 +344,11 @@ func TestLoadShedRateLimitResilienceAndVersionEdgePaths(t *testing.T) {
 func TestTransportTraceMetricsAndInterceptorEdgePaths(t *testing.T) {
 	t.Run("native transport helpers and error branches", func(t *testing.T) {
 		ctx := WithBaseURL(nil, "http://example.com/")
-		if u, ok := baseURLFromContext(ctx); !ok || u != "http://example.com" {
+		if u, ok := resolveBaseURL(ctx); !ok || u != "http://example.com" {
 			t.Fatalf("WithBaseURL trim: got (%q, %v)", u, ok)
 		}
-		if _, ok := baseURLFromContext(nil); ok {
-			t.Fatalf("baseURLFromContext(nil) should be false")
+		if _, ok := resolveBaseURL(nil); ok {
+			t.Fatalf("resolveBaseURL(nil) should be false")
 		}
 		_ = WithHTTPClient(nil, nil)
 
@@ -393,14 +393,14 @@ func TestTransportTraceMetricsAndInterceptorEdgePaths(t *testing.T) {
 		}
 
 		// uploadTransport missing baseURL and nil file skipped
-		assertErrCode(t, uploadTransport(context.Background(), "/up", nil, nil, nil, nil), errcode.RPCBadRequest)
+		assertErrCode(t, uploadTransport(context.Background(), "/up", "/up", nil, nil, nil, nil), errcode.RPCBadRequest)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		}))
 		defer srv.Close()
 		var out map[string]bool
-		if err := uploadTransport(WithBaseURL(context.Background(), srv.URL), "/up", nil, []MultipartFile{{Field: "f", Body: nil}}, nil, &out); err != nil || !out["ok"] {
+		if err := uploadTransport(WithBaseURL(context.Background(), srv.URL), "/up", "/up", nil, []MultipartFile{{Field: "f", Body: nil}}, nil, &out); err != nil || !out["ok"] {
 			t.Fatalf("uploadTransport nil file body: got (%v, %v)", out, err)
 		}
 

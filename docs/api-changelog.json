@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.24.0",
+  "currentVersion": "1.25.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -6030,6 +6030,65 @@
           "package": "router",
           "topic": "mux.Layout",
           "hint": "Shared outer layouts now stay mounted across sibling and nested navigations; their cleanup runs only when leaving the layout or shutting down."
+        }
+      ]
+    },
+    {
+      "version": "1.25.0",
+      "date": "2026-12-25",
+      "summary": "Portable rpc.WithBaseURL and custom RPC path prefixes, CORS preflight and header support for rpc.WithTrustedOrigins, upload client interceptors, single-buffer Content-Length body reads, and dedicated FW-RPC-* codes for 401/404/429/503 responses.",
+      "added": [
+        {
+          "package": "rpc",
+          "symbol": "DefaultRPCPrefix",
+          "kind": "const",
+          "summary": "Default URL path prefix (\"/_fw/rpc/\") for RPC procedures."
+        },
+        {
+          "package": "rpc",
+          "symbol": "HeaderFWRequestID",
+          "kind": "const",
+          "summary": "HTTP header carrying caller-supplied or assigned RPC request IDs (\"X-FW-Request-ID\")."
+        },
+        {
+          "package": "rpc",
+          "symbol": "WithEndpoint",
+          "kind": "func",
+          "summary": "Sets both base URL and path prefix in context for native and js/wasm RPC clients."
+        },
+        {
+          "package": "rpc",
+          "symbol": "WithClientEndpoint",
+          "kind": "func",
+          "summary": "Sets default base URL and path prefix on an rpc.Client."
+        },
+        {
+          "package": "rpc",
+          "symbol": "WithPathPrefix",
+          "kind": "func",
+          "summary": "Configures the URL path prefix served by Registry.HTTPHandler and BatchHandler."
+        },
+        {
+          "package": "rpc",
+          "symbol": "AllowedCORSHeaders",
+          "kind": "func",
+          "summary": "Returns a copy of the CORS request headers allowed by RPC endpoints."
+        },
+        {
+          "package": "rpc",
+          "symbol": "ExposedCORSHeaders",
+          "kind": "func",
+          "summary": "Returns a copy of the CORS response headers exposed by RPC endpoints."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "rpc",
+          "topic": "decodeNativeHTTPError",
+          "hint": "Non-framework 401/404/429/503 responses now map to FW-RPC-UNAUTHORIZED, FW-RPC-NOT-FOUND, FW-RPC-RATE-LIMITED, and FW-RPC-UNAVAILABLE instead of FW-RPC-INTERNAL."
         }
       ]
     }
