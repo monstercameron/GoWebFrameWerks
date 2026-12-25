@@ -17,7 +17,7 @@ const (
 	// or as a failed response or request.
 	StreamFailed
 	// StreamTruncated means the body ended or broke before the end event (an
-	// unexpected EOF), or native reconnects were exhausted.
+	// unexpected EOF), or reconnects were exhausted.
 	StreamTruncated
 	// StreamCanceled means the subscription's context was canceled.
 	StreamCanceled
@@ -61,22 +61,19 @@ type subscribeConfig struct {
 // SingleAttempt makes the subscription open exactly one connection. A
 // connection that drops before the end event finishes the subscription as
 // StreamTruncated instead of reconnecting with Last-Event-ID, which suits work
-// that cannot resume. js/wasm never reconnects, so the option changes nothing
-// there.
+// that cannot resume.
 func SingleAttempt() SubscribeOption {
 	return func(c *subscribeConfig) { c.single = true }
 }
 
-// ResumeFromCursor opts a native subscription into cursor-based resumption.
+// ResumeFromCursor opts a subscription into cursor-based resumption.
 // The client remembers the last id: field it received and sends it as
 // Last-Event-ID when it reconnects, and the procedure reads it with
 // LastEventID to continue after that event. A server that replays events from
 // before the cursor (at-least-once delivery) causes no duplicates: an event
 // whose id the subscription already delivered is dropped. The last
 // maxResumeIDs ids are remembered. Events without an id are always delivered.
-// SingleAttempt wins over this option: it never reconnects. js/wasm never
-// reconnects, so there the option only drops an event whose id the connection
-// already delivered.
+// SingleAttempt wins over this option: it never reconnects.
 func ResumeFromCursor() SubscribeOption {
 	return func(c *subscribeConfig) { c.resume = true }
 }

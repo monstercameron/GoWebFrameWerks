@@ -9,12 +9,12 @@ import (
 // Subscribe opens a server-sent event stream for this StreamDef and invokes
 // onMsg for each decoded message or onErr for stream/transport errors.
 //
-// On native builds a connection that drops before the stream's end event is
-// reopened with the server's retry: delay (at least 100 ms, backing off up to
-// 30 s while connections deliver nothing, and giving up with an error after 8
-// empty connections). A reconnect re-sends the original request body and adds a
-// Last-Event-ID header, so the procedure should resume from LastEventID rather
-// than replay from the start.
+// A connection that drops before the stream's end event is reopened with the
+// server's retry: delay (at least 100 ms, backing off up to 30 s while
+// connections deliver nothing, waking early on browser "online" events in
+// js/wasm, and giving up with an error after 8 empty connections). A reconnect
+// re-sends the original request body and adds a Last-Event-ID header, so the
+// procedure should resume from LastEventID rather than replay from the start.
 func (s *StreamDef[In, Out]) Subscribe(ctx context.Context, in In, onMsg func(Out), onErr func(error)) (cancel func()) {
 	return s.SubscribeWith(ctx, in, onMsg, onErr)
 }

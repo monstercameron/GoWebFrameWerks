@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.27.1] - 2026-12-25
+
+Bug-fix release adding automatic SSE reconnection, `retry:` backoff, `Last-Event-ID` resumption, and browser `online` wake-up to the `js/wasm` `rpc` stream transport so it matches native `StreamDef.Subscribe` semantics.
+
+### Fixed
+
+- `rpc`: extracted shared SSE retry/cursor helpers (`rpc/sse_reconnect.go`) and updated `js/wasm` `subscribeTransport` to auto-reconnect with `retry:` backoff, `Last-Event-ID`, early wake-up on browser `"online"` events, and `SingleAttempt()` / `ResumeFromCursor()` parity with native (#287).
+
+---
+
 ## [1.27.0] - 2026-12-25
 
 Preserves fallback declarations with repeated property names in `css.Decls`, adds typed CSS helpers for logical sizing/padding/borders, tables, text decoration, flex, and overflow, and updates `FW-SEC-UNSAFE-ATTR` to mention `style`. No exported symbol was removed or changed. Read [Migrating to v1.27.0](docs/07-cli-mcp-testing-security.md#migrating-to-v1270).
