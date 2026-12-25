@@ -118,20 +118,20 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout Werks under test
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: workspace/werks
           ref: ${{ needs.refs.outputs.werks_sha }}
 
       - name: Checkout Widgets
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: monstercameron/GoWebFrameWidgets
           ref: ${{ needs.refs.outputs.widgets_ref }}
           path: workspace/widgets
 
       - name: Checkout Wire
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: monstercameron/GoWebFrameWire
           ref: ${{ needs.refs.outputs.wire_ref }}
@@ -201,20 +201,20 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout Werks under test
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: workspace/werks
           ref: ${{ needs.refs.outputs.werks_sha }}
 
       - name: Checkout Widgets
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: monstercameron/GoWebFrameWidgets
           ref: ${{ needs.refs.outputs.widgets_ref }}
           path: workspace/widgets
 
       - name: Checkout Wire
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: monstercameron/GoWebFrameWire
           ref: ${{ needs.refs.outputs.wire_ref }}
@@ -385,7 +385,7 @@ jobs:
           --health-retries 20
     steps:
       - name: Checkout Werks under test
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.refs.outputs.werks_sha }}
 
@@ -468,7 +468,7 @@ jobs:
           echo "Werks expected commit: $SHA"
 
       - name: Checkout Werks under test
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: workspace/werks
           ref: ${{ steps.werks.outputs.sha }}
@@ -505,7 +505,7 @@ jobs:
           echo "Widgets requested ref: $REF"
 
       - name: Checkout Widgets into isolated workspace
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: monstercameron/GoWebFrameWidgets
           ref: ${{ steps.widgets.outputs.ref }}
