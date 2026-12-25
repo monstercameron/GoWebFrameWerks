@@ -6,6 +6,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -214,7 +215,7 @@ func Prefetch(ctx context.Context, path string) {
 		Params:   params,
 	}
 	prefetchRC := live.newRequestScope(loc)
-	prefetchCtx := WithContext(ctx, prefetchRC)
+	prefetchCtx := WithContext(jsutil.WithoutEventDispatch(ctx), prefetchRC)
 
 	for _, g := range route.guards {
 		if g == nil {

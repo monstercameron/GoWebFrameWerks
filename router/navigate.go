@@ -2,12 +2,92 @@ package router
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
+
+var closedNavDone = func() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}()
+
+// navPageContext wraps a page's owner-backed context during res.Render so a
+// superseding navigation cancels Err/Done immediately without keeping a
+// context.WithCancel propagateCancel goroutine alive after commit.
+type navPageContext struct {
+	base      context.Context
+	mu        sync.Mutex
+	aborted   bool
+	committed bool
+	done      chan struct{}
+}
+
+func newNavPageContext(base context.Context) *navPageContext {
+	return &navPageContext{base: base}
+}
+
+func (p *navPageContext) abort() {
+	p.mu.Lock()
+	if !p.aborted {
+		p.aborted = true
+		if p.done != nil {
+			close(p.done)
+		}
+	}
+	p.mu.Unlock()
+}
+
+func (p *navPageContext) finish(owner *rx.Owner) {
+	p.mu.Lock()
+	if p.aborted {
+		p.mu.Unlock()
+		return
+	}
+	ch := p.done
+	p.committed = true
+	p.mu.Unlock()
+	if ch != nil && owner != nil {
+		owner.OnCleanup(p.abort)
+	}
+}
+
+func (p *navPageContext) Deadline() (time.Time, bool) { return p.base.Deadline() }
+
+func (p *navPageContext) Done() <-chan struct{} {
+	p.mu.Lock()
+	if p.aborted {
+		p.mu.Unlock()
+		return closedNavDone
+	}
+	if p.committed {
+		p.mu.Unlock()
+		return p.base.Done()
+	}
+	if p.done == nil {
+		p.done = make(chan struct{})
+	}
+	ch := p.done
+	p.mu.Unlock()
+	return ch
+}
+
+func (p *navPageContext) Err() error {
+	p.mu.Lock()
+	aborted := p.aborted
+	p.mu.Unlock()
+	if aborted {
+		return context.Canceled
+	}
+	return p.base.Err()
+}
+
+func (p *navPageContext) Value(key any) any { return p.base.Value(key) }
 
 func (c *Context) dispose() {
 	c.mu.Lock()
@@ -118,7 +198,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			hc := c.history
 			baseCtx := context.Background()
 			if hc != nil && hc.ctx != nil {
-				baseCtx = hc.ctx
+				baseCtx = jsutil.WithoutEventDispatch(hc.ctx)
 			}
 			c.mu.Unlock()
 			if prevCancel != nil {
@@ -177,10 +257,20 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	activeKeepAlivePattern := c.keepAlivePattern
 	baseCtx := context.Background()
 	if hc != nil && hc.ctx != nil {
-		baseCtx = hc.ctx
+		baseCtx = jsutil.WithoutEventDispatch(hc.ctx)
 	}
 	navCtx, cancel := context.WithCancel(baseCtx)
-	c.navCancel = cancel
+	var navPage *navPageContext
+	var navPageMu sync.Mutex
+	c.navCancel = func() {
+		navPageMu.Lock()
+		p := navPage
+		navPageMu.Unlock()
+		if p != nil {
+			p.abort()
+		}
+		cancel()
+	}
 	modalCtrl := c.modal
 	c.mu.Unlock()
 	if prevCancel != nil {
@@ -257,10 +347,19 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	pageOwner := baseOwner.NewChild()
 	res.SetPageOwner(pageOwner)
 	res.inNavigate = true
-	pageCtx := rx.WithOwner(baseCtx, pageOwner)
+	// Wrap pageCtx in navPageContext so superseding navigations close
+	// pageCtx.Err/Done immediately while defer cancel() still tears down
+	// navCtx on return without leaking a propagateCancel goroutine.
+	pageCtx := newNavPageContext(rx.WithOwner(baseCtx, pageOwner))
+	navPageMu.Lock()
+	navPage = pageCtx
+	navPageMu.Unlock()
 
 	renderStart := time.Now()
-	stopAbort := context.AfterFunc(navCtx, pageOwner.Dispose)
+	stopAbort := context.AfterFunc(navCtx, func() {
+		pageCtx.abort()
+		pageOwner.Dispose()
+	})
 	node, renderErr := res.Render(pageCtx)
 	if renderErr != nil && !res.Denied {
 		reportNavigationError(baseCtx, renderErr)
@@ -292,6 +391,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	c.mu.Unlock()
 	if stale {
+		pageCtx.abort()
 		disposeLayoutFrames(res.newLayoutFrames)
 		if lc != nil {
 			lc.clear()
@@ -301,6 +401,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	// LIFO: registered after res.Render so OnDeactivate runs before page-level
 	// OnCleanup hooks if the root owner disposes before rc.dispose().
+	pageCtx.finish(pageOwner)
 	if lc != nil {
 		pageOwner.OnCleanup(func() {
 			lc.deactivate()

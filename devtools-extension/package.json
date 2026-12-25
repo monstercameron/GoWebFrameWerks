@@ -1,6 +1,6 @@
 {
   "name": "gowebframewerks-devtools-extension",
-  "version": "1.25.0",
+  "version": "1.25.1",
   "private": true,
   "description": "Chrome DevTools panel for GoWebFrameWerks dev builds. Tests and packaging use only Node built-ins.",
   "type": "module",

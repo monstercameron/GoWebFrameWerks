@@ -68,6 +68,31 @@ func (r *MatchResult) handleRenderErr(ctx context.Context, rc *Context, err erro
 	return errNode, err
 }
 
+func defaultErrorNode(path string, err error) h.Node {
+	if path == "" {
+		path = "/"
+	}
+	if devhook.Enabled {
+		detail := ""
+		if err != nil {
+			detail = ": " + err.Error()
+		}
+		msg := "[router.ErrorPage] render error on " + path + detail + "; register mux.ErrorPage(...) to customize"
+		devhook.TraceMarker("Router", "router.ErrorPage", "warning", msg)
+		devhook.RecordCausal(devhook.CausalEvent{
+			Kind:   "warning",
+			Target: "router.ErrorPage",
+			Detail: msg,
+		})
+		println(msg)
+	}
+	return h.Main(
+		h.Data("fw-default-error", "true"),
+		h.H1(h.T("Something went wrong")),
+		h.P(h.T("Unable to load "+path+".")),
+	)
+}
+
 func (r *MatchResult) renderError(ctx context.Context, rc *Context, err error) h.Node {
 	if r.ext != nil {
 		if node, ok := r.ext.renderLayoutError(r, ctx, rc, err); ok {
@@ -77,7 +102,7 @@ func (r *MatchResult) renderError(ctx context.Context, rc *Context, err error) h
 	if r.errPage != nil {
 		return r.errPage(ctx, rc, err)
 	}
-	return h.None()
+	return defaultErrorNode(r.Location.Path, err)
 }
 
 func renderPageSafe(ctx context.Context, rc *Context, page PageFunc) (node h.Node, err error) {

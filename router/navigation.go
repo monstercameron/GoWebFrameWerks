@@ -235,11 +235,16 @@ func Active(ctx context.Context, path string, exact bool) rx.Getter[bool] {
 
 // activeMatch returns the test for a link to href being current. A target without
 // a path is on whatever page is open, like the same link written with its path.
+// A link with a path and a fragment (e.g. /services#brief) targets an in-page
+// section rather than the page itself, so it is not marked aria-current="page".
 func activeMatch(href string, exact bool) func(rc *Context, t *rx.Track) bool {
 	if _, pathless := pathlessTarget(href); pathless {
 		return func(*Context, *rx.Track) bool { return true }
 	}
-	target, _, _ := parseRawURL(href)
+	target, _, hash := parseRawURL(href)
+	if hash != "" {
+		return func(*Context, *rx.Track) bool { return false }
+	}
 	return func(rc *Context, t *rx.Track) bool { return isPathActive(rc.Path(t), target, exact) }
 }
 
